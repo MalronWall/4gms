@@ -1,0 +1,533 @@
+import type { FastifyInstance } from 'fastify'
+import { requireUser } from '../lib/auth.js'
+import {
+  findLocationById,
+  findPlanningHistoryBooking,
+  getUserGmProfile,
+  getUserLocationVerifiedAt,
+  gmMemberExists,
+  hasUserEscapeCredentials,
+  hasUserLocationAffiliation,
+  listGmMembers,
+  listLocations,
+  listPlanningCache,
+  markUserLocationVerified,
+  mergeGmMembers,
+  upsertUserGmProfile,
+  type AppDatabase
+} from '../lib/database.js'
+import { resolveGmExternalIds } from '../services/gmAliases.js'
+import { LogService } from '../services/logService.js'
+import { FourEscapeClient } from '../services/fourEscapeClient.js'
+import {
+  clearUserEscapeCredentials,
+  readUserEscapeCredentials,
+  saveUserEscapeCredentials
+} from '../services/userEscapeCredentialService.js'
+import { getPlanningWindow } from '../services/planningWindow.js'
+import { getPlanningSyncInterval } from '../services/planningSettings.js'
+import { realtimeService } from '../services/realtimeService.js'
+
+interface LocationIdParams {
+  id: string
+}
+
+interface BookingParams extends LocationIdParams {
+  bookingId: string
+}
+
+interface PlanningItemParams extends LocationIdParams {
+  cacheKey: string
+}
+
+// Parse a location identifier from a planning route.
+const parseLocationId = (value: string) => {
+  const id = Number.parseInt(value, 10)
+
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error('Identifiant d’établissement invalide')
+  }
+
+  return id
+}
+
+// Administrators can access every configured escape; normal users only see code-unlocked affiliations.
+const userCanAccessLocation = (database: AppDatabase, user: { id: number; isAdmin: boolean; isFreshPreview?: boolean }, locationId: number) =>
+  !user.isFreshPreview && (user.isAdmin || hasUserLocationAffiliation(database, user.id, locationId))
+
+// Normalize credentials received only for the explicit affiliation check.
+const parseUserCredentials = (value: unknown) => {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Identifiants 4escape requis')
+  }
+
+  const record = value as Record<string, unknown>
+  const username = typeof record.username === 'string' ? record.username.trim() : ''
+  const password = typeof record.password === 'string' ? record.password : ''
+  const saveCredentials = record.saveCredentials === true
+
+  if (!username || !password || username.length > 200 || password.length > 500) {
+    throw new Error('Identifiants 4escape invalides')
+  }
+
+  return { username, password, saveCredentials }
+}
+
+// Escape sensitive values before placing the user's own saved credentials in a one-time browser login form.
+const escapeHtmlAttribute = (value: string) => value
+  .replace(/&/g, '&amp;')
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+
+// Build a short-lived launcher that authenticates the user's browser directly on 4escape and opens the correct planning day.
+const buildBookingLauncher = (input: {
+  baseUrl: string
+  username: string
+  password: string
+  premiseId?: string
+  bookingId?: string | null
+  slotId?: string | null
+  date: string
+}) => {
+  const target = input.bookingId
+    ? `&bookingId=${encodeURIComponent(input.bookingId)}#booking-${encodeURIComponent(input.bookingId)}`
+    : input.slotId
+      ? `&slotId=${encodeURIComponent(input.slotId)}#slot-${encodeURIComponent(input.slotId)}`
+      : ''
+  const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}${target}`
+  const premiseField = input.premiseId
+    ? `<input type="hidden" name="premise" value="${escapeHtmlAttribute(input.premiseId)}">`
+    : ''
+
+  return `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ouverture de la réservation 4escape…</title>
+  <style>body{font-family:system-ui,sans-serif;background:#0b0b0d;color:#f5f5f7;display:grid;place-items:center;min-height:100vh;margin:0}p{opacity:.78}</style>
+</head>
+<body>
+  <p>Connexion à 4escape et ouverture du planning…</p>
+  <form id="fourEscapeLogin" method="post" action="${escapeHtmlAttribute(input.baseUrl)}/login">
+    <input type="hidden" name="returnTo" value="${escapeHtmlAttribute(returnTo)}">
+    <input type="hidden" name="ps" value="4">
+    <input type="hidden" name="username" value="${escapeHtmlAttribute(input.username)}">
+    <input type="hidden" name="password" value="${escapeHtmlAttribute(input.password)}">
+    ${premiseField}
+  </form>
+  <script>document.getElementById('fourEscapeLogin').submit()</script>
+</body>
+</html>`
+}
+
+// Register fast cache-backed planning, affiliation and Game Master identity routes.
+export const registerPlanningRoutes = (
+  app: FastifyInstance,
+  database: AppDatabase,
+  encryptionKey: Buffer,
+  timezone: string,
+  logService: LogService
+) => {
+  app.get('/api/planning/locations', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    return {
+      planningSyncIntervalMinutes: getPlanningSyncInterval(database),
+      locations: listLocations(database)
+        .filter(location => userCanAccessLocation(database, user, location.id))
+        .map(location => ({
+        id: location.id,
+        label: location.label,
+        baseUrl: location.baseUrl,
+        premises: location.premises,
+        gms: listGmMembers(database, location.id),
+        selectedGmId: getUserGmProfile(database, user.id, location.id),
+        verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
+        hasStoredCredentials: hasUserEscapeCredentials(database, user.id, location.id),
+        lastSyncAt: location.lastPlanningSyncAt,
+        lastSyncError: location.lastPlanningSyncError
+      }))
+    }
+  })
+
+  app.post<{ Params: LocationIdParams }>('/api/planning/locations/:id/verify', {
+    config: { rateLimit: { max: 10, timeWindow: '5 minutes' } }
+  }, async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const location = findLocationById(database, locationId)
+
+      if (!location) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
+      }
+
+      const credentials = parseUserCredentials(request.body)
+      const premiseIds = location.premises.length > 0
+        ? location.premises.map(premise => premise.id)
+        : [undefined]
+      let identity: { externalId: string | null; name: string | null } | null = null
+      let lastVerificationError: Error | null = null
+
+      for (const premiseId of premiseIds) {
+        try {
+          const client = new FourEscapeClient(location.baseUrl)
+          identity = await client.verifyIdentity({
+            username: credentials.username,
+            password: credentials.password,
+            premiseId
+          })
+          break
+        } catch (caughtError) {
+          lastVerificationError = caughtError instanceof Error ? caughtError : new Error('Connexion 4escape impossible')
+        }
+      }
+
+      if (!identity) {
+        throw lastVerificationError || new Error('Connexion 4escape impossible')
+      }
+      if (identity.externalId && identity.name) {
+        mergeGmMembers(database, locationId, [{ externalId: identity.externalId, name: identity.name }])
+      }
+
+      const members = listGmMembers(database, locationId)
+      const directMember = identity.externalId
+        ? members.find(member => member.externalId === identity.externalId)
+        : null
+      const nameMember = !directMember && identity.name
+        ? members.find(member => member.name.localeCompare(identity.name || '', 'fr', { sensitivity: 'base' }) === 0)
+        : null
+      const member = directMember || nameMember
+
+      if (!member) {
+        throw new Error('Connexion réussie, mais ce compte 4escape n’est pas reconnu comme Game Master de cet établissement')
+      }
+
+      markUserLocationVerified(database, user.id, locationId, member.externalId)
+
+      if (credentials.saveCredentials) {
+        saveUserEscapeCredentials(database, encryptionKey, user.id, locationId, credentials)
+      } else {
+        clearUserEscapeCredentials(database, user.id, locationId)
+      }
+
+      logService.write('ok', 'planning-auth', 'Affiliation 4escape vérifiée', {
+        userId: user.id,
+        locationId,
+        savedCredentials: credentials.saveCredentials
+      })
+      realtimeService.publish({ type: 'affiliation-updated', locationId, userId: user.id })
+
+      return {
+        success: true,
+        gmExternalId: member.externalId,
+        gmName: member.name,
+        verifiedAt: new Date().toISOString(),
+        hasStoredCredentials: credentials.saveCredentials
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Connexion 4escape impossible'
+      logService.write('warning', 'planning-auth', 'Échec de vérification 4escape', {
+        userId: user.id,
+        message
+      })
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put<{ Params: LocationIdParams }>('/api/planning/locations/:id/profile', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const body = request.body as { gmExternalId?: unknown }
+      const gmExternalId = typeof body.gmExternalId === 'string' ? body.gmExternalId.trim() : ''
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
+      }
+
+      if (!getUserLocationVerifiedAt(database, user.id, locationId)) {
+        return reply.code(403).send({ message: 'Connecte-toi d’abord à 4escape pour vérifier ton affiliation à cet établissement' })
+      }
+
+      if (!gmExternalId || !gmMemberExists(database, locationId, gmExternalId)) {
+        return reply.code(400).send({ message: 'Game Master invalide pour cet établissement' })
+      }
+
+      upsertUserGmProfile(database, user.id, locationId, gmExternalId)
+      logService.write('ok', 'planning', 'Identité Game Master enregistrée', {
+        userId: user.id,
+        locationId
+      })
+      realtimeService.publish({ type: 'affiliation-updated', locationId, userId: user.id })
+      return { success: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Requête invalide'
+      logService.write('warning', 'planning', 'Impossible d’enregistrer l’identité Game Master', {
+        userId: user.id,
+        message
+      })
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.get<{ Params: LocationIdParams }>('/api/planning/locations/:id/schedule', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const location = findLocationById(database, locationId)
+
+      if (!location) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
+      }
+
+      const gmExternalId = getUserGmProfile(database, user.id, locationId)
+      const members = listGmMembers(database, locationId)
+
+      if (!getUserLocationVerifiedAt(database, user.id, locationId)) {
+        return reply.code(403).send({ message: 'Vérifie d’abord ton affiliation 4escape à cet établissement' })
+      }
+
+      if (!gmExternalId || !gmMemberExists(database, locationId, gmExternalId)) {
+        return reply.code(409).send({ message: 'Sélectionne d’abord ton identité Game Master' })
+      }
+
+      const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
+      const fallbackRange = getPlanningWindow(new Date(), timezone)
+      const operationalStartDate = fallbackRange.start.slice(0, 10)
+      const items = listPlanningCache(database, locationId)
+        .filter(item => item.start.slice(0, 10) >= operationalStartDate)
+        .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
+      const cachedRangeStart = location.planningRangeStart || fallbackRange.start
+      const visibleRangeStart = cachedRangeStart > fallbackRange.start ? cachedRangeStart : fallbackRange.start
+
+      return {
+        range: {
+          start: visibleRangeStart,
+          end: location.planningRangeEnd || fallbackRange.end
+        },
+        items,
+        lastSyncAt: location.lastPlanningSyncAt,
+        lastSyncError: location.lastPlanningSyncError
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossible de lire le planning en cache'
+      logService.write('error', 'planning', 'Échec de lecture du planning en cache', {
+        userId: user.id,
+        message
+      })
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.get<{ Params: PlanningItemParams }>('/api/planning/locations/:id/items/:cacheKey', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const cacheKey = request.params.cacheKey.trim()
+      const location = findLocationById(database, locationId)
+
+      if (!location || !cacheKey) {
+        return reply.code(404).type('text/plain').send('Créneau introuvable')
+      }
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).type('text/plain').send('Cet établissement ne fait pas partie de tes affiliations')
+      }
+
+      const gmExternalId = getUserGmProfile(database, user.id, locationId)
+      const members = listGmMembers(database, locationId)
+
+      if (!gmExternalId || !getUserLocationVerifiedAt(database, user.id, locationId)) {
+        return reply.code(403).type('text/plain').send('Affiliation 4escape non configurée')
+      }
+
+      const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
+      const planningItem = listPlanningCache(database, locationId).find(item =>
+        item.cacheKey === cacheKey
+        && item.gmExternalIds.some(id => aliases.has(id))
+      )
+
+      if (!planningItem) {
+        return reply.code(403).type('text/plain').send('Ce créneau ne fait pas partie de ton planning')
+      }
+
+      if (!hasUserEscapeCredentials(database, user.id, locationId)) {
+        return reply.code(409).type('text/plain').send('Pour ouvrir le planning en ton nom, reconnecte cet escape et coche « Sauvegarder mes identifiants ».')
+      }
+
+      const credentials = readUserEscapeCredentials(database, encryptionKey, user.id, locationId)
+      const premiseIds = location.premises.length > 0
+        ? location.premises.map(premise => premise.id)
+        : [undefined]
+      let loginPremiseId: string | undefined
+      let verified = false
+      let lastBookingError: Error | null = null
+
+      for (const premiseId of premiseIds) {
+        try {
+          const client = new FourEscapeClient(location.baseUrl)
+          await client.verifyIdentity({ ...credentials, premiseId })
+          loginPremiseId = premiseId
+          verified = true
+          break
+        } catch (caughtError) {
+          lastBookingError = caughtError instanceof Error ? caughtError : new Error('Impossible de se reconnecter à 4escape')
+        }
+      }
+
+      if (!verified) {
+        throw lastBookingError || new Error('Impossible de se reconnecter à 4escape')
+      }
+
+      const launcher = buildBookingLauncher({
+        baseUrl: location.baseUrl,
+        username: credentials.username,
+        password: credentials.password,
+        premiseId: loginPremiseId,
+        bookingId: planningItem.bookingId,
+        slotId: planningItem.bookingId ? null : planningItem.id,
+        date: planningItem.start.slice(0, 10)
+      })
+
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action ${location.baseUrl}; frame-ancestors 'none'`)
+        .type('text/html; charset=utf-8')
+        .send(launcher)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossible de charger le planning'
+      logService.write('error', 'planning-booking', 'Échec de chargement d’un créneau 4escape', {
+        userId: user.id,
+        message
+      })
+      return reply.code(502).type('text/plain').send(message)
+    }
+  })
+
+  app.get<{ Params: BookingParams }>('/api/planning/locations/:id/bookings/:bookingId', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const bookingId = request.params.bookingId.trim()
+      const location = findLocationById(database, locationId)
+
+      if (!location || !/^[a-zA-Z0-9_-]{6,}$/.test(bookingId)) {
+        return reply.code(404).type('text/plain').send('Réservation introuvable')
+      }
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).type('text/plain').send('Cet établissement ne fait pas partie de tes affiliations')
+      }
+
+      const gmExternalId = getUserGmProfile(database, user.id, locationId)
+      const members = listGmMembers(database, locationId)
+
+      if (!gmExternalId || !getUserLocationVerifiedAt(database, user.id, locationId)) {
+        return reply.code(403).type('text/plain').send('Affiliation 4escape non configurée')
+      }
+
+      const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
+      const cachedItem = listPlanningCache(database, locationId).find(item =>
+        item.bookingId === bookingId
+        && item.gmExternalIds.some(id => aliases.has(id))
+      )
+      const historicalItem = findPlanningHistoryBooking(database, locationId, bookingId)
+      const bookingItem = cachedItem
+        || (historicalItem && historicalItem.gmExternalIds.some(id => aliases.has(id)) ? historicalItem : null)
+
+      if (!bookingItem) {
+        return reply.code(403).type('text/plain').send('Cette réservation ne fait pas partie de ton planning ou de tes statistiques')
+      }
+
+      if (!hasUserEscapeCredentials(database, user.id, locationId)) {
+        return reply.code(409).type('text/plain').send('Pour ouvrir une réservation en ton nom, reconnecte cet escape et coche « Sauvegarder mes identifiants ».')
+      }
+
+      const credentials = readUserEscapeCredentials(database, encryptionKey, user.id, locationId)
+      const premiseIds = location.premises.length > 0
+        ? location.premises.map(premise => premise.id)
+        : [undefined]
+      let loginPremiseId: string | undefined
+      let verified = false
+      let lastBookingError: Error | null = null
+
+      for (const premiseId of premiseIds) {
+        try {
+          const client = new FourEscapeClient(location.baseUrl)
+          await client.verifyIdentity({ ...credentials, premiseId })
+          loginPremiseId = premiseId
+          verified = true
+          break
+        } catch (caughtError) {
+          lastBookingError = caughtError instanceof Error ? caughtError : new Error('Impossible de se reconnecter à 4escape')
+        }
+      }
+
+      if (!verified) {
+        throw lastBookingError || new Error('Impossible de se reconnecter à 4escape')
+      }
+
+      const launcher = buildBookingLauncher({
+        baseUrl: location.baseUrl,
+        username: credentials.username,
+        password: credentials.password,
+        premiseId: loginPremiseId,
+        bookingId,
+        date: bookingItem.start.slice(0, 10)
+      })
+
+      return reply
+        .header('Cache-Control', 'no-store')
+        .header('Content-Security-Policy', `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action ${location.baseUrl}; frame-ancestors 'none'`)
+        .type('text/html; charset=utf-8')
+        .send(launcher)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossible de charger la réservation'
+      logService.write('error', 'planning-booking', 'Échec de chargement d’une réservation 4escape', {
+        userId: user.id,
+        message
+      })
+      return reply.code(502).type('text/plain').send(message)
+    }
+  })
+}

@@ -1,0 +1,107 @@
+const CACHE_NAME = '4gms-shell-v0.11.0'
+const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg']
+
+// Cache only the public application shell during installation and wait for explicit user activation on updates.
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then(cache => cache.addAll(APP_SHELL))
+  )
+})
+
+// Remove obsolete shell caches when a new service worker activates.
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))))
+      .then(() => self.clients.claim())
+  )
+})
+
+// Activate a waiting update only after the application asks the user to apply it.
+self.addEventListener('message', event => {
+  const message = event.data
+
+  if (message && message.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  }
+})
+
+// Never cache API responses; use cache fallback only for same-origin static GET requests.
+self.addEventListener('fetch', event => {
+  const request = event.request
+  const url = new URL(request.url)
+
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+    return
+  }
+
+  event.respondWith(
+    fetch(request)
+      .then(response => {
+        if (response.ok && response.type === 'basic') {
+          const clone = response.clone()
+          caches.open(CACHE_NAME).then(cache => cache.put(request, clone))
+        }
+
+        return response
+      })
+      .catch(async () => {
+        const cached = await caches.match(request)
+
+        if (cached) {
+          return cached
+        }
+
+        if (request.mode === 'navigate') {
+          return caches.match('/')
+        }
+
+        throw new Error('Resource unavailable offline')
+      })
+  )
+})
+
+// Display server-generated Web Push notifications even when the PWA is closed.
+self.addEventListener('push', event => {
+  let payload = {
+    title: '4GMs',
+    body: 'Ton planning a été mis à jour.',
+    url: '/',
+    tag: '4gms-planning'
+  }
+
+  try {
+    payload = { ...payload, ...event.data.json() }
+  } catch {
+    // Keep the safe fallback payload when a provider sends malformed data.
+  }
+
+  event.waitUntil(self.registration.showNotification(payload.title, {
+    body: payload.body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    tag: payload.tag,
+    renotify: true,
+    data: { url: payload.url || '/' }
+  }))
+})
+
+// Focus an existing 4GMs window or open one when the user taps a notification.
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const targetUrl = new URL(event.notification.data?.url || '/', self.location.origin).href
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+      const existing = clients.find(client => client.url.startsWith(self.location.origin))
+
+      if (existing) {
+        existing.navigate(targetUrl)
+        return existing.focus()
+      }
+
+      return self.clients.openWindow(targetUrl)
+    })
+  )
+})

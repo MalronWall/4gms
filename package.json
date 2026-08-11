@@ -1,0 +1,45 @@
+{
+  "name": "4gms",
+  "version": "0.11.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "npm run check && concurrently -k -n backend,frontend \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:backend": "tsx watch src/backend/server.ts",
+    "dev:frontend": "vite --config vite.config.ts",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.frontend.json && tsc --noEmit -p tsconfig.backend.json",
+    "test": "vitest run",
+    "build": "npm run build:frontend && npm run build:backend",
+    "build:frontend": "vite build --config vite.config.ts",
+    "build:backend": "tsc -p tsconfig.backend.json",
+    "check": "npm run typecheck && npm run test && npm run build",
+    "start": "node dist/backend/server.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.0",
+    "@fastify/rate-limit": "^11.1.0",
+    "@fastify/static": "^10.1.2",
+    "better-sqlite3": "^13.0.3",
+    "cheerio": "^1.2.0",
+    "fastify": "^5.11.3",
+    "node-cron": "^4.6.0",
+    "vue": "^3.5.41",
+    "web-push": "^3.6.7",
+    "lucide-vue-next": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.1.2",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "concurrently": "^10.0.4",
+    "tsx": "^4.23.11",
+    "typescript": "^5.9.2",
+    "vite": "^8.2.0",
+    "vitest": "4.1.9",
+    "vue-tsc": "^3.3.9",
+    "@types/web-push": "^3.6.4"
+  }
+}

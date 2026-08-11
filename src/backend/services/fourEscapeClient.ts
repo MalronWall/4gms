@@ -1,0 +1,1477 @@
+import { createHash } from 'node:crypto'
+import * as cheerio from 'cheerio'
+import type { GmMember, PlanningItem } from '../types.js'
+import { APP_VERSION } from '../version.js'
+
+interface FourEscapePremise {
+  id: string
+  name: string
+}
+
+interface LoginInput {
+  username: string
+  password: string
+  premiseId?: string
+}
+
+interface PlanningWindow {
+  start: string
+  end: string
+}
+
+type UnknownRecord = Record<string, unknown>
+
+// Return true when an unknown value is a plain object-like record.
+const isRecord = (value: unknown): value is UnknownRecord => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// Safely read a nested record property.
+const getRecord = (record: UnknownRecord, key: string) => isRecord(record[key]) ? record[key] as UnknownRecord : null
+
+// Safely read a string property from an unknown record.
+const getString = (record: UnknownRecord, key: string) => typeof record[key] === 'string' ? record[key] as string : null
+
+// Safely read a finite numeric property from an unknown record.
+const getNumber = (record: UnknownRecord, key: string) => typeof record[key] === 'number' && Number.isFinite(record[key]) ? record[key] as number : null
+
+// Safely read a boolean property from an unknown record.
+const getBoolean = (record: UnknownRecord, key: string) => typeof record[key] === 'boolean' ? record[key] as boolean : null
+
+// Normalize CSS class representations returned by different 4escape payloads.
+const getClassName = (record: UnknownRecord) => {
+  const value = record.className
+
+  if (typeof value === 'string') {
+    return value
+  }
+
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === 'string').join(' ')
+  }
+
+  return ''
+}
+
+// Extract one entity identifier encoded in a planning CSS class.
+const getClassEntityId = (record: UnknownRecord, prefix: string) => {
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = getClassName(record).match(new RegExp(`(?:^|\\s)${escapedPrefix}-([a-zA-Z0-9_-]+)(?:\\s|$)`))
+  return match?.[1] || null
+}
+
+// Extract individual Set-Cookie header values across Node fetch implementations.
+const getSetCookieHeaders = (headers: Headers) => {
+  const extendedHeaders = headers as Headers & { getSetCookie?: () => string[] }
+
+  if (typeof extendedHeaders.getSetCookie === 'function') {
+    return extendedHeaders.getSetCookie()
+  }
+
+  const combined = headers.get('set-cookie')
+  return combined ? [combined] : []
+}
+
+// Maintain the minimal cookie jar required by the 4escape login flow.
+class CookieJar {
+  private readonly cookies = new Map<string, string>()
+
+  // Capture cookies returned by a 4escape response.
+  capture(response: Response) {
+    for (const setCookie of getSetCookieHeaders(response.headers)) {
+      const firstPart = setCookie.split(';', 1)[0]
+
+      if (!firstPart) {
+        continue
+      }
+
+      const separatorIndex = firstPart.indexOf('=')
+
+      if (separatorIndex <= 0) {
+        continue
+      }
+
+      this.cookies.set(firstPart.slice(0, separatorIndex).trim(), firstPart.slice(separatorIndex + 1).trim())
+    }
+  }
+
+  // Serialize cookies into a standard Cookie request header.
+  toHeader() {
+    return [...this.cookies.entries()].map(([name, value]) => `${name}=${value}`).join('; ')
+  }
+}
+
+// Detect whether 4escape returned its login page instead of an authenticated page.
+const looksLikeLoginPage = (html: string) => {
+  const normalized = html.toLowerCase()
+
+  return normalized.includes('name="username"') && normalized.includes('name="password"') && normalized.includes('/login')
+}
+
+// Extract selectable premises from the 4escape login page.
+export const parsePremisesFromLoginHtml = (html: string): FourEscapePremise[] => {
+  const $ = cheerio.load(html)
+  const premises: FourEscapePremise[] = []
+  const seen = new Set<string>()
+
+  $('select[name="premise"] option, select[name="premises"] option, select option').each((_, element) => {
+    const id = ($(element).attr('value') || '').trim()
+    const name = $(element).text().replace(/\s+/g, ' ').trim()
+
+    if (!id || !name || seen.has(id)) {
+      return
+    }
+
+    if (!/^[a-zA-Z0-9_-]{8,}$/.test(id)) {
+      return
+    }
+
+    seen.add(id)
+    premises.push({ id, name })
+  })
+
+  return premises
+}
+
+// Extract Game Master identifiers and names from the 4escape members page.
+export const parseMembersFromHtml = (html: string): GmMember[] => {
+  const $ = cheerio.load(html)
+  const members = new Map<string, string>()
+
+  $('a[href*="/members/"]').each((_, element) => {
+    const href = $(element).attr('href') || ''
+    const match = href.match(/\/members\/([a-zA-Z0-9]+)\/show(?:$|[?#])/)
+
+    if (!match?.[1]) {
+      return
+    }
+
+    const name = $(element).text().replace(/\s+/g, ' ').trim()
+
+    if (name) {
+      members.set(match[1], name)
+    }
+  })
+
+  return [...members.entries()]
+    .map(([externalId, name]) => ({ externalId, name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+}
+
+// Extract a balanced JavaScript array following one property marker without evaluating page scripts.
+const extractBalancedArray = (source: string, marker: string) => {
+  const markerIndex = source.indexOf(marker)
+
+  if (markerIndex === -1) {
+    return null
+  }
+
+  const start = source.indexOf('[', markerIndex + marker.length)
+
+  if (start === -1) {
+    return null
+  }
+
+  let depth = 0
+  let quote: string | null = null
+  let escaped = false
+
+  for (let index = start; index < source.length; index += 1) {
+    const character = source[index]
+
+    if (quote) {
+      if (escaped) {
+        escaped = false
+      } else if (character === '\\') {
+        escaped = true
+      } else if (character === quote) {
+        quote = null
+      }
+      continue
+    }
+
+    if (character === '"' || character === "'" || character === '`') {
+      quote = character
+      continue
+    }
+
+    if (character === '[') {
+      depth += 1
+    } else if (character === ']') {
+      depth -= 1
+
+      if (depth === 0) {
+        return source.slice(start + 1, index)
+      }
+    }
+  }
+
+  return null
+}
+
+// Split a JavaScript array body into its top-level object literals without evaluating the source.
+const extractTopLevelObjects = (arrayBody: string) => {
+  const objects: string[] = []
+  let depth = 0
+  let start = -1
+  let quote: string | null = null
+  let escaped = false
+
+  for (let index = 0; index < arrayBody.length; index += 1) {
+    const character = arrayBody[index]
+
+    if (quote) {
+      if (escaped) {
+        escaped = false
+      } else if (character === '\\') {
+        escaped = true
+      } else if (character === quote) {
+        quote = null
+      }
+      continue
+    }
+
+    if (character === '"' || character === "'" || character === '`') {
+      quote = character
+      continue
+    }
+
+    if (character === '{') {
+      if (depth === 0) {
+        start = index
+      }
+      depth += 1
+    } else if (character === '}') {
+      depth -= 1
+
+      if (depth === 0 && start >= 0) {
+        objects.push(arrayBody.slice(start, index + 1))
+        start = -1
+      }
+    }
+  }
+
+  return objects
+}
+
+// Decode the small JSON string literals used for IDs and display names in BookingData.
+const decodeJsonString = (value: string) => {
+  try {
+    return JSON.parse(`"${value}"`) as string
+  } catch {
+    return value
+  }
+}
+
+// Extract Game Master account IDs from BookingData.members, which are the IDs used in planning event game_master arrays.
+export const parseMembersFromPlanningHtml = (html: string): GmMember[] => {
+  const bookingDataIndex = html.indexOf('window.App.BookingData')
+  const source = bookingDataIndex === -1 ? html : html.slice(bookingDataIndex)
+  const membersBody = extractBalancedArray(source, 'members:')
+
+  if (!membersBody) {
+    return []
+  }
+
+  const members = new Map<string, string>()
+
+  for (const object of extractTopLevelObjects(membersBody)) {
+    const idMatch = object.match(/"_id"\s*:\s*"([a-fA-F0-9]{24})"/)
+    const fullNameMatch = object.match(/"full"\s*:\s*"((?:\\.|[^"\\])+)"/)
+
+    if (!idMatch?.[1] || !fullNameMatch?.[1]) {
+      continue
+    }
+
+    members.set(idMatch[1], decodeJsonString(fullNameMatch[1]).replace(/\s+/g, ' ').trim())
+  }
+
+  return [...members.entries()]
+    .map(([externalId, name]) => ({ externalId, name }))
+    .filter(member => member.name)
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+}
+
+// Read the authenticated 4escape account ID exposed by the planning document.
+export const parseAuthenticatedUserFromPlanningHtml = (html: string) => {
+  const idMatch = html.match(/\buserId\s*:\s*['"]([a-fA-F0-9]{24})['"]/i)
+  const externalId = idMatch?.[1] || null
+
+  if (!externalId) {
+    return { externalId: null, name: null }
+  }
+
+  const member = parseMembersFromPlanningHtml(html).find(candidate => candidate.externalId === externalId)
+  return { externalId, name: member?.name || null }
+}
+
+// Extract only actual planning rooms from the dedicated room filter, with BookingData.rooms as a fallback.
+export const parseRoomsFromPlanningHtml = (html: string) => {
+  const rooms = new Map<string, string>()
+  const $ = cheerio.load(html)
+
+  $('option[value^="room-"]').each((_, element) => {
+    const rawValue = ($(element).attr('value') || '').trim()
+    const name = $(element).text().replace(/\s+/g, ' ').trim()
+    const roomId = rawValue.slice(5)
+
+    if (/^[a-fA-F0-9]{24}$/.test(roomId) && name) {
+      rooms.set(roomId, name)
+    }
+  })
+
+  if (rooms.size > 0) {
+    return rooms
+  }
+
+  const bookingDataIndex = html.indexOf('window.App.BookingData')
+  const source = bookingDataIndex === -1 ? html : html.slice(bookingDataIndex)
+  const roomsBody = extractBalancedArray(source, 'rooms:')
+
+  if (!roomsBody) {
+    return rooms
+  }
+
+  try {
+    const values = JSON.parse(`[${roomsBody}]`) as unknown
+
+    if (Array.isArray(values)) {
+      for (const value of values) {
+        if (!isRecord(value)) {
+          continue
+        }
+
+        const externalId = getString(value, '_id')
+        const name = getString(value, 'name')
+
+        if (externalId && /^[a-fA-F0-9]{24}$/.test(externalId) && name?.trim()) {
+          rooms.set(externalId, name.replace(/\s+/g, ' ').trim())
+        }
+      }
+    }
+  } catch {
+    // Keep an empty catalog rather than mixing unrelated 24-character selectors into room compensation settings.
+  }
+
+  return rooms
+}
+
+// Extract one external identifier from string or object representations.
+const extractExternalId = (value: unknown): string | null => {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim()
+  }
+
+  if (!isRecord(value)) {
+    return null
+  }
+
+  return getString(value, '_id')
+    || getString(value, 'id')
+    || getString(value, 'value')
+    || getString(value, 'member_id')
+    || getString(value, 'memberId')
+}
+
+// Extract all useful identifiers from Game Master scalar, array and nested object representations.
+const extractExternalIds = (value: unknown) => {
+  const ids = new Set<string>()
+  const visited = new Set<unknown>()
+
+  const walk = (candidate: unknown, depth = 0) => {
+    if (candidate === undefined || candidate === null || depth > 3) {
+      return
+    }
+
+    if (typeof candidate === 'string') {
+      for (const part of candidate.split(/[\s,;]+/)) {
+        const id = part.trim()
+
+        if (id) {
+          ids.add(id)
+        }
+      }
+      return
+    }
+
+    if (typeof candidate !== 'object' || visited.has(candidate)) {
+      return
+    }
+
+    visited.add(candidate)
+
+    if (Array.isArray(candidate)) {
+      for (const item of candidate) {
+        walk(item, depth + 1)
+      }
+      return
+    }
+
+    const record = candidate as UnknownRecord
+    const directId = extractExternalId(record)
+
+    if (directId) {
+      ids.add(directId)
+    }
+
+    for (const key of ['member', 'user', 'game_master', 'gameMaster']) {
+      if (record[key] !== undefined) {
+        walk(record[key], depth + 1)
+      }
+    }
+  }
+
+  walk(value)
+  return [...ids]
+}
+
+// Extract Game Master IDs assigned to a planning event.
+// For booked sessions, the booking-level assignment is authoritative because 4escape may keep a stale GM on the underlying slot.
+const extractGmIds = (event: UnknownRecord) => {
+  const slot = getRecord(event, 'slot')
+  const booking = getRecord(event, 'booking')
+  const session = getRecord(event, 'session')
+  const bookingIds = new Set<string>()
+
+  if (booking) {
+    for (const candidate of [booking.game_master, booking.game_masters, booking.gameMaster, booking.gameMasters]) {
+      for (const id of extractExternalIds(candidate)) {
+        bookingIds.add(id)
+      }
+    }
+  }
+
+  if (bookingIds.size > 0) {
+    return [...bookingIds]
+  }
+
+  const ids = new Set<string>()
+  const candidateValues = [
+    event.game_master,
+    event.game_masters,
+    event.gameMaster,
+    event.gameMasters,
+    session?.game_master,
+    session?.game_masters,
+    slot?.game_master,
+    slot?.game_masters
+  ]
+
+  for (const candidate of candidateValues) {
+    for (const id of extractExternalIds(candidate)) {
+      ids.add(id)
+    }
+  }
+
+  for (const match of getClassName(event).matchAll(/gamemaster-([a-zA-Z0-9_-]+)/g)) {
+    if (match[1]) {
+      ids.add(match[1])
+    }
+  }
+
+  return [...ids]
+}
+
+// Read a 4escape date from strings, timestamps or common serialized moment-like objects.
+const extractDateValue = (value: unknown): string | null => {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim()
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString()
+  }
+
+  if (!isRecord(value)) {
+    return null
+  }
+
+  for (const key of ['_i', '$d', 'date', 'value']) {
+    const candidate = value[key]
+
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim()
+    }
+  }
+
+  return null
+}
+
+// Convert an absolute 4escape timestamp into the configured local planning time without changing already-local values.
+const normalizePlanningTimestamp = (value: string | null, timezone: string) => {
+  if (!value) {
+    return null
+  }
+
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)) {
+    return value.slice(0, 19)
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?!.*(?:Z|[+-]\d{2}:?\d{2})$)/.test(value)) {
+    return value.slice(0, 19).replace('T', ' ')
+  }
+
+  const parsed = new Date(value)
+
+  if (Number.isNaN(parsed.getTime())) {
+    return value.replace('T', ' ').slice(0, 19)
+  }
+
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  })
+  const parts = Object.fromEntries(formatter.formatToParts(parsed).map(part => [part.type, part.value]))
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`
+}
+
+// Prefer the booking's own start/end timestamps for booked events, which avoids 4escape resource-fragment duplicates.
+const extractCanonicalBookedTimestamp = (
+  event: UnknownRecord,
+  key: 'start' | 'end',
+  fallback: string | null,
+  timezone: string
+) => {
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const bookingValue = booking ? extractDateValue(booking[key]) : null
+  const orderValue = key === 'start' && order ? extractDateValue(order.play_date) : null
+  return normalizePlanningTimestamp(bookingValue || orderValue, timezone)
+    || normalizePlanningTimestamp(fallback, timezone)
+}
+
+// Extract small Cloudinary image URLs embedded in planning payload strings while ignoring avatar initials.
+const extractIconUrls = (event: UnknownRecord) => {
+  const urls = new Set<string>()
+  const visited = new Set<unknown>()
+
+  const walk = (value: unknown, depth = 0) => {
+    if (value === null || value === undefined || depth > 5) {
+      return
+    }
+
+    if (typeof value === 'string') {
+      if (!value.includes('<img') || value.includes('avatar--initials') || /<img[^>]+\bname\s*=/.test(value)) {
+        return
+      }
+
+      const matches = value.match(/https:\/\/res\.cloudinary\.com\/[^"'<>\s]+/g) ?? []
+
+      for (const url of matches) {
+        urls.add(url.replace(/&amp;/g, '&'))
+      }
+      return
+    }
+
+    if (typeof value !== 'object' || visited.has(value)) {
+      return
+    }
+
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        walk(item, depth + 1)
+      }
+      return
+    }
+
+    for (const nested of Object.values(value as UnknownRecord)) {
+      walk(nested, depth + 1)
+    }
+  }
+
+  walk(event)
+  return [...urls]
+}
+
+// Read the start date from the shapes observed in 4escape planning data.
+const extractStart = (event: UnknownRecord) => extractDateValue(event.start) || extractDateValue(event.startMmt)
+
+// Read the end date from the shapes observed in 4escape planning data.
+const extractEnd = (event: UnknownRecord) => extractDateValue(event.end) || extractDateValue(event.endMmt)
+
+// Determine whether a planning event was cancelled or archived.
+const isCancelledEvent = (event: UnknownRecord) => {
+  if (getBoolean(event, 'enabled') === false || getBoolean(event, 'archived') === true || getBoolean(event, 'cancelled') === true) {
+    return true
+  }
+
+  const className = getClassName(event).toLowerCase()
+
+  if (className.includes('cancelled') || className.includes('canceled')) {
+    return true
+  }
+
+  const booking = getRecord(event, 'booking')
+
+  if (!booking) {
+    return false
+  }
+
+  if (getBoolean(booking, 'enabled') === false || getBoolean(booking, 'archived') === true || getBoolean(booking, 'cancelled') === true) {
+    return true
+  }
+
+  const order = getRecord(booking, 'order')
+  const orderStatus = order ? getString(order, 'status')?.toLowerCase() : null
+
+  return orderStatus === 'cancelled' || orderStatus === 'canceled'
+}
+
+// Determine whether a planning event already has a reservation.
+const extractBookedState = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const bookingValue = event.booking
+  const className = getClassName(event)
+
+  return Boolean(
+    booking && Object.keys(booking).length > 0
+    || typeof bookingValue === 'string' && bookingValue.length > 0
+    || getString(event, 'bookingId')
+    || getString(event, 'customerName')
+    || className.includes('booked-event')
+    || className.includes('played-event')
+    || (getNumber(event, 'nbPlayers') ?? 0) > 0
+  )
+}
+
+// Extract a reservation customer display name without exposing unrelated fields.
+const extractCustomerName = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) {
+    return null
+  }
+
+  const direct = getString(event, 'customerName')
+
+  if (direct) {
+    return direct.trim()
+  }
+
+  const booking = getRecord(event, 'booking')
+  const customer = booking ? getRecord(booking, 'customer') : null
+  const user = customer ? getRecord(customer, 'user') : null
+  const userName = user ? getRecord(user, 'name') : null
+  const customerName = customer ? getRecord(customer, 'name') : null
+  const nestedName = userName?.full ?? customerName?.full
+
+  if (typeof nestedName === 'string' && nestedName.trim()) {
+    return nestedName.trim()
+  }
+
+  const bookingName = booking ? getString(booking, 'customerName') || getString(booking, 'name') : null
+
+  if (bookingName) {
+    return bookingName.trim()
+  }
+
+  const title = getString(event, 'title')
+  return title ? title.split('\n')[0]?.trim() || null : null
+}
+
+// Extract the player count from known 4escape event shapes.
+const extractPlayerCount = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const session = getRecord(event, 'session')
+  const candidates = [
+    getNumber(event, 'nbPlayers'),
+    getNumber(event, 'nb_players'),
+    getNumber(event, 'playerCount'),
+    booking ? getNumber(booking, 'nbPlayers') : null,
+    booking ? getNumber(booking, 'nb_players') : null,
+    booking ? getNumber(booking, 'player_count') : null,
+    booking ? getNumber(booking, 'playersCount') : null,
+    booking ? getNumber(booking, 'room_players') : null,
+    session ? getNumber(session, 'nbPlayers') : null
+  ]
+
+  return candidates.find(value => value !== null) ?? null
+}
+
+// Extract the team count from known 4escape event shapes.
+const extractTeamCount = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const candidates = [
+    getNumber(event, 'nbTeams'),
+    getNumber(event, 'nb_teams'),
+    getNumber(event, 'teamCount'),
+    booking ? getNumber(booking, 'teams') : null,
+    booking ? getNumber(booking, 'nbTeams') : null
+  ]
+
+  return candidates.find(value => value !== null) ?? null
+}
+
+// Extract the booking or order reference displayed by 4escape.
+const extractBookingReference = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const directOrder = getRecord(event, 'order')
+
+  return (order ? getString(order, 'reference') : null)
+    || (directOrder ? getString(directOrder, 'reference') : null)
+    || (booking ? getString(booking, 'reference') : null)
+}
+
+// Extract the reservation source when 4escape exposes it.
+const extractBookingSource = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const directOrder = getRecord(event, 'order')
+
+  return (order ? getString(order, 'source') : null)
+    || (directOrder ? getString(directOrder, 'source') : null)
+    || (booking ? getString(booking, 'origin') : null)
+}
+
+// Extract the remaining amount due in euros when the API exposes it in cents.
+const extractRemainingDue = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const directOrder = getRecord(event, 'order')
+  const amountInCents = order?.aggregate_amount_due ?? directOrder?.aggregate_amount_due
+
+  return typeof amountInCents === 'number' && Number.isFinite(amountInCents)
+    ? amountInCents / 100
+    : null
+}
+
+// Extract the total customer-facing amount in euros.
+const extractAmountTotal = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const directOrder = getRecord(event, 'order')
+  const amountInCents = order?.amount_charged
+    ?? directOrder?.amount_charged
+    ?? booking?.amount_charged
+
+  return typeof amountInCents === 'number' && Number.isFinite(amountInCents)
+    ? amountInCents / 100
+    : null
+}
+
+// Derive the amount already paid from the total charged amount and remaining due.
+const extractAmountPaid = (amountTotal: number | null, remainingDue: number | null) => {
+  if (amountTotal === null || remainingDue === null) {
+    return null
+  }
+
+  return Math.max(0, Math.min(amountTotal, amountTotal - remainingDue))
+}
+
+// Determine payment status using due amount first, then known boolean flags.
+const extractPaymentStatus = (event: UnknownRecord, isBooked: boolean, remainingDue: number | null): PlanningItem['paymentStatus'] => {
+  if (!isBooked) {
+    return 'not_applicable'
+  }
+
+  if (remainingDue !== null) {
+    return remainingDue <= 0 ? 'paid' : 'unpaid'
+  }
+
+  const booking = getRecord(event, 'booking')
+  const order = booking ? getRecord(booking, 'order') : null
+  const paidFlag = booking ? getBoolean(booking, 'paid') ?? getBoolean(booking, 'is_paid') : null
+  const orderPaidFlag = order ? getBoolean(order, 'paid') ?? getBoolean(order, 'is_paid') : null
+  const resolved = paidFlag ?? orderPaidFlag
+
+  return resolved === null ? 'unknown' : resolved ? 'paid' : 'unpaid'
+}
+
+// Extract a room identifier from known event shapes.
+const extractRoomId = (event: UnknownRecord) => {
+  const slot = getRecord(event, 'slot')
+  const booking = getRecord(event, 'booking')
+  const room = getRecord(event, 'room')
+  const candidateValues = [
+    event.roomId,
+    event.resourceId,
+    slot?.room,
+    booking?.room,
+    room
+  ]
+
+  for (const candidate of candidateValues) {
+    const id = extractExternalId(candidate)
+
+    if (id) {
+      return id.startsWith('room-') ? id.slice(5) : id
+    }
+  }
+
+  return null
+}
+
+// Extract a readable room label directly from an event when the HTML map is incomplete.
+const extractRoomLabel = (event: UnknownRecord) => {
+  const room = getRecord(event, 'room')
+  const slot = getRecord(event, 'slot')
+  const booking = getRecord(event, 'booking')
+  const bookingRoom = booking ? getRecord(booking, 'room') : null
+
+  return getString(event, 'roomName')
+    || (room ? getString(room, 'name') || getString(room, 'title') || getString(room, 'label') : null)
+    || (bookingRoom ? getString(bookingRoom, 'name') || getString(bookingRoom, 'title') || getString(bookingRoom, 'label') : null)
+    || (slot ? getString(slot, 'roomName') : null)
+}
+
+// Recursively collect every object carrying a start date instead of assuming one fixed JSON envelope.
+const collectPlanningCandidates = (payload: unknown) => {
+  const candidates: UnknownRecord[] = []
+  const visited = new Set<unknown>()
+
+  const walk = (value: unknown) => {
+    if (!value || typeof value !== 'object' || visited.has(value)) {
+      return
+    }
+
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        walk(item)
+      }
+      return
+    }
+
+    const record = value as UnknownRecord
+    const hasStart = Boolean(extractStart(record))
+
+    if (hasStart) {
+      candidates.push(record)
+    }
+
+    for (const [key, nested] of Object.entries(record)) {
+      if (
+        hasStart
+        && ['slot', 'booking', 'customer', 'order'].includes(key)
+      ) {
+        continue
+      }
+
+      if (nested && typeof nested === 'object') {
+        walk(nested)
+      }
+    }
+  }
+
+  walk(payload)
+  return candidates
+}
+
+// Extract the booking identifier used to merge duplicate 4escape representations.
+const extractBookingId = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+
+  return (booking ? getString(booking, '_id') || getString(booking, 'id') : null)
+    || getString(event, 'bookingId')
+    || extractExternalId(event.booking)
+    || getClassEntityId(event, 'booking')
+}
+
+// Extract the physical slot identifier used to match empty and booked representations of the same session.
+const extractSlotId = (event: UnknownRecord) => {
+  const slot = getRecord(event, 'slot')
+
+  return getString(event, 'slotId')
+    || (slot ? getString(slot, '_id') || getString(slot, 'id') : null)
+    || getClassEntityId(event, 'slot')
+}
+
+// Index the distinct physical slots represented by each booking before choosing cache keys.
+const collectBookedSlotIdsByBooking = (events: UnknownRecord[]) => {
+  const bookedSlotIds = new Map<string, Set<string>>()
+
+  for (const event of events) {
+    if (!extractBookedState(event) || isCancelledEvent(event)) {
+      continue
+    }
+
+    const bookingId = extractBookingId(event)
+    const slotId = extractSlotId(event)
+
+    if (!bookingId || !slotId) {
+      continue
+    }
+
+    const slotIds = bookedSlotIds.get(bookingId) ?? new Set<string>()
+    slotIds.add(slotId)
+    bookedSlotIds.set(bookingId, slotIds)
+  }
+
+  return bookedSlotIds
+}
+
+// Rank normalized representations by the information that makes one physical session authoritative.
+const getPlanningItemRichness = (item: PlanningItem) => (
+  (item.isBooked ? 100 : 0)
+  + (item.bookingId ? 40 : 0)
+  + (item.customerName ? 20 : 0)
+  + (item.amountTotal !== null ? 10 : 0)
+  + (item.playerCount !== null && item.playerCount > 0 ? 5 : 0)
+  + item.gmExternalIds.length
+)
+
+// Give finished/played booking representations priority over stale or background variants returned for the same slot.
+const getRawEventRichness = (event: UnknownRecord) => {
+  const className = getClassName(event)
+  const booking = getRecord(event, 'booking')
+  const session = booking ? getRecord(booking, 'session') : getRecord(event, 'session')
+  let score = 0
+
+  if (className.includes('played-event')) score += 80
+  if (className.includes('booking-session-status-finished-event')) score += 60
+  if (className.includes('booked-event')) score += 30
+  if (className.includes('empty-event')) score -= 20
+  if (booking && getBoolean(booking, 'is_played') === true) score += 80
+  if (session && getString(session, 'status') === 'finished') score += 60
+
+  return score
+}
+
+// Convert raw 4escape events into the complete cache model needed by 4GMs.
+export const normalizePlanningSnapshotItems = (
+  payload: unknown,
+  rooms: Map<string, string>,
+  timezone = 'Europe/Paris'
+): PlanningItem[] => {
+  const items = new Map<string, PlanningItem>()
+  const itemScores = new Map<string, number>()
+  const rawEvents = collectPlanningCandidates(payload)
+  const bookedSlotIdsByBooking = collectBookedSlotIdsByBooking(rawEvents)
+
+  for (const rawEvent of rawEvents) {
+    const gmIds = extractGmIds(rawEvent)
+
+    if (gmIds.length === 0 || isCancelledEvent(rawEvent)) {
+      continue
+    }
+
+    const rawStart = extractStart(rawEvent)
+
+    if (!rawStart) {
+      continue
+    }
+
+    const isBooked = extractBookedState(rawEvent)
+    const start = isBooked
+      ? extractCanonicalBookedTimestamp(rawEvent, 'start', rawStart, timezone)
+      : normalizePlanningTimestamp(rawStart, timezone)
+    const end = isBooked
+      ? extractCanonicalBookedTimestamp(rawEvent, 'end', extractEnd(rawEvent), timezone)
+      : normalizePlanningTimestamp(extractEnd(rawEvent), timezone)
+
+    if (!start) {
+      continue
+    }
+
+    const roomId = extractRoomId(rawEvent)
+    const directRoomLabel = extractRoomLabel(rawEvent)
+    const roomName = roomId ? rooms.get(roomId) || directRoomLabel || roomId : directRoomLabel || 'Salle inconnue'
+    const bookingId = extractBookingId(rawEvent)
+    const slotId = extractSlotId(rawEvent)
+    const bookingSlotIds = bookingId ? bookedSlotIdsByBooking.get(bookingId) : null
+    const singleBookingSlotId = bookingSlotIds?.size === 1 ? [...bookingSlotIds][0] ?? null : null
+    const effectiveSlotId = slotId || singleBookingSlotId
+    const bookingSpansMultipleSlots = (bookingSlotIds?.size ?? 0) > 1
+    const eventId = getString(rawEvent, '_id') || getString(rawEvent, 'id') || effectiveSlotId || bookingId
+    const signature = `${start}|${end ?? ''}|${roomId ?? roomName}|${[...gmIds].sort().join(',')}`
+    const cacheKey = effectiveSlotId && !bookingSpansMultipleSlots
+      ? effectiveSlotId
+      : isBooked && bookingId
+        ? `booking:${bookingId}`
+        : effectiveSlotId || eventId || createHash('sha1').update(signature).digest('hex')
+    const remainingDue = extractRemainingDue(rawEvent)
+    const amountTotal = extractAmountTotal(rawEvent)
+    const amountPaid = extractAmountPaid(amountTotal, remainingDue)
+    const stableId = eventId || cacheKey
+    const item: PlanningItem = {
+      id: stableId,
+      cacheKey,
+      start,
+      end,
+      roomId,
+      roomName,
+      gmExternalIds: [...new Set(gmIds)].sort(),
+      isBooked,
+      playerCount: extractPlayerCount(rawEvent),
+      teamCount: extractTeamCount(rawEvent),
+      customerName: extractCustomerName(rawEvent, isBooked),
+      paymentStatus: extractPaymentStatus(rawEvent, isBooked, remainingDue),
+      remainingDue,
+      amountPaid,
+      amountTotal,
+      bookingId,
+      bookingReference: extractBookingReference(rawEvent),
+      bookingSource: extractBookingSource(rawEvent),
+      iconUrls: extractIconUrls(rawEvent)
+    }
+    const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
+    const existingScore = itemScores.get(cacheKey)
+
+    if (existingScore === undefined || score > existingScore) {
+      items.set(cacheKey, item)
+      itemScores.set(cacheKey, score)
+    }
+  }
+
+  const physicalSessions = new Map<string, PlanningItem>()
+  const physicalScores = new Map<string, number>()
+
+  for (const item of items.values()) {
+    const physicalKey = `${item.start}|${item.roomId || item.roomName}`
+    const score = itemScores.get(item.cacheKey) ?? getPlanningItemRichness(item)
+    const existing = physicalSessions.get(physicalKey)
+    const existingScore = physicalScores.get(physicalKey)
+
+    if (
+      !existing
+      || item.isBooked && !existing.isBooked
+      || item.isBooked === existing.isBooked && (existingScore === undefined || score > existingScore)
+    ) {
+      physicalSessions.set(physicalKey, item)
+      physicalScores.set(physicalKey, score)
+    }
+  }
+
+  return [...physicalSessions.values()].sort((a, b) => a.start.localeCompare(b.start))
+}
+
+// Filter a normalized planning snapshot to one Game Master or any known aliases.
+export const normalizePlanningItems = (
+  payload: unknown,
+  gmExternalId: string | string[],
+  rooms: Map<string, string>
+): PlanningItem[] => {
+  const selectedGmIds = new Set(Array.isArray(gmExternalId) ? gmExternalId : [gmExternalId])
+
+  return normalizePlanningSnapshotItems(payload, rooms)
+    .filter(item => item.gmExternalIds.some(id => selectedGmIds.has(id)))
+}
+
+// Parse the calendar-only portion of a 4escape planning date as UTC for deterministic day splitting.
+const parseCalendarDate = (value: string) => {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
+
+  if (!match) {
+    throw new Error('Fenêtre de planning 4escape invalide')
+  }
+
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+}
+
+// Format a pure UTC calendar container into the date-time syntax expected by 4escape.
+const formatCalendarDate = (date: Date) => {
+  const year = date.getUTCFullYear()
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
+  return `${year}-${month}-${day}T00:00:00`
+}
+
+// Split a larger planning range into the one-day timelineDay requests already proven by the 4escape web flow.
+export const splitPlanningWindowIntoDays = (window: PlanningWindow) => {
+  const start = parseCalendarDate(window.start)
+  const end = parseCalendarDate(window.end)
+  const days: PlanningWindow[] = []
+
+  for (const cursor = new Date(start); cursor < end && days.length < 35; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+    const next = new Date(cursor)
+    next.setUTCDate(next.getUTCDate() + 1)
+    days.push({ start: formatCalendarDate(cursor), end: formatCalendarDate(next) })
+  }
+
+  if (days.length === 0 || days.length >= 35 && days[days.length - 1]?.end !== formatCalendarDate(end)) {
+    throw new Error('Fenêtre de planning 4escape invalide ou trop grande')
+  }
+
+  return days
+}
+
+// Merge normalized planning results while preserving the richest representation across adjacent 4escape day requests.
+export const mergeNormalizedPlanningItems = (groups: PlanningItem[][]) => {
+  const itemsByCacheKey = new Map<string, PlanningItem>()
+
+  for (const group of groups) {
+    for (const item of group) {
+      const existing = itemsByCacheKey.get(item.cacheKey)
+
+      if (!existing || getPlanningItemRichness(item) > getPlanningItemRichness(existing)) {
+        itemsByCacheKey.set(item.cacheKey, item)
+      }
+    }
+  }
+
+  const physicalSessions = new Map<string, PlanningItem>()
+
+  for (const item of itemsByCacheKey.values()) {
+    const physicalKey = `${item.start}|${item.roomId || item.roomName}`
+    const existing = physicalSessions.get(physicalKey)
+
+    if (
+      !existing
+      || item.isBooked && !existing.isBooked
+      || item.isBooked === existing.isBooked && getPlanningItemRichness(item) > getPlanningItemRichness(existing)
+    ) {
+      physicalSessions.set(physicalKey, item)
+    }
+  }
+
+  return [...physicalSessions.values()].sort((a, b) => a.start.localeCompare(b.start))
+}
+
+// Build the exact x-www-form-urlencoded planning body observed in the 4escape browser request.
+export const buildPlanningFormBody = (window: PlanningWindow, premiseIds: string[]) => {
+  const body = new URLSearchParams()
+  body.set('start', window.start)
+  body.set('end', window.end)
+  body.set('view', 'timelineDay')
+  body.set('cache', 'false')
+
+  for (const premiseId of premiseIds) {
+    body.append('premises[]', premiseId)
+  }
+
+  return body
+}
+
+// Normalize a Game Master display name so harmless accents, punctuation or first/last-name order do not break alias matching.
+const normalizeGmNameSignature = (name: string) => name
+  .normalize('NFD')
+  .replace(/\p{Diacritic}/gu, '')
+  .toLocaleLowerCase('fr')
+  .match(/[a-z0-9]+/g)
+  ?.sort()
+  .join(' ') || ''
+
+// HTTP client that reproduces the minimal authenticated 4escape browser flow.
+export class FourEscapeClient {
+  private readonly baseUrl: string
+  private readonly cookies = new CookieJar()
+
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl.replace(/\/$/, '')
+  }
+
+  // Send a request to 4escape while maintaining its session cookie.
+  private async request(path: string, init: RequestInit = {}) {
+    const headers = new Headers(init.headers)
+    const cookieHeader = this.cookies.toHeader()
+
+    headers.set('user-agent', `4GMs/${APP_VERSION}`)
+
+    if (cookieHeader) {
+      headers.set('cookie', cookieHeader)
+    }
+
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000)
+    })
+
+    this.cookies.capture(response)
+    return response
+  }
+
+  // Read premises from the public login page.
+  async discoverPremises() {
+    const response = await this.request('/login')
+
+    if (!response.ok) {
+      throw new Error(`4escape a répondu HTTP ${response.status} sur /login`)
+    }
+
+    return parsePremisesFromLoginHtml(await response.text())
+  }
+
+  // Create one authenticated 4escape session without assuming access to the members administration page.
+  private async authenticate(input: LoginInput) {
+    await this.discoverPremises()
+
+    const body = new URLSearchParams({
+      returnTo: '/admin/planning',
+      ps: '4',
+      username: input.username,
+      password: input.password
+    })
+
+    if (input.premiseId) {
+      body.set('premise', input.premiseId)
+    }
+
+    const response = await this.request('/login', {
+      method: 'POST',
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: this.baseUrl,
+        referer: `${this.baseUrl}/login`
+      },
+      body
+    })
+
+    if (response.status >= 400) {
+      throw new Error(`Connexion 4escape refusée (HTTP ${response.status})`)
+    }
+  }
+
+  // Authenticate and verify that the account can access the planning for this 4escape platform.
+  async verifyIdentity(input: LoginInput) {
+    await this.authenticate(input)
+    const planningHtml = await this.fetchPlanningDocument()
+    const identity = parseAuthenticatedUserFromPlanningHtml(planningHtml)
+
+    if (!identity.externalId) {
+      throw new Error('Connexion réussie mais identité 4escape impossible à identifier')
+    }
+
+    return identity
+  }
+
+  // Authenticate against 4escape and fetch the members administration page when the account has access.
+  async login(input: LoginInput) {
+    await this.authenticate(input)
+
+    const membersResponse = await this.request('/admin/rooms/members', {
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        referer: `${this.baseUrl}/admin/planning`
+      }
+    })
+
+    if (membersResponse.status >= 300 && membersResponse.status < 400) {
+      throw new Error('Identifiants 4escape invalides ou accès administrateur insuffisant')
+    }
+
+    const membersHtml = await membersResponse.text()
+
+    if (!membersResponse.ok || looksLikeLoginPage(membersHtml)) {
+      throw new Error('Identifiants 4escape invalides ou accès administrateur insuffisant')
+    }
+
+    return membersHtml
+  }
+
+  // Fetch one planning document while keeping the authenticated cookie jar.
+  private async fetchPlanningDocument(date?: string) {
+    const path = date ? `/admin/planning?date=${encodeURIComponent(date)}` : '/admin/planning'
+    const response = await this.request(path, {
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        referer: `${this.baseUrl}/login`
+      }
+    })
+
+    if (!response.ok) {
+      throw new Error(`Impossible de charger le planning 4escape (HTTP ${response.status})`)
+    }
+
+    const html = await response.text()
+
+    if (looksLikeLoginPage(html)) {
+      throw new Error('La session 4escape a expiré avant le chargement du planning')
+    }
+
+    return html
+  }
+
+  // Fetch Game Masters from the dedicated page and merge the account IDs exposed by BookingData.members.
+  async fetchMembers(input: LoginInput) {
+    const membersHtml = await this.login(input)
+    const members = new Map<string, GmMember>()
+
+    for (const member of parseMembersFromHtml(membersHtml)) {
+      members.set(member.externalId, member)
+    }
+
+    try {
+      const planningHtml = await this.fetchPlanningDocument()
+
+      for (const member of parseMembersFromPlanningHtml(planningHtml)) {
+        members.set(member.externalId, member)
+      }
+    } catch {
+      // The dedicated members page remains a valid fallback when planning metadata is unavailable.
+    }
+
+    return [...members.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+  }
+
+  // Fetch one raw timelineDay payload using the exact form-urlencoded shape emitted by 4escape.
+  private async fetchPlanningPayload(premiseIds: string[], window: PlanningWindow) {
+    const planningBody = buildPlanningFormBody(window, premiseIds)
+    const refererDate = window.start.slice(0, 10)
+    const jsonResponse = await this.request('/admin/planning/json', {
+      method: 'POST',
+      headers: {
+        accept: '*/*',
+        'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        origin: this.baseUrl,
+        referer: `${this.baseUrl}/admin/planning?date=${refererDate}`,
+        'x-requested-with': 'XMLHttpRequest'
+      },
+      body: planningBody
+    })
+
+    if (!jsonResponse.ok) {
+      throw new Error(`Impossible de charger les données du planning (HTTP ${jsonResponse.status})`)
+    }
+
+    const responseText = await jsonResponse.text()
+
+    try {
+      const payload = JSON.parse(responseText) as unknown
+
+      if (isRecord(payload) && payload.success === false) {
+        throw new Error('4escape a refusé la récupération du planning')
+      }
+
+      return payload
+    } catch (error) {
+      if (error instanceof Error && error.message === '4escape a refusé la récupération du planning') {
+        throw error
+      }
+
+      if (looksLikeLoginPage(responseText)) {
+        throw new Error('La session 4escape a expiré pendant le chargement du planning')
+      }
+
+      throw new Error('4escape a renvoyé un planning dans un format inattendu')
+    }
+  }
+
+  // Fetch the authenticated booking modal fragment for one cached booking.
+  async fetchBookingModal(input: {
+    username: string
+    password: string
+    premiseId?: string
+    bookingId: string
+    date: string
+  }) {
+    await this.authenticate({
+      username: input.username,
+      password: input.password,
+      premiseId: input.premiseId
+    })
+    await this.fetchPlanningDocument(input.date)
+
+    const body = new URLSearchParams({ bookingId: input.bookingId })
+    const response = await this.request('/admin/planning/modal-slot-booked', {
+      method: 'POST',
+      headers: {
+        accept: '*/*',
+        'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        origin: this.baseUrl,
+        referer: `${this.baseUrl}/admin/planning?date=${encodeURIComponent(input.date)}`,
+        'x-requested-with': 'XMLHttpRequest'
+      },
+      body
+    })
+
+    if (!response.ok) {
+      throw new Error(`Impossible de charger la réservation 4escape (HTTP ${response.status})`)
+    }
+
+    const html = await response.text()
+
+    if (looksLikeLoginPage(html)) {
+      throw new Error('La session 4escape a expiré pendant le chargement de la réservation')
+    }
+
+    return html
+  }
+
+  // Fetch the proven timelineDay flow one day at a time and return the full location snapshot.
+  async fetchPlanningSnapshot(input: PlanningWindow & {
+    username: string
+    password: string
+    premiseIds: string[]
+    timezone?: string
+  }) {
+    const loginPremiseId = input.premiseIds[0]
+
+    await this.login({
+      username: input.username,
+      password: input.password,
+      premiseId: loginPremiseId
+    })
+
+    const firstDate = input.start.slice(0, 10)
+    const planningHtml = await this.fetchPlanningDocument(firstDate)
+    const rooms = parseRoomsFromPlanningHtml(planningHtml)
+    const planningMembers = parseMembersFromPlanningHtml(planningHtml)
+    const dailyGroups: PlanningItem[][] = []
+    let rawEventCount = 0
+    let populatedDayCount = 0
+    const days = splitPlanningWindowIntoDays(input)
+
+    for (const day of days) {
+      const payload = await this.fetchPlanningPayload(input.premiseIds, day)
+      rawEventCount += collectPlanningCandidates(payload).length
+      const normalized = normalizePlanningSnapshotItems(payload, rooms, input.timezone)
+
+      if (normalized.length > 0) {
+        populatedDayCount += 1
+      }
+
+      dailyGroups.push(normalized)
+    }
+
+    return {
+      items: mergeNormalizedPlanningItems(dailyGroups),
+      planningMembers,
+      rooms: [...rooms.entries()].map(([externalId, name]) => ({ externalId, name })),
+      diagnostics: {
+        daysRequested: days.length,
+        rawEventCount,
+        populatedDayCount,
+        roomCount: rooms.size,
+        planningMemberCount: planningMembers.length
+      }
+    }
+  }
+
+  // Preserve the Game Master-filtered helper for focused tests and diagnostic tooling.
+  async fetchPlanning(input: PlanningWindow & {
+    username: string
+    password: string
+    premiseIds: string[]
+    gmExternalIds: string[]
+    gmName?: string
+  }) {
+    const snapshot = await this.fetchPlanningSnapshot(input)
+    const resolvedGmIds = new Set(input.gmExternalIds)
+
+    if (input.gmName) {
+      const normalizedName = normalizeGmNameSignature(input.gmName)
+
+      for (const member of snapshot.planningMembers) {
+        if (normalizeGmNameSignature(member.name) === normalizedName) {
+          resolvedGmIds.add(member.externalId)
+        }
+      }
+    }
+
+    return {
+      items: snapshot.items.filter(item => item.gmExternalIds.some(id => resolvedGmIds.has(id))),
+      diagnostics: {
+        daysRequested: snapshot.diagnostics.daysRequested,
+        rawEventCount: snapshot.diagnostics.rawEventCount,
+        matchedDayCount: new Set(
+          snapshot.items
+            .filter(item => item.gmExternalIds.some(id => resolvedGmIds.has(id)))
+            .map(item => item.start.slice(0, 10))
+        ).size,
+        roomCount: snapshot.diagnostics.roomCount,
+        planningMemberCount: snapshot.diagnostics.planningMemberCount,
+        resolvedGmAliasCount: resolvedGmIds.size
+      }
+    }
+  }
+
+}

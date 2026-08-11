@@ -1,0 +1,399 @@
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import { hashSessionToken, requireAdmin, SESSION_COOKIE_NAME } from '../lib/auth.js'
+import {
+  countAdmins,
+  deleteLocation,
+  deleteUser,
+  deleteUserGmProfile,
+  findLocationById,
+  gmMemberExists,
+  listAdminUsers,
+  listGmMembers,
+  listLocations,
+  setLocationRegistrationCodeHash,
+  setUserAdmin,
+  startSessionImpersonation,
+  updateLocationConnectionStatus,
+  upsertUserGmProfile,
+  userExists,
+  type AppDatabase
+} from '../lib/database.js'
+import { hashSecret } from '../lib/password.js'
+import { validateRegistrationCode } from '../lib/validation.js'
+import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
+import { LogService } from '../services/logService.js'
+import { realtimeService } from '../services/realtimeService.js'
+import {
+  createLocation,
+  editLocation,
+  getAdminLocationView,
+  syncLocationMembers,
+  testEditedLocationConnection,
+  testLocationConnection,
+  type LocationConnectionInput
+} from '../services/locationService.js'
+
+interface NumericIdParams {
+  id: string
+}
+
+interface AdminProfileInput {
+  locationId?: unknown
+  gmExternalId?: unknown
+}
+
+interface AdminUserUpdateInput {
+  isAdmin?: unknown
+  profiles?: unknown
+}
+
+interface AdminImpersonationInput {
+  userId?: unknown
+  mode?: unknown
+}
+
+// Parse and validate a numeric route identifier.
+const parseNumericId = (value: string, label: string) => {
+  const id = Number.parseInt(value, 10)
+
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new Error(`${label} invalide`)
+  }
+
+  return id
+}
+
+// Return a concise backend error without leaking credentials or raw upstream responses.
+const sendOperationError = (reply: FastifyReply, error: unknown) => {
+  const message = error instanceof Error ? error.message : 'Erreur inconnue'
+  return reply.code(400).send({ message })
+}
+
+// Normalize and validate the complete set of user profile changes before writing anything.
+const validateUserProfiles = (database: AppDatabase, value: unknown) => {
+  if (!Array.isArray(value)) {
+    throw new Error('Paramètres utilisateur invalides')
+  }
+
+  return value.map(rawProfile => {
+    if (!rawProfile || typeof rawProfile !== 'object') {
+      throw new Error('Paramètre utilisateur invalide')
+    }
+
+    const profile = rawProfile as AdminProfileInput
+    const locationId = typeof profile.locationId === 'number'
+      ? profile.locationId
+      : Number.parseInt(String(profile.locationId ?? ''), 10)
+    const gmExternalId = typeof profile.gmExternalId === 'string' ? profile.gmExternalId.trim() : ''
+
+    if (!Number.isInteger(locationId) || locationId <= 0 || !findLocationById(database, locationId)) {
+      throw new Error('Établissement invalide dans les paramètres utilisateur')
+    }
+
+    if (gmExternalId && !gmMemberExists(database, locationId, gmExternalId)) {
+      throw new Error('Game Master invalide dans les paramètres utilisateur')
+    }
+
+    return { locationId, gmExternalId }
+  })
+}
+
+// Register administrator-only location, account and security settings routes.
+export const registerAdminRoutes = (
+  app: FastifyInstance,
+  database: AppDatabase,
+  encryptionKey: Buffer,
+  logService: LogService
+) => {
+  app.get('/api/admin/locations', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    return {
+      locations: listLocations(database)
+        .map(location => getAdminLocationView(database, encryptionKey, location.id))
+        .filter(Boolean)
+    }
+  })
+
+  app.post('/api/admin/locations/test', {
+    config: { rateLimit: { max: 20, timeWindow: '5 minutes' } }
+  }, async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const result = await testLocationConnection(request.body as LocationConnectionInput)
+      logService.write('ok', 'admin', 'Test de connexion 4escape réussi', { premiseCount: result.premiseCount, gmCount: result.gmCount })
+      return result
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur inconnue'
+      logService.write('error', 'admin', 'Test de connexion 4escape échoué', { message })
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.post('/api/admin/locations', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const result = await createLocation(database, encryptionKey, request.body as LocationConnectionInput)
+      logService.write('ok', 'admin', 'Établissement 4escape ajouté', { locationId: result.locationId, premiseCount: result.premiseCount, gmCount: result.gmCount })
+      realtimeService.publish({ type: 'locations-updated', locationId: result.locationId })
+      return reply.code(201).send(result)
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.put<{ Params: NumericIdParams }>('/api/admin/locations/:id', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      const result = await editLocation(database, encryptionKey, locationId, request.body as LocationConnectionInput)
+      logService.write('ok', 'admin', 'Établissement 4escape modifié', { locationId, premiseCount: result.premiseCount, gmCount: result.gmCount })
+      realtimeService.publish({ type: 'locations-updated', locationId })
+      return result
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.delete<{ Params: NumericIdParams }>('/api/admin/locations/:id', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      deleteLocation(database, locationId)
+      logService.write('warning', 'admin', 'Établissement 4escape supprimé', { locationId })
+      realtimeService.publish({ type: 'locations-updated', locationId })
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.post<{ Params: NumericIdParams }>('/api/admin/locations/:id/test', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    let locationId: number | null = null
+
+    try {
+      locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      const result = await testEditedLocationConnection(
+        database,
+        encryptionKey,
+        locationId,
+        request.body as Partial<LocationConnectionInput>
+      )
+      updateLocationConnectionStatus(database, locationId, true)
+      logService.write('ok', 'admin', 'Test d’un établissement enregistré réussi', { locationId, premiseCount: result.premiseCount, gmCount: result.gmCount })
+      return result
+    } catch (error) {
+      if (locationId !== null) {
+        updateLocationConnectionStatus(database, locationId, false)
+      }
+      const message = error instanceof Error ? error.message : 'Erreur inconnue'
+      logService.write('error', 'admin', 'Test d’un établissement enregistré échoué', { locationId, message })
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.post<{ Params: NumericIdParams }>('/api/admin/locations/:id/sync-members', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      const members = await syncLocationMembers(database, encryptionKey, locationId)
+      logService.write('ok', 'admin', 'Synchronisation des Game Masters terminée', { locationId, gmCount: members.length })
+      return { success: true, gmCount: members.length }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.post('/api/admin/impersonate', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+
+    if (!admin) {
+      return
+    }
+
+    try {
+      const body = request.body as AdminImpersonationInput
+      const mode = body.mode === 'new' ? 'new' : 'user'
+      const targetUserId = mode === 'new'
+        ? admin.id
+        : parseNumericId(String(body.userId ?? ''), 'Identifiant utilisateur')
+
+      if (!userExists(database, targetUserId)) {
+        return reply.code(404).send({ message: 'Compte introuvable' })
+      }
+
+      const token = request.cookies[SESSION_COOKIE_NAME]
+
+      if (!token) {
+        return reply.code(401).send({ message: 'Session administrateur introuvable' })
+      }
+
+      startSessionImpersonation(database, hashSessionToken(token), admin.id, targetUserId, mode)
+      logService.write('info', 'admin', 'Mode « Voir en tant que » activé', {
+        adminUserId: admin.id,
+        targetUserId,
+        previewNewUser: mode === 'new'
+      })
+
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.get('/api/admin/users', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+
+    if (!admin) {
+      return
+    }
+
+    return {
+      users: listAdminUsers(database).map(user => ({
+        ...user,
+        isCurrent: user.id === admin.id
+      })),
+      locations: listLocations(database).map(location => ({
+        id: location.id,
+        label: location.label,
+        gms: listGmMembers(database, location.id)
+      }))
+    }
+  })
+
+  app.put<{ Params: NumericIdParams }>('/api/admin/users/:id', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+
+    if (!admin) {
+      return
+    }
+
+    try {
+      const userId = parseNumericId(request.params.id, 'Identifiant utilisateur')
+
+      if (!userExists(database, userId)) {
+        return reply.code(404).send({ message: 'Compte introuvable' })
+      }
+
+      const body = request.body as AdminUserUpdateInput
+      const roleChange = typeof body.isAdmin === 'boolean' ? body.isAdmin : null
+      const profiles = body.profiles === undefined ? null : validateUserProfiles(database, body.profiles)
+
+      if (roleChange === false && userId === admin.id) {
+        return reply.code(400).send({ message: 'Tu ne peux pas retirer ton propre accès administrateur' })
+      }
+
+      const target = listAdminUsers(database).find(user => user.id === userId)
+
+      if (target?.isAdmin && roleChange === false && countAdmins(database) <= 1) {
+        return reply.code(400).send({ message: 'Il doit rester au moins un administrateur' })
+      }
+
+      const transaction = database.transaction(() => {
+        if (roleChange !== null) {
+          setUserAdmin(database, userId, roleChange)
+        }
+
+        if (profiles) {
+          for (const profile of profiles) {
+            if (profile.gmExternalId) {
+              upsertUserGmProfile(database, userId, profile.locationId, profile.gmExternalId)
+            } else {
+              deleteUserGmProfile(database, userId, profile.locationId)
+            }
+          }
+        }
+      })
+
+      transaction()
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.delete<{ Params: NumericIdParams }>('/api/admin/users/:id', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+
+    if (!admin) {
+      return
+    }
+
+    try {
+      const userId = parseNumericId(request.params.id, 'Identifiant utilisateur')
+
+      if (userId === admin.id) {
+        return reply.code(400).send({ message: 'Tu ne peux pas supprimer ton propre compte depuis cette page' })
+      }
+
+      const target = listAdminUsers(database).find(user => user.id === userId)
+
+      if (!target) {
+        return reply.code(404).send({ message: 'Compte introuvable' })
+      }
+
+      if (target.isAdmin && countAdmins(database) <= 1) {
+        return reply.code(400).send({ message: 'Il doit rester au moins un administrateur' })
+      }
+
+      deleteUser(database, userId)
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
+  app.put<{ Params: NumericIdParams }>('/api/admin/locations/:id/registration-code', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      const location = findLocationById(database, locationId)
+
+      if (!location) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      const body = request.body as { registrationCode?: unknown }
+      const registrationCode = validateRegistrationCode(body.registrationCode)
+      const existingLocationId = await findLocationIdByRegistrationCode(database, registrationCode, locationId)
+
+      if (existingLocationId) {
+        const existingLocation = findLocationById(database, existingLocationId)
+        return reply.code(409).send({
+          message: `Ce code est déjà utilisé par ${existingLocation?.label || 'un autre établissement'}`
+        })
+      }
+
+      setLocationRegistrationCodeHash(database, locationId, await hashSecret(registrationCode))
+      logService.write('ok', 'admin', 'Code d’inscription d’un établissement remplacé', { locationId })
+      realtimeService.publish({ type: 'locations-updated', locationId })
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+}

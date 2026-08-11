@@ -1,0 +1,342 @@
+import type { FastifyInstance } from 'fastify'
+import { requireAdmin, requireUser } from '../lib/auth.js'
+import {
+  addUserLocationAffiliation,
+  findLocationById,
+  getUserGmProfile,
+  getUserLocationVerifiedAt,
+  getUserPlanningPreferences,
+  getUserPrimaryColor,
+  getUserThemeBackground,
+  hasUserEscapeCredentials,
+  listGmMembers,
+  hasUserLocationAffiliation,
+  listLocations,
+  listUserLocationAffiliationIds,
+  listUserNotificationPreferences,
+  setUserNotificationOptions,
+  setUserPlanningPreferences,
+  setUserPrimaryColor,
+  setUserThemeBackground,
+  type AppDatabase
+} from '../lib/database.js'
+import type { PlanningField, PlanningViewMode, ThemeBackground, ThemePrimaryColor } from '../types.js'
+import { validateRegistrationCode } from '../lib/validation.js'
+import { LogService } from '../services/logService.js'
+import {
+  getPlanningSyncInterval,
+  PLANNING_SYNC_INTERVAL_SUGGESTIONS,
+  setPlanningSyncInterval
+} from '../services/planningSettings.js'
+import { getStatsSyncInterval, setStatsSyncInterval } from '../services/statsSettings.js'
+import { realtimeService } from '../services/realtimeService.js'
+import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
+
+const ALLOWED_VIEWS = new Set<PlanningViewMode>(['cards', 'table', 'timeline'])
+const ALLOWED_FIELDS = new Set<PlanningField>([
+  'date',
+  'start',
+  'end',
+  'room',
+  'status',
+  'players',
+  'customer',
+  'payment',
+  'bookingLink',
+  'reference',
+  'source'
+])
+
+interface LocationIdParams {
+  id: string
+}
+
+// Validate a persisted planning display preference payload.
+const parsePlanningPreferences = (value: unknown) => {
+  if (!value || typeof value !== 'object') {
+    throw new Error('Préférences de planning invalides')
+  }
+
+  const record = value as Record<string, unknown>
+  const view = typeof record.view === 'string' && ALLOWED_VIEWS.has(record.view as PlanningViewMode)
+    ? record.view as PlanningViewMode
+    : null
+  const fields = Array.isArray(record.fields)
+    ? [...new Set(record.fields.filter((field): field is PlanningField => typeof field === 'string' && ALLOWED_FIELDS.has(field as PlanningField)))]
+    : null
+
+  const dayStartHour: 0 | 6 | null = record.dayStartHour === 0 ? 0 : record.dayStartHour === 6 ? 6 : null
+
+  if (!view || !fields || fields.length === 0 || dayStartHour === null) {
+    throw new Error('Choisis une vue, au moins un champ et un début de journée valide')
+  }
+
+  return { view, fields, dayStartHour }
+}
+
+// Parse a positive configured location identifier.
+const parseLocationId = (value: string) => {
+  const locationId = Number.parseInt(value, 10)
+
+  if (!Number.isInteger(locationId) || locationId <= 0) {
+    throw new Error('Établissement invalide')
+  }
+
+  return locationId
+}
+
+// Register user-facing settings and administrator synchronization settings.
+export const registerSettingsRoutes = (
+  app: FastifyInstance,
+  database: AppDatabase,
+  logService: LogService
+) => {
+  app.get('/api/settings', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    const notificationPreferences = new Map(
+      listUserNotificationPreferences(database, user.id)
+        .map(preference => [preference.locationId, preference])
+    )
+    const affiliationIds = new Set(listUserLocationAffiliationIds(database, user.id))
+    const visibleLocations = user.isFreshPreview
+      ? []
+      : listLocations(database).filter(location => user.isAdmin || affiliationIds.has(location.id))
+
+    return {
+      planning: getUserPlanningPreferences(database, user.id),
+      theme: {
+        primaryColor: getUserPrimaryColor(database, user.id),
+        background: getUserThemeBackground(database, user.id)
+      },
+      locations: visibleLocations.map(location => ({
+        id: location.id,
+        label: location.label,
+        gms: listGmMembers(database, location.id),
+        selectedGmId: getUserGmProfile(database, user.id, location.id),
+        verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
+        notificationsEnabled: notificationPreferences.get(location.id)?.enabled ?? false,
+        alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? true,
+        supportAlertEnabled: notificationPreferences.get(location.id)?.supportAlertEnabled ?? false,
+        supportDays: notificationPreferences.get(location.id)?.supportDays ?? ['fri', 'sat'],
+        hasStoredCredentials: hasUserEscapeCredentials(database, user.id, location.id)
+      })),
+      admin: user.isAdmin
+        ? {
+            planningSyncIntervalMinutes: getPlanningSyncInterval(database),
+            statsSyncIntervalMinutes: getStatsSyncInterval(database),
+            syncIntervalSuggestions: PLANNING_SYNC_INTERVAL_SUGGESTIONS
+          }
+        : null
+    }
+  })
+
+  app.post('/api/settings/affiliations', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    if (user.isFreshPreview) {
+      return reply.code(403).send({ message: 'Le mode « Nouveau » est un aperçu et ne modifie pas ton compte administrateur' })
+    }
+
+    if (user.isAdmin) {
+      return reply.code(400).send({ message: 'Un administrateur a déjà accès à tous les établissements' })
+    }
+
+    try {
+      const body = request.body as { registrationCode?: unknown }
+      const registrationCode = validateRegistrationCode(body.registrationCode)
+      const locationId = await findLocationIdByRegistrationCode(database, registrationCode)
+
+      if (!locationId) {
+        return reply.code(403).send({ message: 'Code d’établissement invalide' })
+      }
+
+      const location = findLocationById(database, locationId)
+
+      if (!location) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (hasUserLocationAffiliation(database, user.id, locationId)) {
+        return reply.code(409).send({
+          message: `${location.label} est déjà dans ta liste.`,
+          locationId,
+          locationLabel: location.label
+        })
+      }
+
+      addUserLocationAffiliation(database, user.id, locationId)
+      logService.write('ok', 'settings', 'Affiliation locale ajoutée par code', { userId: user.id, locationId })
+      realtimeService.publish({ type: 'locations-updated', userId: user.id, locationId })
+      return { success: true, locationId, locationLabel: location.label }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Code d’établissement invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put('/api/settings/theme', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const body = request.body as { primaryColor?: unknown; background?: unknown }
+      const allowedColors = new Set<ThemePrimaryColor>(['red', 'purple', 'orange', 'green', 'blue'])
+      const allowedBackgrounds = new Set<ThemeBackground>(['dark', 'gray', 'light'])
+
+      if (body.primaryColor !== undefined) {
+        if (typeof body.primaryColor !== 'string' || !allowedColors.has(body.primaryColor as ThemePrimaryColor)) {
+          throw new Error('Couleur principale invalide')
+        }
+
+        setUserPrimaryColor(database, user.id, body.primaryColor as ThemePrimaryColor)
+      }
+
+      if (body.background !== undefined) {
+        if (typeof body.background !== 'string' || !allowedBackgrounds.has(body.background as ThemeBackground)) {
+          throw new Error('Fond invalide')
+        }
+
+        setUserThemeBackground(database, user.id, body.background as ThemeBackground)
+      }
+
+      if (body.primaryColor === undefined && body.background === undefined) {
+        throw new Error('Préférence de thème manquante')
+      }
+
+      realtimeService.publish({ type: 'settings-updated', userId: user.id })
+      return {
+        success: true,
+        primaryColor: getUserPrimaryColor(database, user.id),
+        background: getUserThemeBackground(database, user.id)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Couleur invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put('/api/settings/planning', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const preferences = parsePlanningPreferences(request.body)
+      setUserPlanningPreferences(database, user.id, preferences)
+      realtimeService.publish({ type: 'settings-updated', userId: user.id })
+      return { success: true, planning: preferences }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Préférences invalides'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put<{ Params: LocationIdParams }>('/api/settings/locations/:id/notifications', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+
+      if (!findLocationById(database, locationId)) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (!user.isAdmin && !hasUserLocationAffiliation(database, user.id, locationId)) {
+        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
+      }
+
+      const body = request.body as {
+        enabled?: unknown
+        alertsOnShiftEnabled?: unknown
+        supportAlertEnabled?: unknown
+        supportDays?: unknown
+      }
+
+      if (typeof body.enabled !== 'boolean') {
+        throw new Error('Valeur de notification invalide')
+      }
+
+      const allowedDays = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
+      const supportDays = Array.isArray(body.supportDays)
+        ? [...new Set(body.supportDays.filter((day): day is string => typeof day === 'string' && allowedDays.has(day)))]
+        : ['fri', 'sat']
+      const alertsOnShiftEnabled = typeof body.alertsOnShiftEnabled === 'boolean' ? body.alertsOnShiftEnabled : true
+      const supportAlertEnabled = typeof body.supportAlertEnabled === 'boolean' ? body.supportAlertEnabled : false
+      const anyNotificationEnabled = body.enabled || alertsOnShiftEnabled || supportAlertEnabled
+
+      if (anyNotificationEnabled && (!getUserGmProfile(database, user.id, locationId) || !getUserLocationVerifiedAt(database, user.id, locationId))) {
+        return reply.code(409).send({ message: 'Vérifie ton affiliation 4escape et ton identité GM avant d’activer les notifications' })
+      }
+
+      setUserNotificationOptions(database, user.id, locationId, {
+        enabled: body.enabled,
+        alertsOnShiftEnabled,
+        supportAlertEnabled,
+        supportDays
+      })
+      logService.write('ok', 'settings', 'Préférence de notification modifiée', {
+        userId: user.id,
+        locationId,
+        enabled: body.enabled
+      })
+      realtimeService.publish({ type: 'settings-updated', userId: user.id, locationId })
+      return { success: true, enabled: body.enabled, alertsOnShiftEnabled, supportAlertEnabled, supportDays }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Paramètre invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put('/api/admin/settings/planning-sync', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const body = request.body as { intervalMinutes?: unknown }
+      const intervalMinutes = setPlanningSyncInterval(database, body.intervalMinutes)
+      logService.write('ok', 'settings', 'Intervalle de synchronisation du planning modifié', { intervalMinutes })
+      realtimeService.publish({ type: 'settings-updated' })
+      return { success: true, intervalMinutes }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Intervalle invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+
+  app.put('/api/admin/settings/stats-sync', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const body = request.body as { intervalMinutes?: unknown }
+      const intervalMinutes = setStatsSyncInterval(database, body.intervalMinutes)
+      logService.write('ok', 'settings', 'Intervalle de synchronisation des statistiques modifié', { intervalMinutes })
+      realtimeService.publish({ type: 'settings-updated' })
+      return { success: true, intervalMinutes }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Intervalle invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+}

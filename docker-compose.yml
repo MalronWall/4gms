@@ -1,0 +1,18 @@
+services:
+  4gms:
+    build: .
+    container_name: 4gms
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATA_DIR: /data
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:noreply@4gms.local}
+    volumes:
+      - ./data:/data

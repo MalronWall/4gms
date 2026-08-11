@@ -1,0 +1,740 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { Bell, BellOff, CheckCircle2, ChevronDown, KeyRound, Palette, Save } from 'lucide-vue-next'
+import { apiRequest } from '../api'
+import PasswordField from '../components/PasswordField.vue'
+import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS } from '../planningPreferences'
+import { enablePushOnCurrentDevice, sendTestPushWithRepair } from '../push'
+import { THEME_BACKGROUND_OPTIONS, THEME_PRIMARY_OPTIONS } from '../theme'
+import type {
+  AppSettingsResponse,
+  PlanningField,
+  PlanningViewMode,
+  SettingsLocation,
+  ThemeBackground,
+  ThemePrimaryColor
+} from '../types'
+
+defineProps<{ isAdmin: boolean }>()
+
+type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences'
+
+interface CredentialDraft {
+  username: string
+  password: string
+  saveCredentials: boolean
+}
+
+const activeTab = ref<SettingsTab>('locations')
+const loading = ref(true)
+const savingPlanning = ref(false)
+const planningSaveSequence = ref(0)
+const testingPush = ref(false)
+const busyLocationId = ref<number | null>(null)
+const settings = ref<AppSettingsResponse | null>(null)
+const selectedView = ref<PlanningViewMode>('cards')
+const selectedFields = ref<PlanningField[]>([])
+const dayStartHour = ref<0 | 6>(6)
+const primaryColor = ref<ThemePrimaryColor>('red')
+const backgroundTheme = ref<ThemeBackground>('dark')
+const openLocationIds = ref<Set<number>>(new Set())
+const credentialDrafts = reactive<Record<string, CredentialDraft>>({})
+const message = ref('')
+const error = ref('')
+const pushSecureContext = typeof window === 'undefined'
+  || window.isSecureContext
+  || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+
+const selectedFieldSet = computed(() => new Set(selectedFields.value))
+const supportWeekdays = [
+  { value: 'mon', label: 'Lundi' },
+  { value: 'tue', label: 'Mardi' },
+  { value: 'wed', label: 'Mercredi' },
+  { value: 'thu', label: 'Jeudi' },
+  { value: 'fri', label: 'Vendredi' },
+  { value: 'sat', label: 'Samedi' },
+  { value: 'sun', label: 'Dimanche' }
+]
+
+// Create one local credential draft without ever receiving a saved password from the backend.
+const ensureCredentialDraft = (location: SettingsLocation) => {
+  const key = String(location.id)
+  let draft = credentialDrafts[key]
+
+  if (!draft) {
+    draft = {
+      username: '',
+      password: '',
+      saveCredentials: location.hasStoredCredentials
+    }
+    credentialDrafts[key] = draft
+  }
+
+  return draft
+}
+
+// Reload settings after another mounted view changes establishments or affiliation state.
+const loadSettings = async (preserveOpenState = true) => {
+  loading.value = true
+  error.value = ''
+
+  try {
+    const response = await apiRequest<AppSettingsResponse>('/api/settings')
+    settings.value = response
+    selectedView.value = response.planning.view
+    selectedFields.value = [...response.planning.fields]
+    dayStartHour.value = response.planning.dayStartHour
+    primaryColor.value = response.theme.primaryColor
+    backgroundTheme.value = response.theme.background
+
+    for (const location of response.locations) {
+      ensureCredentialDraft(location).saveCredentials = location.hasStoredCredentials
+    }
+
+    if (!preserveOpenState || openLocationIds.value.size === 0) {
+      openLocationIds.value = new Set(response.locations.length === 1 ? response.locations.map(location => location.id) : [])
+    } else {
+      const validIds = new Set(response.locations.map(location => location.id))
+      openLocationIds.value = new Set([...openLocationIds.value].filter(id => validIds.has(id)))
+    }
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les paramètres'
+  } finally {
+    loading.value = false
+  }
+}
+
+// Toggle one establishment details panel while keeping every card compact by default when there are several.
+const toggleLocation = (locationId: number) => {
+  openLocationIds.value = openLocationIds.value.has(locationId)
+    ? new Set()
+    : new Set([locationId])
+}
+
+// Broadcast planning preferences immediately so the mounted planning page updates without a reload.
+const broadcastPlanningPreferences = () => {
+  window.dispatchEvent(new CustomEvent('4gms-planning-preferences-changed', {
+    detail: {
+      view: selectedView.value,
+      fields: [...selectedFields.value],
+      dayStartHour: dayStartHour.value
+    }
+  }))
+}
+
+// Persist planning preferences after every interaction while keeping the interface instant.
+const savePlanningPreferences = async () => {
+  if (selectedFields.value.length === 0) {
+    error.value = 'Choisis au moins un champ à afficher'
+    return
+  }
+
+  const sequence = planningSaveSequence.value + 1
+  planningSaveSequence.value = sequence
+  savingPlanning.value = true
+  error.value = ''
+  broadcastPlanningPreferences()
+
+  try {
+    await apiRequest('/api/settings/planning', {
+      method: 'PUT',
+      body: JSON.stringify({
+        view: selectedView.value,
+        fields: selectedFields.value,
+        dayStartHour: dayStartHour.value
+      })
+    })
+
+    if (sequence === planningSaveSequence.value) {
+      message.value = 'Préférences enregistrées.'
+    }
+  } catch (caughtError) {
+    if (sequence === planningSaveSequence.value) {
+      error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer les préférences'
+    }
+  } finally {
+    if (sequence === planningSaveSequence.value) {
+      savingPlanning.value = false
+    }
+  }
+}
+
+// Select a planning view and persist it immediately.
+const selectPlanningView = (view: PlanningViewMode) => {
+  selectedView.value = view
+  void savePlanningPreferences()
+}
+
+// Change the operational day boundary and re-group the planning immediately.
+const changeDayStartHour = (value: string) => {
+  dayStartHour.value = value === '0' ? 0 : 6
+  void savePlanningPreferences()
+}
+
+// Persist the selected primary dark-theme accent and apply it across every mounted view immediately.
+const changePrimaryColor = async (value: ThemePrimaryColor) => {
+  primaryColor.value = value
+  error.value = ''
+  window.dispatchEvent(new CustomEvent('4gms-theme-changed', { detail: { primaryColor: value } }))
+
+  try {
+    await apiRequest('/api/settings/theme', {
+      method: 'PUT',
+      body: JSON.stringify({ primaryColor: value })
+    })
+    message.value = 'Couleur principale enregistrée.'
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer la couleur'
+  }
+}
+
+
+// Persist the selected background palette and update every mounted view immediately.
+const changeBackgroundTheme = async (value: ThemeBackground) => {
+  backgroundTheme.value = value
+  error.value = ''
+  window.dispatchEvent(new CustomEvent('4gms-theme-changed', { detail: { background: value } }))
+
+  try {
+    await apiRequest('/api/settings/theme', {
+      method: 'PUT',
+      body: JSON.stringify({ background: value })
+    })
+    message.value = 'Fond enregistré.'
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer le fond'
+  }
+}
+
+// Persist a Game Master identity directly from the settings page once the affiliation is known.
+const updateIdentity = async (location: SettingsLocation, gmExternalId: string) => {
+  busyLocationId.value = location.id
+  error.value = ''
+
+  try {
+    await apiRequest(`/api/planning/locations/${location.id}/profile`, {
+      method: 'PUT',
+      body: JSON.stringify({ gmExternalId })
+    })
+    location.selectedGmId = gmExternalId
+    message.value = 'Identité Game Master mise à jour.'
+    window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
+      detail: {
+        locationId: location.id,
+        verifiedAt: location.verifiedAt,
+        selectedGmId: gmExternalId,
+        hasStoredCredentials: location.hasStoredCredentials
+      }
+    }))
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier l’identité'
+  } finally {
+    busyLocationId.value = null
+  }
+}
+
+// Verify affiliation from Settings and optionally persist the user's personal 4escape credentials.
+const verifyAndSavePersonalAccess = async (location: SettingsLocation) => {
+  const draft = ensureCredentialDraft(location)
+
+  if (!draft.username.trim() || !draft.password) {
+    error.value = 'Renseigne tes identifiants 4escape.'
+    return
+  }
+
+  busyLocationId.value = location.id
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{
+      gmExternalId: string
+      gmName: string
+      verifiedAt: string
+      hasStoredCredentials: boolean
+    }>(`/api/planning/locations/${location.id}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({
+        username: draft.username.trim(),
+        password: draft.password,
+        saveCredentials: draft.saveCredentials
+      })
+    })
+
+    location.verifiedAt = response.verifiedAt
+    location.selectedGmId = response.gmExternalId
+    location.hasStoredCredentials = response.hasStoredCredentials
+
+    if (!location.gms.some(gm => gm.externalId === response.gmExternalId)) {
+      location.gms.push({ externalId: response.gmExternalId, name: response.gmName })
+    }
+
+    draft.password = ''
+    draft.saveCredentials = response.hasStoredCredentials
+    message.value = response.hasStoredCredentials
+      ? 'Affiliation vérifiée et identifiants personnels enregistrés.'
+      : 'Affiliation vérifiée. Les identifiants personnels n’ont pas été enregistrés.'
+
+    window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
+      detail: {
+        locationId: location.id,
+        verifiedAt: response.verifiedAt,
+        selectedGmId: response.gmExternalId,
+        gmName: response.gmName,
+        hasStoredCredentials: response.hasStoredCredentials
+      }
+    }))
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de vérifier ton accès 4escape'
+  } finally {
+    busyLocationId.value = null
+  }
+}
+
+// Persist all notification options for one escape while keeping a single master Web Push switch.
+const saveNotificationOptions = async (location: SettingsLocation, enablePush = false) => {
+  busyLocationId.value = location.id
+  error.value = ''
+  message.value = ''
+
+  try {
+    if (enablePush && (location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
+      await enablePushOnCurrentDevice()
+    }
+
+    await apiRequest(`/api/settings/locations/${location.id}/notifications`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: location.notificationsEnabled,
+        alertsOnShiftEnabled: location.alertsOnShiftEnabled,
+        supportAlertEnabled: location.supportAlertEnabled,
+        supportDays: location.supportDays
+      })
+    })
+    message.value = `Préférences de notifications enregistrées pour ${location.label}.`
+    window.dispatchEvent(new CustomEvent('4gms-notification-preferences-changed', {
+      detail: { locationId: location.id, enabled: location.notificationsEnabled }
+    }))
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier les notifications'
+  } finally {
+    busyLocationId.value = null
+  }
+}
+
+// Enable or disable every notification category for one configured platform.
+const updateNotifications = (location: SettingsLocation, enabled: boolean) => {
+  location.notificationsEnabled = enabled
+  void saveNotificationOptions(location, true)
+}
+
+// Enable or disable alerts received while the GM is scheduled during the same 06:00 operational day.
+const updateShiftAlerts = (location: SettingsLocation, enabled: boolean) => {
+  location.alertsOnShiftEnabled = enabled
+  void saveNotificationOptions(location, enabled)
+}
+
+// Enable or disable responsible/support alerts for selected 06:00 operational weekdays.
+const updateSupportAlerts = (location: SettingsLocation, enabled: boolean) => {
+  location.supportAlertEnabled = enabled
+  void saveNotificationOptions(location, enabled)
+}
+
+// Toggle one support weekday inside the dropdown-like multi-select and persist the change.
+const toggleSupportDay = (location: SettingsLocation, day: string, checked: boolean) => {
+  location.supportDays = checked
+    ? [...new Set([...location.supportDays, day])]
+    : location.supportDays.filter(value => value !== day)
+  void saveNotificationOptions(location)
+}
+
+// Format selected responsible/support weekdays compactly in the closed dropdown.
+const formatSupportDays = (location: SettingsLocation) => supportWeekdays
+  .filter(day => location.supportDays.includes(day.value))
+  .map(day => day.label.slice(0, 3))
+  .join(', ') || 'Aucun jour'
+
+// Send one Web Push notification to verify the current account devices.
+const testPush = async () => {
+  testingPush.value = true
+  error.value = ''
+  message.value = ''
+
+  try {
+    await sendTestPushWithRepair()
+    message.value = 'Notification de test envoyée.'
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’envoyer la notification de test'
+  } finally {
+    testingPush.value = false
+  }
+}
+
+// Toggle one field, preserve at least one visible value and persist immediately.
+const toggleField = (field: PlanningField, checked: boolean) => {
+  if (checked && !selectedFields.value.includes(field)) {
+    selectedFields.value.push(field)
+  } else if (!checked) {
+    if (selectedFields.value.length === 1) {
+      error.value = 'Garde au moins un champ visible dans le planning'
+      return
+    }
+
+    selectedFields.value = selectedFields.value.filter(value => value !== field)
+  }
+
+  void savePlanningPreferences()
+}
+
+// Refresh the mounted Settings view when an administrator changes the shared establishment catalog.
+const handleLocationsChanged = () => {
+  void loadSettings(true)
+}
+
+// Apply affiliation changes coming from Plannings immediately if Settings is already mounted.
+const handleAffiliationChanged = (event: Event) => {
+  const detail = (event as CustomEvent<{
+    locationId?: number
+    verifiedAt?: string | null
+    selectedGmId?: string | null
+    gmName?: string | null
+    hasStoredCredentials?: boolean
+  }>).detail
+  const location = settings.value?.locations.find(candidate => candidate.id === detail?.locationId)
+
+  if (!location || !detail) {
+    return
+  }
+
+  if ('verifiedAt' in detail) location.verifiedAt = detail.verifiedAt ?? null
+  if ('selectedGmId' in detail) location.selectedGmId = detail.selectedGmId ?? null
+  if ('hasStoredCredentials' in detail) location.hasStoredCredentials = Boolean(detail.hasStoredCredentials)
+  if (detail.selectedGmId && detail.gmName && !location.gms.some(gm => gm.externalId === detail.selectedGmId)) {
+    location.gms.push({ externalId: detail.selectedGmId, name: detail.gmName })
+  }
+  ensureCredentialDraft(location).saveCredentials = location.hasStoredCredentials
+}
+
+onMounted(() => {
+  window.addEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  void loadSettings(false)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+})
+</script>
+
+<template>
+  <section class="page-section">
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Mon espace</p>
+        <h1>Paramètres</h1>
+      </div>
+    </header>
+
+    <p v-if="error" class="alert alert-error">{{ error }}</p>
+    <p v-if="message" class="alert alert-success">{{ message }}</p>
+
+    <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
+      <button type="button" :class="{ active: activeTab === 'locations' }" @click="activeTab = 'locations'">Établissements</button>
+      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">Notifications</button>
+      <button type="button" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">Vue du planning</button>
+      <button type="button" :class="{ active: activeTab === 'preferences' }" @click="activeTab = 'preferences'">Préférences</button>
+    </div>
+
+    <div v-if="loading" class="panel muted">Chargement…</div>
+
+    <template v-else-if="settings">
+      <article v-show="activeTab === 'locations'" class="panel settings-panel">
+        <div>
+          <p class="eyebrow">Mes établissements</p>
+          <h2>Identité et accès personnel</h2>
+        </div>
+
+        <div v-if="settings.locations.length === 0" class="empty-state compact-empty">Aucun établissement configuré.</div>
+
+        <div v-else class="settings-location-list compact-location-list">
+          <section v-for="location in settings.locations" :key="location.id" class="settings-location-card collapsible-location-card" :class="{ 'settings-location-card-open': openLocationIds.has(location.id) }">
+            <button class="settings-location-summary" type="button" @click="toggleLocation(location.id)">
+              <span class="settings-location-summary-title">
+                <strong>{{ location.label }}</strong>
+              </span>
+              <span class="settings-location-summary-actions">
+                <span class="status-pill" :class="location.notificationsEnabled ? 'status-ok' : ''">
+                  <Bell v-if="location.notificationsEnabled" :size="14" />
+                  <BellOff v-else :size="14" />
+                  Notifications {{ location.notificationsEnabled ? 'ON' : 'OFF' }}
+                </span>
+                <ChevronDown class="location-chevron" :class="{ open: openLocationIds.has(location.id) }" :size="18" />
+              </span>
+            </button>
+
+            <div v-if="openLocationIds.has(location.id)" class="settings-location-body">
+              <p v-if="!location.verifiedAt" class="settings-prerequisite-warning">
+                Connecte-toi d’abord au planning de cet établissement pour charger ton identité GM. Tu peux aussi vérifier ton accès ici avec tes identifiants personnels.
+              </p>
+
+              <label class="field">
+                <span>Mon identité 4escape</span>
+                <select
+                  :value="location.selectedGmId || ''"
+                  :disabled="busyLocationId === location.id || !location.verifiedAt || location.gms.length === 0"
+                  @change="updateIdentity(location, ($event.target as HTMLSelectElement).value)"
+                >
+                  <option value="" disabled>Sélectionner ton nom</option>
+                  <option v-for="gm in location.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
+                </select>
+              </label>
+
+              <div class="personal-credential-settings">
+                <div class="credential-settings-form">
+                  <label class="field">
+                    <span>Identifiant 4escape</span>
+                    <input v-model="ensureCredentialDraft(location).username" type="text" autocomplete="username">
+                  </label>
+                  <PasswordField
+                    :id="`settings-4escape-password-${location.id}`"
+                    v-model="ensureCredentialDraft(location).password"
+                    label="Mot de passe 4escape"
+                    autocomplete="current-password"
+                  />
+                </div>
+
+                <label class="save-credentials-choice compact-save-choice">
+                  <input v-model="ensureCredentialDraft(location).saveCredentials" type="checkbox">
+                  <span>
+                    <strong>Sauvegarder mes identifiants</strong>
+                    <small>{{ location.hasStoredCredentials ? 'Des identifiants sont actuellement enregistrés pour cet établissement.' : 'Aucun identifiant personnel n’est actuellement conservé.' }}</small>
+                  </span>
+                </label>
+
+                <div class="section-title-with-icon">
+                  <KeyRound :size="18" />
+                  <strong>Accès personnel 4escape</strong>
+                </div>
+
+                <div class="credential-disclosure">
+                  <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le détail d’une réservation avec ton propre accès 4escape.</p>
+                  <p>Pour pouvoir se reconnecter en ton nom, la valeur originale de ton mot de passe 4escape doit pouvoir être retrouvée « telle quelle » après déchiffrement : elle est chiffrée au repos, mais elle ne peut pas être hashée comme un mot de passe 4GMs. Une personne ayant accès au serveur et à sa clé de chiffrement, notamment le développeur, pourrait donc techniquement la lire.</p>
+                  <p>Si tu préfères, utilise sur 4escape un mot de passe dédié que tu n’emploies nulle part ailleurs.</p>
+                  <p class="credential-humor">Si ça peut vous rassurer, le développeur est déjà administrateur sur la plupart de ces escapes donc il s'en fiche d'avoir les identifiants des gueux, c'est pour vous avant tout ! 😉</p>
+                </div>
+
+                <button
+                  class="button button-secondary"
+                  type="button"
+                  :disabled="busyLocationId === location.id"
+                  @click="verifyAndSavePersonalAccess(location)"
+                >
+                  <Save :size="16" />
+                  {{ busyLocationId === location.id ? 'Vérification…' : 'Vérifier et enregistrer ce choix' }}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </article>
+
+      <article v-show="activeTab === 'notifications'" class="panel settings-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Notifications</p>
+            <h2>Notifications et alertes</h2>
+            <p class="muted compact">Chaque escape possède ses préférences de réservation et d’alertes.</p>
+          </div>
+          <button class="button button-secondary button-small" type="button" :disabled="testingPush" @click="testPush">
+            {{ testingPush ? 'Envoi…' : 'Tester les notifications' }}
+          </button>
+        </div>
+        <p v-if="!pushSecureContext" class="push-secure-context-warning">Les notifications Web Push sont bloquées par le navigateur sur une adresse réseau en HTTP. Ouvre 4GMs en HTTPS pour pouvoir autoriser et tester les notifications sur mobile.</p>
+
+        <div class="notification-location-list notification-settings-list">
+          <section v-for="location in settings.locations" :key="location.id" class="notification-settings-card">
+            <div class="notification-settings-location-title">
+              <strong>{{ location.label }}</strong>
+              <small v-if="!location.verifiedAt">Vérifie d’abord ton affiliation 4escape.</small>
+              <small v-else-if="!location.selectedGmId">Sélectionne d’abord ton identité GM.</small>
+            </div>
+
+            <div class="notification-detail-options">
+              <label class="toggle-row notification-detail-row">
+                <span>
+                  <strong>Réservations de mes créneaux</strong>
+                  <small>Reçois une notification lorsqu’un créneau qui te concerne passe de non réservé à paiement incomplet ou réservé.</small>
+                </span>
+                <input
+                  type="checkbox"
+                  :checked="location.notificationsEnabled"
+                  :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                  @change="updateNotifications(location, ($event.target as HTMLInputElement).checked)"
+                >
+              </label>
+
+              <label class="toggle-row notification-detail-row">
+                <span>
+                  <strong>Notification des alertes de la part d’autres GMs</strong>
+                  <small>Tu reçois les alertes si tu es sur le planning de cette journée GM, réservée ou non, de 1 h avant ta première game à 1 h après ta dernière. Une journée GM va de 06:00 à 06:00 et les trous entre deux games restent couverts.</small>
+                </span>
+                <input
+                  type="checkbox"
+                  :checked="location.alertsOnShiftEnabled"
+                  :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                  @change="updateShiftAlerts(location, ($event.target as HTMLInputElement).checked)"
+                >
+              </label>
+
+              <label class="toggle-row notification-detail-row">
+                <span>
+                  <strong>Notification car je suis responsable ou de soutien</strong>
+                  <small>Reçois aussi les alertes les jours choisis, même sans être sur le planning. Chaque jour sélectionné suit la même période 06:00 → 06:00.</small>
+                </span>
+                <input
+                  type="checkbox"
+                  :checked="location.supportAlertEnabled"
+                  :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                  @change="updateSupportAlerts(location, ($event.target as HTMLInputElement).checked)"
+                >
+              </label>
+
+              <details class="support-days-dropdown" :class="{ disabled: !location.supportAlertEnabled }">
+                <summary>Jours de soutien : {{ formatSupportDays(location) }}</summary>
+                <div class="support-days-options">
+                  <label v-for="day in supportWeekdays" :key="day.value">
+                    <input
+                      type="checkbox"
+                      :checked="location.supportDays.includes(day.value)"
+                      :disabled="!location.supportAlertEnabled || busyLocationId === location.id"
+                      @change="toggleSupportDay(location, day.value, ($event.target as HTMLInputElement).checked)"
+                    >
+                    <span>{{ day.label }}</span>
+                  </label>
+                </div>
+              </details>
+            </div>
+          </section>
+        </div>
+      </article>
+
+      <article v-show="activeTab === 'planning'" class="panel settings-panel">
+        <div>
+          <p class="eyebrow">Affichage</p>
+          <h2>Vue du planning</h2>
+          <p class="muted">Le changement est enregistré et appliqué immédiatement à l’onglet Plannings.</p>
+        </div>
+
+        <div class="view-choice-grid">
+          <button
+            v-for="view in PLANNING_VIEW_OPTIONS"
+            :key="view.value"
+            class="view-choice"
+            :class="{ 'view-choice-active': selectedView === view.value }"
+            type="button"
+            @click="selectPlanningView(view.value)"
+          >
+            <div class="view-preview" :class="`view-preview-${view.value}`" aria-hidden="true">
+              <template v-if="view.value === 'cards'"><span></span><span></span></template>
+              <template v-else-if="view.value === 'table'"><i></i><i></i><i></i><i></i><i></i><i></i></template>
+              <template v-else><b></b><span></span><b></b><span></span><b></b></template>
+            </div>
+            <strong>{{ view.label }}</strong>
+            <small>{{ view.description }}</small>
+          </button>
+        </div>
+      </article>
+
+      <article v-show="activeTab === 'planning'" class="panel settings-panel planning-fields-panel">
+        <div>
+          <p class="eyebrow">Affichage</p>
+          <h2>Champs affichés</h2>
+          <p class="muted">Chaque case modifie immédiatement la vue montée dans Plannings.</p>
+        </div>
+
+        <div class="field-checkbox-grid">
+          <label v-for="field in PLANNING_FIELD_OPTIONS" :key="field.value" class="check-card">
+            <input
+              type="checkbox"
+              :checked="selectedFieldSet.has(field.value)"
+              @change="toggleField(field.value, ($event.target as HTMLInputElement).checked)"
+            >
+            <span>{{ field.label }}</span>
+          </label>
+        </div>
+
+        <div v-if="selectedFieldSet.has('bookingLink')" class="planning-link-helper">
+          <strong>Ouverture automatique du panneau 4escape</strong>
+          <span>Pour que 4escape clique automatiquement sur <code>.booking-[bookingId]</code> après le chargement du planning, installe une seule fois le helper navigateur.</span>
+          <a class="button button-secondary button-small" href="/4gms-4escape-helper.user.js" target="_blank" rel="noopener noreferrer">Installer le helper 4escape</a>
+        </div>
+      </article>
+
+      <article v-show="activeTab === 'preferences'" class="panel settings-panel">
+        <div>
+          <p class="eyebrow">Préférences</p>
+          <h2>Thème et journée de Game Master</h2>
+        </div>
+
+        <div class="preference-section">
+          <div class="section-title-with-icon">
+            <Palette :size="18" />
+            <strong>Couleur principale</strong>
+          </div>
+          <div class="theme-color-grid">
+            <button
+              v-for="option in THEME_PRIMARY_OPTIONS"
+              :key="option.value"
+              class="theme-color-choice"
+              :class="[`theme-color-${option.value}`, { active: primaryColor === option.value }]"
+              type="button"
+              @click="changePrimaryColor(option.value)"
+            >
+              <span class="theme-color-swatch"></span>
+              {{ option.label }}
+              <CheckCircle2 v-if="primaryColor === option.value" :size="16" />
+            </button>
+          </div>
+        </div>
+
+        <div class="preference-section">
+          <div class="section-title-with-icon">
+            <Palette :size="18" />
+            <strong>Fond de l’application</strong>
+          </div>
+          <p class="muted compact">Choisis entre un fond noir, un gris plus clair ou un thème blanc.</p>
+          <div class="theme-background-grid">
+            <button
+              v-for="option in THEME_BACKGROUND_OPTIONS"
+              :key="option.value"
+              class="theme-background-choice"
+              :class="[`theme-background-${option.value}`, { active: backgroundTheme === option.value }]"
+              type="button"
+              @click="changeBackgroundTheme(option.value)"
+            >
+              <span class="theme-background-swatch"></span>
+              {{ option.label }}
+              <CheckCircle2 v-if="backgroundTheme === option.value" :size="16" />
+            </button>
+          </div>
+        </div>
+
+        <div class="planning-day-boundary-setting">
+          <label class="field">
+            <span>Début d’une journée de Game Master</span>
+            <select :value="dayStartHour" @change="changeDayStartHour(($event.target as HTMLSelectElement).value)">
+              <option :value="6">06:00 — les parties de 00:00 à 05:59 restent sur la veille</option>
+              <option :value="0">00:00 — journée civile classique</option>
+            </select>
+            <small>Ce réglage concerne uniquement l’affichage des plannings. Les Stats utilisent toujours des journées civiles de 00:00 à 23:59.</small>
+          </label>
+        </div>
+
+        <p class="planning-autosave-status muted">
+          {{ savingPlanning ? 'Enregistrement…' : 'Les modifications sont enregistrées.' }}
+        </p>
+      </article>
+    </template>
+  </section>
+</template>

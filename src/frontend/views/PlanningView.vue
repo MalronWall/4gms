@@ -1,0 +1,1146 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { CheckCircle2, Plus, X } from 'lucide-vue-next'
+import { apiRequest } from '../api'
+import PasswordField from '../components/PasswordField.vue'
+import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
+import { PLANNING_VIEW_OPTIONS } from '../planningPreferences'
+import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
+import type { AppSettingsResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
+
+const props = defineProps<{ isAdmin: boolean }>()
+
+const locations = ref<PlanningLocation[]>([])
+const selectedLocationId = ref<number | null>(null)
+const selectedGmId = ref('')
+const changingIdentity = ref(false)
+const items = ref<PlanningItem[]>([])
+const range = ref<{ start: string; end: string } | null>(null)
+const lastSyncAt = ref<string | null>(null)
+const lastSyncError = ref<string | null>(null)
+const planningSyncIntervalMinutes = ref(30)
+const bookingAccessMessage = ref('')
+const loadingInitial = ref(true)
+const loadingSchedule = ref(false)
+const syncing = ref(false)
+const savingProfile = ref(false)
+const verifyingAffiliation = ref(false)
+const credentialUsername = ref('')
+const credentialPassword = ref('')
+const savePersonalCredentials = ref(false)
+const error = ref('')
+const viewMode = ref<PlanningViewMode>('cards')
+const visibleFields = ref<PlanningField[]>(['date', 'start', 'room', 'status', 'players', 'customer', 'payment', 'bookingLink'])
+const dayStartHour = ref<0 | 6>(6)
+const openDayKeys = ref<Set<string>>(new Set())
+const affiliationModalOpen = ref(false)
+const affiliationCode = ref('')
+const addingAffiliation = ref(false)
+const affiliationMessage = ref('')
+
+interface PlanningMemoryEntry {
+  range: { start: string; end: string }
+  items: PlanningItem[]
+  lastSyncAt: string | null
+  lastSyncError: string | null
+}
+
+interface PlanningPreferencesChangedDetail {
+  view: PlanningViewMode
+  fields: PlanningField[]
+  dayStartHour: 0 | 6
+}
+
+const planningMemory = new Map<number, PlanningMemoryEntry>()
+
+const selectedLocation = computed(() => locations.value.find(location => location.id === selectedLocationId.value) ?? null)
+const visibleFieldSet = computed(() => new Set(visibleFields.value))
+
+const locationGridClass = computed(() => {
+  const count = locations.value.length + (props.isAdmin ? 0 : 1)
+
+  if (count === 1) return 'location-grid-one'
+  if (count === 2 || count === 4) return 'location-grid-two'
+  return 'location-grid-three'
+})
+
+const selectedGmName = computed(() => {
+  const location = selectedLocation.value
+
+  if (!location?.selectedGmId) {
+    return ''
+  }
+
+  return location.gms.find(gm => gm.externalId === location.selectedGmId)?.name || location.selectedGmId
+})
+
+// Convert a 4escape timestamp into the operational Game Master day configured by the user.
+const getPlanningDayKey = (value: string) => resolvePlanningDayKey(value, dayStartHour.value)
+
+const groupedItems = computed(() => {
+  const groups = new Map<string, PlanningItem[]>()
+
+  for (const item of items.value) {
+    const dateKey = getPlanningDayKey(item.start)
+    const existing = groups.get(dateKey) ?? []
+    existing.push(item)
+    groups.set(dateKey, existing)
+  }
+
+  return [...groups.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([date, schedule]) => ({
+      date,
+      schedule: schedule.sort((left, right) => left.start.localeCompare(right.start))
+    }))
+})
+
+const tableFields = computed(() => visibleFields.value.filter(field => !['date', 'start', 'bookingLink'].includes(field)))
+
+const cardDetailFields = computed(() => visibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'bookingLink'].includes(field)))
+
+// Persist the active 4escape platform locally without storing sensitive information.
+const rememberSelectedLocation = (locationId: number) => {
+  try {
+    saveLastPlanningLocationId(window.localStorage, locationId)
+  } catch {
+    // Local storage may be disabled without preventing planning usage.
+  }
+}
+
+// Read the last selected 4escape platform from this browser.
+const readRememberedLocationId = () => {
+  try {
+    return readLastPlanningLocationId(window.localStorage)
+  } catch {
+    return null
+  }
+}
+
+// Remove an obsolete stored platform identifier.
+const forgetRememberedLocation = () => {
+  try {
+    clearLastPlanningLocationId(window.localStorage)
+  } catch {
+    // Ignore unavailable local storage.
+  }
+}
+
+// Parse a date-only string without UTC conversion side effects.
+const parseDateOnly = (value: string) => {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number)
+  return new Date(year || 1970, (month || 1) - 1, day || 1)
+}
+
+// Return the current operational day using the same 06:00 boundary as the planning groups.
+const getCurrentOperationalDayKey = () => {
+  const now = new Date()
+  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+
+  if (dayStartHour.value === 6 && now.getHours() < 6) {
+    date.setDate(date.getDate() - 1)
+  }
+
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+// Keep every day collapsed except the current or next available operational day.
+const openDefaultPlanningDay = () => {
+  const groups = groupedItems.value
+
+  if (groups.length === 0) {
+    openDayKeys.value = new Set()
+    return
+  }
+
+  const currentKey = getCurrentOperationalDayKey()
+  const target = groups.find(group => group.date >= currentKey) ?? groups[0]
+  openDayKeys.value = new Set(target ? [target.date] : [])
+}
+
+// Keep the native details state mirrored in Vue so user choices survive cache refreshes.
+const handleDayToggle = (date: string, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  const next = new Set(openDayKeys.value)
+
+  if (details.open) {
+    next.add(date)
+  } else {
+    next.delete(date)
+  }
+
+  openDayKeys.value = next
+}
+
+// Load local settings and cached location metadata in parallel so the first render never waits for 4escape.
+const loadInitialData = async () => {
+  loadingInitial.value = true
+  error.value = ''
+
+  try {
+    const [locationsResponse, settingsResponse] = await Promise.all([
+      apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number }>('/api/planning/locations'),
+      apiRequest<AppSettingsResponse>('/api/settings')
+    ])
+    locations.value = locationsResponse.locations
+    planningSyncIntervalMinutes.value = locationsResponse.planningSyncIntervalMinutes
+    viewMode.value = settingsResponse.planning.view
+    visibleFields.value = [...settingsResponse.planning.fields]
+    dayStartHour.value = settingsResponse.planning.dayStartHour
+
+    const rememberedId = readRememberedLocationId()
+    const rememberedLocation = rememberedId
+      ? locations.value.find(location => location.id === rememberedId)
+      : null
+
+    if (rememberedLocation) {
+      void selectLocation(rememberedLocation)
+    } else if (rememberedId) {
+      forgetRememberedLocation()
+    }
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les établissements'
+  } finally {
+    loadingInitial.value = false
+  }
+}
+
+// Open the escape-code dialog without exposing the administrator catalog to a normal account.
+const openAffiliationModal = () => {
+  affiliationCode.value = ''
+  affiliationMessage.value = ''
+  error.value = ''
+  affiliationModalOpen.value = true
+}
+
+// Unlock one additional escape using its administrator-generated registration code.
+const addAffiliation = async () => {
+  if (addingAffiliation.value) return
+
+  addingAffiliation.value = true
+  affiliationMessage.value = ''
+  error.value = ''
+
+  try {
+    const response = await apiRequest<{ locationId: number; locationLabel: string }>('/api/settings/affiliations', {
+      method: 'POST',
+      body: JSON.stringify({ registrationCode: affiliationCode.value })
+    })
+    affiliationMessage.value = `${response.locationLabel} ajouté à ta liste.`
+    await handleLocationsChanged()
+    const location = locations.value.find(candidate => candidate.id === response.locationId)
+
+    if (location) {
+      affiliationModalOpen.value = false
+      await selectLocation(location)
+    }
+
+    window.dispatchEvent(new CustomEvent('4gms-locations-changed', { detail: { locationId: response.locationId } }))
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’ajouter cet escape'
+  } finally {
+    addingAffiliation.value = false
+  }
+}
+
+// Select a location and require a personal affiliation check before exposing identity and schedule data.
+const selectLocation = async (location: PlanningLocation, broadcast = true) => {
+  selectedLocationId.value = location.id
+  selectedGmId.value = location.selectedGmId || ''
+  changingIdentity.value = Boolean(location.verifiedAt && !location.selectedGmId)
+  credentialUsername.value = ''
+  credentialPassword.value = ''
+  savePersonalCredentials.value = location.hasStoredCredentials
+  error.value = ''
+  bookingAccessMessage.value = ''
+  rememberSelectedLocation(location.id)
+
+  if (broadcast) {
+    window.dispatchEvent(new CustomEvent('4gms-location-selected', { detail: { locationId: location.id } }))
+  }
+
+  if (!location.verifiedAt) {
+    items.value = []
+    range.value = null
+    lastSyncAt.value = location.lastSyncAt
+    lastSyncError.value = location.lastSyncError
+    openDayKeys.value = new Set()
+    return
+  }
+
+  if (location.selectedGmId) {
+    await loadPlanningCache()
+  } else {
+    items.value = []
+    range.value = null
+    lastSyncAt.value = location.lastSyncAt
+    lastSyncError.value = location.lastSyncError
+  }
+}
+
+// Verify that the signed-in 4GMs user owns a Game Master account on the selected 4escape platform.
+const verifyAffiliation = async () => {
+  const location = selectedLocation.value
+
+  if (!location || !credentialUsername.value.trim() || !credentialPassword.value) {
+    error.value = 'Renseigne tes identifiants 4escape pour vérifier ton affiliation.'
+    return
+  }
+
+  verifyingAffiliation.value = true
+  error.value = ''
+
+  try {
+    const response = await apiRequest<{
+      success: true
+      gmExternalId: string
+      gmName: string
+      verifiedAt: string
+      hasStoredCredentials: boolean
+    }>(`/api/planning/locations/${location.id}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({
+        username: credentialUsername.value.trim(),
+        password: credentialPassword.value,
+        saveCredentials: savePersonalCredentials.value
+      })
+    })
+
+    location.verifiedAt = response.verifiedAt
+    location.hasStoredCredentials = response.hasStoredCredentials
+    location.selectedGmId = response.gmExternalId
+
+    if (!location.gms.some(gm => gm.externalId === response.gmExternalId)) {
+      location.gms.push({ externalId: response.gmExternalId, name: response.gmName })
+    }
+
+    selectedGmId.value = response.gmExternalId
+    credentialUsername.value = ''
+    credentialPassword.value = ''
+    changingIdentity.value = false
+    window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
+      detail: {
+        locationId: location.id,
+        verifiedAt: response.verifiedAt,
+        selectedGmId: response.gmExternalId,
+        gmName: response.gmName,
+        hasStoredCredentials: response.hasStoredCredentials
+      }
+    }))
+    await loadPlanningCache()
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de vérifier ton compte 4escape'
+  } finally {
+    verifyingAffiliation.value = false
+  }
+}
+
+// Open the identity selector only when the user explicitly wants to change the saved GM.
+const editIdentity = () => {
+  selectedGmId.value = selectedLocation.value?.selectedGmId || ''
+  changingIdentity.value = true
+}
+
+// Close the identity selector without changing the stored profile.
+const cancelIdentityChange = () => {
+  if (!selectedLocation.value?.selectedGmId) {
+    return
+  }
+
+  selectedGmId.value = selectedLocation.value.selectedGmId
+  changingIdentity.value = false
+}
+
+// Persist the selected Game Master identity for the active location.
+const saveProfile = async () => {
+  if (!selectedLocation.value || !selectedGmId.value) {
+    return
+  }
+
+  savingProfile.value = true
+  error.value = ''
+
+  try {
+    await apiRequest(`/api/planning/locations/${selectedLocation.value.id}/profile`, {
+      method: 'PUT',
+      body: JSON.stringify({ gmExternalId: selectedGmId.value })
+    })
+    selectedLocation.value.selectedGmId = selectedGmId.value
+    planningMemory.delete(selectedLocation.value.id)
+    changingIdentity.value = false
+    window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
+      detail: {
+        locationId: selectedLocation.value.id,
+        verifiedAt: selectedLocation.value.verifiedAt,
+        selectedGmId: selectedGmId.value,
+        hasStoredCredentials: selectedLocation.value.hasStoredCredentials
+      }
+    }))
+    await loadPlanningCache()
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer ton identité'
+  } finally {
+    savingProfile.value = false
+  }
+}
+
+// Apply one local in-memory schedule snapshot without waiting for another backend request.
+const applyPlanningMemory = (entry: PlanningMemoryEntry, resetOpenDay = false) => {
+  items.value = entry.items
+  range.value = entry.range
+  lastSyncAt.value = entry.lastSyncAt
+  lastSyncError.value = entry.lastSyncError
+
+  if (resetOpenDay || openDayKeys.value.size === 0) {
+    openDefaultPlanningDay()
+  }
+}
+
+// Read the latest cached schedule without contacting 4escape and guard against rapid location switches.
+const loadPlanningCache = async () => {
+  const location = selectedLocation.value
+
+  if (!location?.selectedGmId || !location.verifiedAt) {
+    return
+  }
+
+  const locationId = location.id
+  const remembered = planningMemory.get(locationId)
+
+  if (remembered) {
+    applyPlanningMemory(remembered)
+  } else {
+    items.value = []
+    range.value = null
+    lastSyncAt.value = location.lastSyncAt
+    lastSyncError.value = location.lastSyncError
+  }
+
+  loadingSchedule.value = !remembered
+  error.value = ''
+
+  try {
+    const response = await apiRequest<PlanningMemoryEntry>(`/api/planning/locations/${locationId}/schedule`)
+    const isFirstSnapshot = !remembered
+    planningMemory.set(locationId, response)
+
+    if (selectedLocationId.value !== locationId) {
+      return
+    }
+
+    applyPlanningMemory(response, isFirstSnapshot)
+    location.lastSyncAt = response.lastSyncAt
+    location.lastSyncError = response.lastSyncError
+  } catch (caughtError) {
+    if (selectedLocationId.value === locationId) {
+      error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de lire le planning'
+    }
+  } finally {
+    if (selectedLocationId.value === locationId) {
+      loadingSchedule.value = false
+    }
+  }
+}
+
+// Force a fresh 4escape synchronization for administrators while leaving the current cache visible.
+const refreshPlanning = async () => {
+  if (!props.isAdmin || !selectedLocation.value || syncing.value) {
+    return
+  }
+
+  syncing.value = true
+  error.value = ''
+
+  try {
+    await apiRequest(`/api/admin/locations/${selectedLocation.value.id}/sync-planning`, { method: 'POST' })
+    await loadPlanningCache()
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’actualiser le planning'
+  } finally {
+    syncing.value = false
+  }
+}
+
+// Persist a quick view change while preserving all other planning preferences.
+const changeView = async (mode: PlanningViewMode) => {
+  viewMode.value = mode
+
+  try {
+    await apiRequest('/api/settings/planning', {
+      method: 'PUT',
+      body: JSON.stringify({ view: mode, fields: visibleFields.value, dayStartHour: dayStartHour.value })
+    })
+  } catch {
+    // Keep the local choice responsive even if persistence temporarily fails.
+  }
+}
+
+// Format a planning day for a clear mobile heading.
+const formatDay = (value: string) => new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long'
+}).format(parseDateOnly(value))
+
+// Extract HH:mm from both ISO and SQL-like 4escape date strings.
+const formatTime = (value: string | null) => value?.match(/\b(\d{2}:\d{2})/)?.[1] || '—'
+
+// Format the inclusive planning date range returned by the backend.
+const formatRange = () => {
+  if (!range.value) {
+    return ''
+  }
+
+  const start = parseDateOnly(range.value.start)
+  const end = parseDateOnly(range.value.end)
+  end.setDate(end.getDate() - 1)
+  const formatter = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' })
+
+  return `${formatter.format(start)} → ${formatter.format(end)}`
+}
+
+// Format the latest successful synchronization in local browser time.
+const formatLastSync = () => {
+  if (!lastSyncAt.value) {
+    return 'Jamais synchronisé'
+  }
+
+  return `Mis à jour le ${new Intl.DateTimeFormat('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(new Date(lastSyncAt.value))} (MAJ toutes les ${planningSyncIntervalMinutes.value} min)`
+}
+
+// Return the user-facing reservation status requested for planning and push notifications.
+const formatReservationStatus = (item: PlanningItem) => {
+  if (!item.isBooked) {
+    return 'Non réservé'
+  }
+
+  if (item.paymentStatus === 'unpaid') {
+    return 'Paiement incomplet'
+  }
+
+  return 'Réservé'
+}
+
+// Map a reservation state to a compact CSS class.
+const reservationStatusClass = (item: PlanningItem) => {
+  if (!item.isBooked) {
+    return 'status-open'
+  }
+
+  return item.paymentStatus === 'unpaid' ? 'status-warning' : 'status-ok'
+}
+
+// Format euro amounts as compact values such as 45€/90€.
+const formatEuroCompact = (value: number) => `${new Intl.NumberFormat('fr-FR', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2
+}).format(value)}€`
+
+// Translate backend payment amounts into the compact paid/total format.
+const formatPayment = (item: PlanningItem) => {
+  if (!item.isBooked || item.paymentStatus === 'not_applicable') {
+    return '—'
+  }
+
+  if (item.amountPaid !== null && item.amountTotal !== null) {
+    return `${formatEuroCompact(item.amountPaid)}/${formatEuroCompact(item.amountTotal)}`
+  }
+
+  if (item.paymentStatus === 'paid') {
+    return 'Payé'
+  }
+
+  if (item.paymentStatus === 'unpaid') {
+    return 'Paiement incomplet'
+  }
+
+  return 'Inconnu'
+}
+
+// Return the payment color class requested for paid, partial and zero-payment bookings.
+const paymentClass = (item: PlanningItem) => {
+  if (!item.isBooked) {
+    return ''
+  }
+
+  if (item.amountPaid !== null && item.amountTotal !== null && item.amountTotal > 0) {
+    if (item.amountPaid >= item.amountTotal) {
+      return 'payment-paid'
+    }
+
+    return item.amountPaid > 0 ? 'payment-partial' : 'payment-unpaid'
+  }
+
+  if (item.paymentStatus === 'paid') {
+    return 'payment-paid'
+  }
+
+  return item.paymentStatus === 'unpaid' ? 'payment-unpaid' : ''
+}
+
+// Build the authenticated 4GMs route that opens the relevant 4escape planning day and reservation when one exists.
+const getBookingUrl = (item: PlanningItem) => {
+  const location = selectedLocation.value
+
+  if (!location) {
+    return ''
+  }
+
+  if (item.bookingId) {
+    return `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}`
+  }
+
+  return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}`
+}
+
+// Explain or launch one personal 4escape reservation action without ever exposing admin credentials.
+const handleBookingClick = (item: PlanningItem, event: MouseEvent) => {
+  const location = selectedLocation.value
+
+  if (!location?.hasStoredCredentials) {
+    event.preventDefault()
+    bookingAccessMessage.value = 'Enregistre d’abord tes propres identifiants 4escape dans Paramètres → Établissements → Accès personnel 4escape pour ouvrir une réservation avec ton compte.'
+    return
+  }
+
+  bookingAccessMessage.value = ''
+}
+
+// Provide the same guidance as a hover tooltip on desktop when personal credentials are not stored.
+const getBookingTitle = () => selectedLocation.value?.hasStoredCredentials
+  ? 'Ouvrir ce créneau dans le planning 4escape avec ton compte personnel'
+  : 'Indisponible : enregistre tes identifiants dans Paramètres → Établissements → Accès personnel 4escape.'
+
+// Summarize booked slots against every assigned slot for one planning day.
+const formatReservedCount = (schedule: PlanningItem[]) => {
+  const booked = schedule.filter(item => item.isBooked).length
+  return `${booked}/${schedule.length} créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}`
+}
+
+// Return a readable value for any configurable planning field.
+const getFieldValue = (item: PlanningItem, field: PlanningField) => {
+  switch (field) {
+    case 'date': return formatDay(getPlanningDayKey(item.start))
+    case 'start': return formatTime(item.start)
+    case 'end': return formatTime(item.end)
+    case 'room': return item.roomName
+    case 'status': return formatReservationStatus(item)
+    case 'players': return item.isBooked ? String(item.playerCount ?? '—') : '—'
+    case 'customer': return item.isBooked ? item.customerName || 'Nom indisponible' : '—'
+    case 'payment': return formatPayment(item)
+    case 'bookingLink': return item.bookingId ? 'Ouvrir' : '—'
+    case 'reference': return item.bookingReference || '—'
+    case 'source': return item.bookingSource || '—'
+  }
+}
+
+// Return a compact field label for cards and table headings.
+const getFieldLabel = (field: PlanningField) => ({
+  date: 'Date',
+  start: 'Début',
+  end: 'Fin',
+  room: 'Salle',
+  status: 'État',
+  players: 'Joueurs',
+  customer: 'Réservation',
+  payment: 'Paiement',
+  bookingLink: 'Réservation',
+  reference: 'Référence',
+  source: 'Origine'
+}[field])
+
+// Refresh only the local SQLite-backed schedule while the page stays open so automatic syncs appear without a reload.
+const refreshVisibleCache = () => {
+  if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt && !syncing.value) {
+    void loadPlanningCache()
+  }
+}
+
+// Follow a location selected from Stats so both tabs share the same active escape.
+const handleSharedLocationSelected = (event: Event) => {
+  const locationId = (event as CustomEvent<{ locationId?: number }>).detail?.locationId
+
+  if (!locationId || locationId === selectedLocationId.value) {
+    return
+  }
+
+  const location = locations.value.find(candidate => candidate.id === locationId)
+
+  if (location) {
+    void selectLocation(location, false)
+  }
+}
+
+// Apply preference changes emitted by Settings immediately without remounting or reloading the planning page.
+const handlePlanningPreferencesChanged = (event: Event) => {
+  const detail = (event as CustomEvent<PlanningPreferencesChangedDetail>).detail
+
+  if (!detail) {
+    return
+  }
+
+  const dayBoundaryChanged = dayStartHour.value !== detail.dayStartHour
+  viewMode.value = detail.view
+  visibleFields.value = [...detail.fields]
+  dayStartHour.value = detail.dayStartHour
+
+  if (dayBoundaryChanged) {
+    openDefaultPlanningDay()
+  }
+}
+
+// Reload the shared establishment catalog after administrator changes without reloading the page.
+const handleLocationsChanged = async () => {
+  const selectedId = selectedLocationId.value
+
+  try {
+    const response = await apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number }>('/api/planning/locations')
+    locations.value = response.locations
+    planningSyncIntervalMinutes.value = response.planningSyncIntervalMinutes
+
+    if (!selectedId) {
+      return
+    }
+
+    const refreshed = response.locations.find(location => location.id === selectedId)
+
+    if (!refreshed) {
+      selectedLocationId.value = null
+      items.value = []
+      range.value = null
+      forgetRememberedLocation()
+      return
+    }
+
+    selectedGmId.value = refreshed.selectedGmId || ''
+    if (refreshed.verifiedAt && refreshed.selectedGmId) {
+      await loadPlanningCache()
+    }
+  } catch {
+    // Keep the existing local catalog visible if the refresh request fails.
+  }
+}
+
+// Apply affiliation changes made from Settings to the already mounted Planning view.
+const handleAffiliationChanged = (event: Event) => {
+  const detail = (event as CustomEvent<{
+    locationId?: number
+    verifiedAt?: string | null
+    selectedGmId?: string | null
+    gmName?: string | null
+    hasStoredCredentials?: boolean
+  }>).detail
+  const location = locations.value.find(candidate => candidate.id === detail?.locationId)
+
+  if (!location || !detail) {
+    return
+  }
+
+  if ('verifiedAt' in detail) location.verifiedAt = detail.verifiedAt ?? null
+  if ('selectedGmId' in detail) location.selectedGmId = detail.selectedGmId ?? null
+  if ('hasStoredCredentials' in detail) location.hasStoredCredentials = Boolean(detail.hasStoredCredentials)
+  if (detail.selectedGmId && detail.gmName && !location.gms.some(gm => gm.externalId === detail.selectedGmId)) {
+    location.gms.push({ externalId: detail.selectedGmId, name: detail.gmName })
+  }
+
+  if (selectedLocationId.value === location.id) {
+    selectedGmId.value = location.selectedGmId || ''
+    if (location.verifiedAt && location.selectedGmId) {
+      void loadPlanningCache()
+    }
+  }
+}
+
+
+// React to server-side sync completion immediately through SSE while keeping the existing timer only as a resilience fallback.
+const handleRealtimeUpdate = (event: Event) => {
+  const detail = (event as CustomEvent<{ type?: string; locationId?: number }>).detail
+
+  if (!detail) {
+    return
+  }
+
+  if (detail.type === 'planning-updated' && detail.locationId === selectedLocationId.value) {
+    if (detail.locationId) planningMemory.delete(detail.locationId)
+    void loadPlanningCache()
+  } else if (detail.type === 'settings-updated') {
+    void handleLocationsChanged()
+  }
+}
+
+let cacheRefreshTimer: number | null = null
+
+onMounted(async () => {
+  await loadInitialData()
+  cacheRefreshTimer = window.setInterval(refreshVisibleCache, 30_000)
+  document.addEventListener('visibilitychange', refreshVisibleCache)
+  window.addEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
+  window.addEventListener('4gms-location-selected', handleSharedLocationSelected)
+  window.addEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.addEventListener('4gms-realtime', handleRealtimeUpdate)
+})
+
+onUnmounted(() => {
+  if (cacheRefreshTimer !== null) {
+    window.clearInterval(cacheRefreshTimer)
+  }
+
+  document.removeEventListener('visibilitychange', refreshVisibleCache)
+  window.removeEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
+  window.removeEventListener('4gms-location-selected', handleSharedLocationSelected)
+  window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
+})
+</script>
+
+<template>
+  <section class="page-section">
+    <header class="page-heading">
+      <div>
+        <p class="eyebrow">Mon espace</p>
+        <h1>Plannings</h1>
+      </div>
+    </header>
+
+    <p v-if="error" class="alert alert-error">{{ error }}</p>
+    <p v-if="bookingAccessMessage" class="alert alert-warning">{{ bookingAccessMessage }}</p>
+
+    <div v-if="loadingInitial" class="location-selector location-selector-skeleton" aria-hidden="true">
+      <div class="location-tile skeleton-tile"></div>
+      <div class="location-tile skeleton-tile"></div>
+    </div>
+    <div v-else-if="locations.length === 0 && isAdmin" class="panel empty-state">
+      Aucun établissement n’est encore configuré.
+    </div>
+
+    <template v-else>
+      <div class="location-selector" :class="locationGridClass" aria-label="Établissements disponibles">
+        <button
+          v-if="!isAdmin"
+          class="location-tile location-add-tile"
+          type="button"
+          title="Ajouter un escape avec un code"
+          @click="openAffiliationModal"
+        >
+          <Plus :size="30" />
+          <strong>Ajouter un escape</strong>
+        </button>
+        <button
+          v-for="location in locations"
+          :key="location.id"
+          class="location-tile"
+          :class="{ 'location-tile-active': selectedLocationId === location.id }"
+          type="button"
+          @click="selectLocation(location)"
+        >
+          <span class="location-title-row">
+            <strong>{{ location.label }}</strong>
+            <CheckCircle2 v-if="location.verifiedAt" class="verified-icon" :size="18" title="Affiliation 4escape vérifiée" aria-label="Affiliation 4escape vérifiée" />
+          </span>
+        </button>
+      </div>
+
+      <article v-if="selectedLocation && !selectedLocation.verifiedAt" class="panel affiliation-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Première connexion · {{ selectedLocation.label }}</p>
+            <h2>Vérifie ton compte 4escape</h2>
+            <p class="muted compact">Cette connexion confirme que tu es bien affilié à cet escape avant de te montrer ton planning.</p>
+          </div>
+        </div>
+
+        <form class="affiliation-form" @submit.prevent="verifyAffiliation">
+          <label class="field">
+            <span>Identifiant 4escape</span>
+            <input v-model="credentialUsername" type="text" autocomplete="username" required>
+          </label>
+          <PasswordField
+            id="personal-4escape-password"
+            v-model="credentialPassword"
+            label="Mot de passe 4escape"
+            autocomplete="current-password"
+            required
+          />
+
+          <label class="save-credentials-choice">
+            <input v-model="savePersonalCredentials" type="checkbox">
+            <span>
+              <strong>Sauvegarder mes identifiants</strong>
+              <small>Décoché par défaut. Sans cette option, tes identifiants servent uniquement à cette vérification et ne sont pas conservés.</small>
+            </span>
+          </label>
+
+          <div class="credential-disclosure">
+            <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le détail d’une réservation avec ton propre accès 4escape.</p>
+            <p>Pour pouvoir se reconnecter en ton nom, la valeur originale de ton mot de passe 4escape doit pouvoir être retrouvée « telle quelle » après déchiffrement : elle est chiffrée au repos, mais elle ne peut pas être hashée comme un mot de passe 4GMs. Une personne ayant accès au serveur et à sa clé de chiffrement, notamment le développeur, pourrait donc techniquement la lire.</p>
+            <p>Si tu préfères, utilise sur 4escape un mot de passe dédié que tu n’emploies nulle part ailleurs.</p>
+            <p class="credential-humor">Si ça peut vous rassurer, le développeur est déjà administrateur sur la plupart de ces escapes donc il s'en fiche d'avoir les identifiants des gueux, c'est pour vous avant tout ! 😉</p>
+          </div>
+
+          <button class="button button-primary" type="submit" :disabled="verifyingAffiliation">
+            {{ verifyingAffiliation ? 'Vérification…' : 'Vérifier mon affiliation' }}
+          </button>
+        </form>
+      </article>
+
+      <article v-else-if="selectedLocation && (changingIdentity || !selectedLocation.selectedGmId)" class="panel identity-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">{{ selectedLocation.label }}</p>
+            <h2>Qui es-tu dans 4escape ?</h2>
+          </div>
+          <button
+            v-if="selectedLocation.selectedGmId"
+            class="button button-ghost button-small"
+            type="button"
+            @click="cancelIdentityChange"
+          >
+            Annuler
+          </button>
+        </div>
+
+        <div v-if="selectedLocation.gms.length" class="profile-selector">
+          <label class="field grow-field">
+            <span>Game Master</span>
+            <select v-model="selectedGmId">
+              <option value="" disabled>Sélectionner ton nom</option>
+              <option v-for="gm in selectedLocation.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
+            </select>
+          </label>
+          <button class="button button-primary" type="button" :disabled="!selectedGmId || savingProfile" @click="saveProfile">
+            {{ savingProfile ? 'Enregistrement…' : 'Valider' }}
+          </button>
+        </div>
+        <p v-else class="alert alert-error">Aucun GM n’a été récupéré pour cet établissement.</p>
+      </article>
+
+      <section v-if="selectedLocation && selectedLocation.verifiedAt && selectedLocation.selectedGmId" class="schedule-section">
+        <div class="schedule-heading planning-context-heading">
+          <div class="schedule-range-block">
+            <p class="eyebrow">Créneaux attribués</p>
+            <h2>{{ formatRange() }}</h2>
+          </div>
+
+          <div class="planning-toolbar">
+            <div class="view-switcher" aria-label="Vue du planning">
+              <button
+                v-for="view in PLANNING_VIEW_OPTIONS"
+                :key="view.value"
+                type="button"
+                :class="{ active: viewMode === view.value }"
+                :title="view.description"
+                @click="changeView(view.value)"
+              >
+                {{ view.label }}
+              </button>
+            </div>
+
+            <div class="sync-meta" :class="{ 'sync-meta-error': lastSyncError }">
+              <span>{{ formatLastSync() }}</span>
+              <small v-if="syncing">Synchronisation en cours… le cache reste affiché</small>
+              <small v-else-if="lastSyncError">Dernière tentative en erreur</small>
+            </div>
+
+            <button class="identity-compact" type="button" title="Changer de Game Master" @click="editIdentity">
+              <span>GM</span>
+              <strong>{{ selectedGmName }}</strong>
+              <small>Changer</small>
+            </button>
+
+            <button
+              v-if="isAdmin"
+              class="button button-secondary button-small refresh-button"
+              type="button"
+              :disabled="syncing"
+              @click="refreshPlanning"
+            >
+              {{ syncing ? 'Actualisation…' : 'Actualiser' }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="loadingSchedule && items.length === 0" class="schedule-skeleton" aria-hidden="true">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-card"></div>
+          <div class="skeleton-card"></div>
+        </div>
+        <div v-else-if="items.length === 0" class="panel empty-state">
+          <strong>Aucun créneau en cache pour ton identité.</strong>
+          <span v-if="!lastSyncAt"> Le planning n’a pas encore été synchronisé.</span>
+          <span v-else> Dernière synchronisation : {{ formatLastSync() }}.</span>
+        </div>
+
+        <div v-else-if="viewMode === 'cards'" class="day-list">
+          <details
+            v-for="group in groupedItems"
+            :key="group.date"
+            class="planning-day-details"
+            :open="openDayKeys.has(group.date)"
+            @toggle="handleDayToggle(group.date, $event)"
+          >
+            <summary class="planning-day-summary">
+              <span>{{ formatDay(group.date) }}</span>
+              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+            </summary>
+
+            <div class="day-cards-grid planning-day-content">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="schedule-card">
+                <div class="schedule-card-top">
+                  <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
+                  <div v-if="visibleFieldSet.has('room')" class="schedule-room">
+                    <a
+                      v-if="visibleFieldSet.has('bookingLink')"
+                      class="booking-link"
+                      :href="getBookingUrl(item)"
+                      :title="getBookingTitle()"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      @click="handleBookingClick(item, $event)"
+                    >{{ item.roomName }}</a>
+                    <span v-else>{{ item.roomName }}</span>
+                  </div>
+                  <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
+                    {{ formatReservationStatus(item) }}
+                  </span>
+                </div>
+
+                <dl class="schedule-details dynamic-details">
+                  <div v-for="field in cardDetailFields" :key="field">
+                    <dt>{{ getFieldLabel(field) }}</dt>
+                    <dd :class="field === 'payment' ? paymentClass(item) : ''">
+                      {{ getFieldValue(item, field) }}
+                    </dd>
+                  </div>
+                </dl>
+              </article>
+            </div>
+          </details>
+        </div>
+
+        <div v-else-if="viewMode === 'table'" class="day-list">
+          <details
+            v-for="group in groupedItems"
+            :key="group.date"
+            class="planning-day-details"
+            :open="openDayKeys.has(group.date)"
+            @toggle="handleDayToggle(group.date, $event)"
+          >
+            <summary class="planning-day-summary">
+              <span>{{ formatDay(group.date) }}</span>
+              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+            </summary>
+
+            <div class="planning-table-wrapper planning-day-content">
+              <table class="planning-table">
+                <thead>
+                  <tr>
+                    <th v-if="visibleFieldSet.has('start')">Début</th>
+                    <th v-for="field in tableFields" :key="field">{{ getFieldLabel(field) }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in group.schedule" :key="item.cacheKey">
+                    <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
+                    <td v-for="field in tableFields" :key="field">
+                      <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                      <a
+                        v-else-if="field === 'room' && visibleFieldSet.has('bookingLink')"
+                        class="booking-link"
+                        :href="getBookingUrl(item)"
+                        :title="getBookingTitle()"
+                        target="_blank"
+                        @click="handleBookingClick(item, $event)"
+                        rel="noopener noreferrer"
+                      >{{ getFieldValue(item, field) }}</a>
+                      <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+
+        <div v-else class="timeline-list">
+          <details
+            v-for="group in groupedItems"
+            :key="group.date"
+            class="planning-day-details"
+            :open="openDayKeys.has(group.date)"
+            @toggle="handleDayToggle(group.date, $event)"
+          >
+            <summary class="planning-day-summary">
+              <span>{{ formatDay(group.date) }}</span>
+              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+            </summary>
+
+            <div class="timeline-track planning-day-content">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="timeline-item">
+                <div class="timeline-marker"></div>
+                <div class="timeline-time">{{ formatTime(item.start) }}</div>
+                <div class="timeline-content">
+                  <div class="timeline-main">
+                    <a
+                      v-if="visibleFieldSet.has('room') && visibleFieldSet.has('bookingLink')"
+                      class="booking-link"
+                      :href="getBookingUrl(item)"
+                      :title="getBookingTitle()"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      @click="handleBookingClick(item, $event)"
+                    ><strong>{{ item.roomName }}</strong></a>
+                    <strong v-else>{{ visibleFieldSet.has('room') ? item.roomName : formatReservationStatus(item) }}</strong>
+                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
+                  </div>
+                  <div class="timeline-secondary">
+                    <span v-for="field in cardDetailFields" :key="field">
+                      <b>{{ getFieldLabel(field) }} :</b>
+                      <span :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </details>
+        </div>
+      </section>
+    </template>
+
+    <div v-if="affiliationModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="affiliation-modal-title" @click.self="affiliationModalOpen = false">
+      <article class="modal-card affiliation-code-modal">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">Nouvel escape</p>
+            <h2 id="affiliation-modal-title">Ajouter avec un code</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="affiliationModalOpen = false"><X :size="20" /></button>
+        </div>
+        <p class="muted">Entre le code fourni pour cet escape. Il apparaîtra ensuite dans ta liste et tu devras vérifier ton affiliation avec tes identifiants 4escape.</p>
+        <form class="stack" @submit.prevent="addAffiliation">
+          <RegistrationCodeField
+            id="affiliation-registration-code"
+            v-model="affiliationCode"
+            label="Code de l’escape"
+            hint="Tu peux saisir les 8 caractères à la suite."
+            required
+          />
+          <p v-if="affiliationMessage" class="alert alert-success">{{ affiliationMessage }}</p>
+          <button class="button button-primary" :disabled="addingAffiliation">
+            {{ addingAffiliation ? 'Ajout…' : 'Ajouter cet escape' }}
+          </button>
+        </form>
+      </article>
+    </div>
+  </section>
+</template>

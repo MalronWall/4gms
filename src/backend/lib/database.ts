@@ -1,0 +1,1983 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import Database from 'better-sqlite3'
+import type { AdminUser, AuthenticatedUser, EscapeLocation, EscapePremise, GmMember, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+
+export type AppDatabase = Database.Database
+
+interface UserRow {
+  id: number
+  email: string
+  password_hash: string
+  is_admin: number
+  created_at: string
+  updated_at: string
+  last_login_at: string | null
+}
+
+interface LocationRow {
+  id: number
+  label: string
+  base_url: string
+  last_connection_test_at: string | null
+  last_connection_ok: number | null
+  last_members_sync_at: string | null
+  last_members_sync_error: string | null
+  last_planning_sync_at: string | null
+  last_planning_sync_error: string | null
+  planning_range_start: string | null
+  planning_range_end: string | null
+  created_at: string
+  updated_at: string
+}
+
+// Convert a database location row into the public backend model.
+const mapLocationRow = (database: AppDatabase, row: LocationRow): EscapeLocation => ({
+  id: row.id,
+  label: row.label,
+  baseUrl: row.base_url,
+  premises: listLocationPremises(database, row.id),
+  lastConnectionTestAt: row.last_connection_test_at,
+  lastConnectionOk: row.last_connection_ok === null ? null : row.last_connection_ok === 1,
+  lastMembersSyncAt: row.last_members_sync_at,
+  lastMembersSyncError: row.last_members_sync_error,
+  lastPlanningSyncAt: row.last_planning_sync_at,
+  lastPlanningSyncError: row.last_planning_sync_error,
+  planningRangeStart: row.planning_range_start,
+  planningRangeEnd: row.planning_range_end,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at
+})
+
+// Initialize the SQLite database and create the initial schema.
+export const createDatabase = (dataDir: string) => {
+  const databaseDir = path.join(dataDir, 'database')
+  mkdirSync(databaseDir, { recursive: true })
+
+  const database = new Database(path.join(databaseDir, '4gms.sqlite'))
+  database.pragma('journal_mode = WAL')
+  database.pragma('foreign_keys = ON')
+  database.pragma('busy_timeout = 5000')
+
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      is_admin INTEGER NOT NULL DEFAULT 0,
+      last_login_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      impersonator_user_id INTEGER,
+      impersonation_mode TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (impersonator_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS escape_locations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      label TEXT NOT NULL,
+      base_url TEXT NOT NULL UNIQUE,
+      premise_id TEXT,
+      premise_name TEXT,
+      last_connection_test_at TEXT,
+      last_connection_ok INTEGER,
+      last_members_sync_at TEXT,
+      last_members_sync_error TEXT,
+      last_planning_sync_at TEXT,
+      last_planning_sync_error TEXT,
+      planning_range_start TEXT,
+      planning_range_end TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS escape_premises (
+      location_id INTEGER NOT NULL,
+      external_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, external_id),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_escape_premises_location_id ON escape_premises(location_id);
+
+    CREATE TABLE IF NOT EXISTS escape_rooms (
+      location_id INTEGER NOT NULL,
+      external_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, external_id),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_escape_rooms_location_id ON escape_rooms(location_id);
+
+    CREATE TABLE IF NOT EXISTS escape_credentials (
+      location_id INTEGER PRIMARY KEY,
+      username_ciphertext TEXT NOT NULL,
+      username_iv TEXT NOT NULL,
+      username_tag TEXT NOT NULL,
+      password_ciphertext TEXT NOT NULL,
+      password_iv TEXT NOT NULL,
+      password_tag TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS gm_members (
+      location_id INTEGER NOT NULL,
+      external_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, external_id),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_escape_profiles (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      gm_external_id TEXT NOT NULL,
+      verified_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_escape_credentials (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      username_ciphertext TEXT NOT NULL,
+      username_iv TEXT NOT NULL,
+      username_tag TEXT NOT NULL,
+      password_ciphertext TEXT NOT NULL,
+      password_iv TEXT NOT NULL,
+      password_tag TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS planning_cache (
+      location_id INTEGER NOT NULL,
+      cache_key TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      start_at TEXT NOT NULL,
+      end_at TEXT,
+      room_id TEXT,
+      room_name TEXT NOT NULL,
+      gm_external_ids_json TEXT NOT NULL,
+      is_booked INTEGER NOT NULL,
+      player_count INTEGER,
+      team_count INTEGER,
+      customer_name TEXT,
+      payment_status TEXT NOT NULL,
+      remaining_due REAL,
+      amount_paid REAL,
+      amount_total REAL,
+      booking_id TEXT,
+      booking_reference TEXT,
+      booking_source TEXT,
+      synced_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, cache_key),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_planning_cache_location_start
+      ON planning_cache(location_id, start_at);
+
+    CREATE TABLE IF NOT EXISTS planning_history (
+      location_id INTEGER NOT NULL,
+      cache_key TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      start_at TEXT NOT NULL,
+      room_id TEXT,
+      room_name TEXT NOT NULL,
+      gm_external_ids_json TEXT NOT NULL,
+      is_booked INTEGER NOT NULL,
+      booking_id TEXT,
+      icon_urls_json TEXT NOT NULL DEFAULT '[]',
+      synced_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, cache_key),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_planning_history_location_start
+      ON planning_history(location_id, start_at);
+
+    CREATE TABLE IF NOT EXISTS stats_sync_state (
+      location_id INTEGER NOT NULL,
+      month_key TEXT NOT NULL,
+      synced_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, month_key),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_stats_settings (
+      user_id INTEGER PRIMARY KEY,
+      net_percent REAL NOT NULL DEFAULT 78.6,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_stats_room_rates (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      room_id TEXT NOT NULL,
+      rate_cents INTEGER NOT NULL DEFAULT 2000,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id, room_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_preferences (
+      user_id INTEGER PRIMARY KEY,
+      planning_view TEXT NOT NULL DEFAULT 'cards',
+      planning_fields_json TEXT NOT NULL,
+      planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
+      primary_color TEXT NOT NULL DEFAULT 'red',
+      background_theme TEXT NOT NULL DEFAULT 'dark',
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS location_registration_codes (
+      location_id INTEGER PRIMARY KEY,
+      code_hash TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS user_location_affiliations (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_location_affiliations_user_id
+      ON user_location_affiliations(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_notification_preferences (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 1,
+      support_alert_enabled INTEGER NOT NULL DEFAULT 0,
+      support_days_json TEXT NOT NULL DEFAULT '["fri","sat"]',
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      device_label TEXT NOT NULL DEFAULT 'Appareil',
+      user_agent TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id
+      ON push_subscriptions(user_id);
+  `)
+
+  const userColumns = database.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
+
+  if (!userColumns.some(column => column.name === 'last_login_at')) {
+    database.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT')
+  }
+
+  const sessionColumns = database.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
+
+  if (!sessionColumns.some(column => column.name === 'impersonator_user_id')) {
+    database.exec('ALTER TABLE sessions ADD COLUMN impersonator_user_id INTEGER')
+  }
+
+  if (!sessionColumns.some(column => column.name === 'impersonation_mode')) {
+    database.exec('ALTER TABLE sessions ADD COLUMN impersonation_mode TEXT')
+  }
+
+  const profileColumns = database.prepare('PRAGMA table_info(user_escape_profiles)').all() as Array<{ name: string }>
+
+  if (!profileColumns.some(column => column.name === 'verified_at')) {
+    database.exec('ALTER TABLE user_escape_profiles ADD COLUMN verified_at TEXT')
+  }
+
+  const preferenceColumns = database.prepare('PRAGMA table_info(user_preferences)').all() as Array<{ name: string }>
+
+  if (!preferenceColumns.some(column => column.name === 'planning_day_start_hour')) {
+    database.exec('ALTER TABLE user_preferences ADD COLUMN planning_day_start_hour INTEGER NOT NULL DEFAULT 6')
+  }
+
+  if (!preferenceColumns.some(column => column.name === 'primary_color')) {
+    database.exec("ALTER TABLE user_preferences ADD COLUMN primary_color TEXT NOT NULL DEFAULT 'red'")
+  }
+
+  if (!preferenceColumns.some(column => column.name === 'background_theme')) {
+    database.exec("ALTER TABLE user_preferences ADD COLUMN background_theme TEXT NOT NULL DEFAULT 'dark'")
+  }
+
+  const locationColumns = database.prepare('PRAGMA table_info(escape_locations)').all() as Array<{ name: string }>
+  const locationMigrations = [
+    ['last_planning_sync_at', 'TEXT'],
+    ['last_planning_sync_error', 'TEXT'],
+    ['planning_range_start', 'TEXT'],
+    ['planning_range_end', 'TEXT']
+  ] as const
+
+  for (const [column, type] of locationMigrations) {
+    if (!locationColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE escape_locations ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  const planningCacheColumns = database.prepare('PRAGMA table_info(planning_cache)').all() as Array<{ name: string }>
+  const planningCacheMigrations = [
+    ['amount_paid', 'REAL'],
+    ['amount_total', 'REAL'],
+    ['booking_id', 'TEXT']
+  ] as const
+  const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
+    !planningCacheColumns.some(existing => existing.name === column)
+  )
+
+  for (const [column, type] of planningCacheMigrations) {
+    if (!planningCacheColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE planning_cache ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  if (planningCacheSchemaChanged) {
+    database.prepare('UPDATE escape_locations SET last_planning_sync_at = NULL').run()
+  }
+
+  const planningHistoryColumns = database.prepare('PRAGMA table_info(planning_history)').all() as Array<{ name: string }>
+
+  if (!planningHistoryColumns.some(column => column.name === 'icon_urls_json')) {
+    database.exec("ALTER TABLE planning_history ADD COLUMN icon_urls_json TEXT NOT NULL DEFAULT '[]'")
+  }
+
+  const notificationColumns = database.prepare('PRAGMA table_info(user_notification_preferences)').all() as Array<{ name: string }>
+  const notificationMigrations = [
+    ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['support_alert_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['support_days_json', "TEXT NOT NULL DEFAULT '[\"fri\",\"sat\"]'"]
+  ] as const
+
+  for (const [column, type] of notificationMigrations) {
+    if (!notificationColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE user_notification_preferences ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  // Existing verified profiles are already valid application affiliations after upgrading.
+  database.prepare(`
+    INSERT OR IGNORE INTO user_location_affiliations (user_id, location_id, created_at)
+    SELECT user_id, location_id, updated_at
+    FROM user_escape_profiles
+  `).run()
+
+  const pushSubscriptionColumns = database.prepare('PRAGMA table_info(push_subscriptions)').all() as Array<{ name: string }>
+  const pushSubscriptionMigrations = [
+    ['device_label', "TEXT NOT NULL DEFAULT 'Appareil'"],
+    ['user_agent', 'TEXT']
+  ] as const
+
+  for (const [column, type] of pushSubscriptionMigrations) {
+    if (!pushSubscriptionColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE push_subscriptions ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  const statsHistoryMigrationKey = 'migration_stats_history_v1'
+  const statsHistoryMigration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsHistoryMigrationKey) as { value: string } | undefined
+
+  if (!statsHistoryMigration) {
+    database.prepare('UPDATE escape_locations SET last_planning_sync_at = NULL').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsHistoryMigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV2MigrationKey = 'migration_stats_sync_v2'
+  const statsSyncV2Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV2MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV2Migration) {
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV2MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV3MigrationKey = 'migration_stats_sync_v3'
+  const statsSyncV3Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV3MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV3Migration) {
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV3MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV4MigrationKey = 'migration_stats_sync_v4'
+  const statsSyncV4Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV4MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV4Migration) {
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV4MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV5MigrationKey = 'migration_stats_sync_v5'
+  const statsSyncV5Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV5MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV5Migration) {
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV5MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const bookingLinkMigrationKey = 'migration_booking_link_default_v1'
+  const bookingLinkMigration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(bookingLinkMigrationKey) as { value: string } | undefined
+
+  if (!bookingLinkMigration) {
+    const rows = database.prepare('SELECT user_id AS userId, planning_fields_json AS fieldsJson FROM user_preferences').all() as Array<{ userId: number; fieldsJson: string }>
+    const update = database.prepare('UPDATE user_preferences SET planning_fields_json = ?, updated_at = ? WHERE user_id = ?')
+
+    for (const row of rows) {
+      try {
+        const fields = JSON.parse(row.fieldsJson) as unknown
+
+        if (Array.isArray(fields) && !fields.includes('bookingLink')) {
+          update.run(JSON.stringify([...fields, 'bookingLink']), new Date().toISOString(), row.userId)
+        }
+      } catch {
+        // Invalid legacy preferences are repaired by the normal preference fallback.
+      }
+    }
+
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(bookingLinkMigrationKey, 'done', new Date().toISOString())
+  }
+
+  // Migrate any location created by an earlier schema to the multi-premise table.
+  database.prepare(`
+    INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)
+    SELECT id, premise_id, COALESCE(premise_name, premise_id), updated_at
+    FROM escape_locations
+    WHERE premise_id IS NOT NULL AND premise_id <> ''
+  `).run()
+
+  return database
+}
+
+// Count registered users to determine whether initial setup is required.
+export const countUsers = (database: AppDatabase) => {
+  const row = database.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number }
+
+  return row.count
+}
+
+// Create a local 4GMs user.
+export const createUser = (
+  database: AppDatabase,
+  email: string,
+  passwordHash: string,
+  isAdmin: boolean
+) => {
+  const now = new Date().toISOString()
+  const result = database.prepare(`
+    INSERT INTO users (email, password_hash, is_admin, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(email, passwordHash, isAdmin ? 1 : 0, now, now)
+
+  return Number(result.lastInsertRowid)
+}
+
+// Find a user by email for authentication.
+export const findUserByEmail = (database: AppDatabase, email: string) => database
+  .prepare('SELECT id, email, password_hash, is_admin, created_at, updated_at, last_login_at FROM users WHERE email = ?')
+  .get(email) as UserRow | undefined
+
+// Find an authenticated user from a stored session token hash, including optional administrator impersonation state.
+export const findUserBySessionHash = (database: AppDatabase, tokenHash: string) => {
+  const row = database.prepare(`
+    SELECT users.id, users.email, users.is_admin,
+           sessions.impersonator_user_id AS impersonatorUserId,
+           sessions.impersonation_mode AS impersonationMode
+    FROM sessions
+    INNER JOIN users ON users.id = sessions.user_id
+    WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+  `).get(tokenHash, new Date().toISOString()) as {
+    id: number
+    email: string
+    is_admin: number
+    impersonatorUserId: number | null
+    impersonationMode: string | null
+  } | undefined
+
+  if (!row) {
+    return null
+  }
+
+  const isImpersonating = row.impersonatorUserId !== null
+  const isFreshPreview = row.impersonationMode === 'new'
+
+  return {
+    id: row.id,
+    email: row.email,
+    isAdmin: isImpersonating ? false : row.is_admin === 1,
+    isImpersonating,
+    isFreshPreview
+  } satisfies AuthenticatedUser
+}
+
+// Persist a hashed session token.
+export const createSession = (
+  database: AppDatabase,
+  tokenHash: string,
+  userId: number,
+  expiresAt: string
+) => {
+  database.prepare(`
+    INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(tokenHash, userId, expiresAt, new Date().toISOString())
+}
+
+// Switch the current browser session to another account while retaining the original administrator for a safe return.
+export const startSessionImpersonation = (
+  database: AppDatabase,
+  tokenHash: string,
+  adminUserId: number,
+  targetUserId: number,
+  mode: 'user' | 'new'
+) => {
+  database.prepare(`
+    UPDATE sessions
+    SET user_id = ?, impersonator_user_id = ?, impersonation_mode = ?
+    WHERE token_hash = ? AND user_id = ? AND impersonator_user_id IS NULL
+  `).run(targetUserId, adminUserId, mode, tokenHash, adminUserId)
+}
+
+// Return an impersonated session to the administrator account that initiated it.
+export const revertSessionImpersonation = (database: AppDatabase, tokenHash: string) => {
+  const row = database.prepare(`
+    SELECT impersonator_user_id AS impersonatorUserId
+    FROM sessions
+    WHERE token_hash = ? AND impersonator_user_id IS NOT NULL
+  `).get(tokenHash) as { impersonatorUserId: number } | undefined
+
+  if (!row) {
+    return false
+  }
+
+  database.prepare(`
+    UPDATE sessions
+    SET user_id = ?, impersonator_user_id = NULL, impersonation_mode = NULL
+    WHERE token_hash = ?
+  `).run(row.impersonatorUserId, tokenHash)
+
+  return true
+}
+
+// Read the original administrator id attached to an impersonated browser session.
+export const getSessionImpersonatorId = (database: AppDatabase, tokenHash: string) => {
+  const row = database.prepare(`
+    SELECT impersonator_user_id AS impersonatorUserId
+    FROM sessions
+    WHERE token_hash = ? AND expires_at > ?
+  `).get(tokenHash, new Date().toISOString()) as { impersonatorUserId: number | null } | undefined
+
+  return row?.impersonatorUserId ?? null
+}
+
+// Remove a single session during logout.
+export const deleteSession = (database: AppDatabase, tokenHash: string) => {
+  database.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash)
+}
+
+// Delete expired sessions opportunistically.
+export const deleteExpiredSessions = (database: AppDatabase) => {
+  database.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString())
+}
+
+// Read a generic application setting.
+export const getSetting = (database: AppDatabase, key: string) => {
+  const row = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value: string } | undefined
+
+  return row?.value ?? null
+}
+
+// Upsert a generic application setting.
+export const setSetting = (database: AppDatabase, key: string, value: string) => {
+  database.prepare(`
+    INSERT INTO app_settings (key, value, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(key, value, new Date().toISOString())
+}
+
+// Store the registration-code hash dedicated to one configured escape.
+export const setLocationRegistrationCodeHash = (database: AppDatabase, locationId: number, codeHash: string) => {
+  database.prepare(`
+    INSERT INTO location_registration_codes (location_id, code_hash, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(location_id) DO UPDATE SET
+      code_hash = excluded.code_hash,
+      updated_at = excluded.updated_at
+  `).run(locationId, codeHash, new Date().toISOString())
+}
+
+// List configured escape registration hashes for secure code resolution.
+export const listLocationRegistrationCodeHashes = (database: AppDatabase) => database
+  .prepare(`
+    SELECT location_id AS locationId, code_hash AS codeHash
+    FROM location_registration_codes
+    ORDER BY location_id ASC
+  `)
+  .all() as Array<{ locationId: number; codeHash: string }>
+
+// Return whether an escape has an administrator-configured affiliation code.
+export const hasLocationRegistrationCode = (database: AppDatabase, locationId: number) => Boolean(
+  database.prepare('SELECT 1 AS found FROM location_registration_codes WHERE location_id = ?').get(locationId)
+)
+
+// Associate one local account with an escape without implying that 4escape credentials were verified.
+export const addUserLocationAffiliation = (database: AppDatabase, userId: number, locationId: number) => {
+  database.prepare(`
+    INSERT OR IGNORE INTO user_location_affiliations (user_id, location_id, created_at)
+    VALUES (?, ?, ?)
+  `).run(userId, locationId, new Date().toISOString())
+}
+
+// Test whether a normal account has unlocked one escape through its dedicated code.
+export const hasUserLocationAffiliation = (database: AppDatabase, userId: number, locationId: number) => Boolean(
+  database.prepare(`
+    SELECT 1 AS found
+    FROM user_location_affiliations
+    WHERE user_id = ? AND location_id = ?
+  `).get(userId, locationId)
+)
+
+// List every escape currently unlocked for one normal account.
+export const listUserLocationAffiliationIds = (database: AppDatabase, userId: number) => database
+  .prepare(`
+    SELECT location_id AS locationId
+    FROM user_location_affiliations
+    WHERE user_id = ?
+    ORDER BY location_id ASC
+  `)
+  .all(userId)
+  .map(row => (row as { locationId: number }).locationId)
+
+// List all premises attached to one configured 4escape platform.
+export const listLocationPremises = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT external_id AS id, name
+    FROM escape_premises
+    WHERE location_id = ?
+    ORDER BY name COLLATE NOCASE
+  `)
+  .all(locationId) as EscapePremise[]
+
+// Replace all premises attached to one 4escape platform atomically.
+export const replaceLocationPremises = (
+  database: AppDatabase,
+  locationId: number,
+  premises: EscapePremise[]
+) => {
+  const now = new Date().toISOString()
+  const transaction = database.transaction(() => {
+    database.prepare('DELETE FROM escape_premises WHERE location_id = ?').run(locationId)
+    const insert = database.prepare(`
+      INSERT INTO escape_premises (location_id, external_id, name, updated_at)
+      VALUES (?, ?, ?, ?)
+    `)
+
+    for (const premise of premises) {
+      insert.run(locationId, premise.id, premise.name, now)
+    }
+  })
+
+  transaction()
+}
+
+// List all configured 4escape platforms.
+export const listLocations = (database: AppDatabase) => {
+  const rows = database.prepare('SELECT * FROM escape_locations ORDER BY label COLLATE NOCASE').all() as LocationRow[]
+
+  return rows.map(row => mapLocationRow(database, row))
+}
+
+// Find one configured 4escape platform.
+export const findLocationById = (database: AppDatabase, locationId: number) => {
+  const row = database.prepare('SELECT * FROM escape_locations WHERE id = ?').get(locationId) as LocationRow | undefined
+
+  return row ? mapLocationRow(database, row) : null
+}
+
+// Create a 4escape platform record.
+export const insertLocation = (
+  database: AppDatabase,
+  input: { label: string; baseUrl: string }
+) => {
+  const now = new Date().toISOString()
+  const result = database.prepare(`
+    INSERT INTO escape_locations (
+      label, base_url, last_connection_test_at, last_connection_ok, created_at, updated_at
+    ) VALUES (?, ?, ?, 1, ?, ?)
+  `).run(input.label, input.baseUrl, now, now, now)
+
+  return Number(result.lastInsertRowid)
+}
+
+// Update 4escape platform metadata after a successful connection.
+export const updateLocation = (
+  database: AppDatabase,
+  locationId: number,
+  input: { label: string; baseUrl: string }
+) => {
+  const now = new Date().toISOString()
+  database.prepare(`
+    UPDATE escape_locations
+    SET label = ?, base_url = ?, last_connection_test_at = ?, last_connection_ok = 1,
+        last_members_sync_error = NULL, updated_at = ?
+    WHERE id = ?
+  `).run(input.label, input.baseUrl, now, now, locationId)
+}
+
+// Record a connection test result without changing credentials.
+export const updateLocationConnectionStatus = (
+  database: AppDatabase,
+  locationId: number,
+  isOk: boolean
+) => {
+  database.prepare(`
+    UPDATE escape_locations
+    SET last_connection_test_at = ?, last_connection_ok = ?, updated_at = ?
+    WHERE id = ?
+  `).run(new Date().toISOString(), isOk ? 1 : 0, new Date().toISOString(), locationId)
+}
+
+// Delete a configured 4escape location and all dependent data.
+export const deleteLocation = (database: AppDatabase, locationId: number) => {
+  database.prepare('DELETE FROM escape_locations WHERE id = ?').run(locationId)
+}
+
+// Replace encrypted credentials for a 4escape location.
+export const upsertEncryptedCredentials = (
+  database: AppDatabase,
+  locationId: number,
+  values: {
+    usernameCiphertext: string
+    usernameIv: string
+    usernameTag: string
+    passwordCiphertext: string
+    passwordIv: string
+    passwordTag: string
+  }
+) => {
+  database.prepare(`
+    INSERT INTO escape_credentials (
+      location_id, username_ciphertext, username_iv, username_tag,
+      password_ciphertext, password_iv, password_tag, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(location_id) DO UPDATE SET
+      username_ciphertext = excluded.username_ciphertext,
+      username_iv = excluded.username_iv,
+      username_tag = excluded.username_tag,
+      password_ciphertext = excluded.password_ciphertext,
+      password_iv = excluded.password_iv,
+      password_tag = excluded.password_tag,
+      updated_at = excluded.updated_at
+  `).run(
+    locationId,
+    values.usernameCiphertext,
+    values.usernameIv,
+    values.usernameTag,
+    values.passwordCiphertext,
+    values.passwordIv,
+    values.passwordTag,
+    new Date().toISOString()
+  )
+}
+
+// Read encrypted 4escape credentials without exposing them through route models.
+export const getEncryptedCredentials = (database: AppDatabase, locationId: number) => database
+  .prepare('SELECT * FROM escape_credentials WHERE location_id = ?')
+  .get(locationId) as {
+    username_ciphertext: string
+    username_iv: string
+    username_tag: string
+    password_ciphertext: string
+    password_iv: string
+    password_tag: string
+  } | undefined
+
+// Replace the cached Game Master list for one location atomically.
+export const replaceGmMembers = (database: AppDatabase, locationId: number, members: GmMember[]) => {
+  const now = new Date().toISOString()
+  const transaction = database.transaction(() => {
+    database.prepare('DELETE FROM gm_members WHERE location_id = ?').run(locationId)
+    const insert = database.prepare(`
+      INSERT INTO gm_members (location_id, external_id, name, updated_at)
+      VALUES (?, ?, ?, ?)
+    `)
+
+    for (const member of members) {
+      insert.run(locationId, member.externalId, member.name, now)
+    }
+
+    database.prepare(`
+      UPDATE escape_locations
+      SET last_members_sync_at = ?, last_members_sync_error = NULL, updated_at = ?
+      WHERE id = ?
+    `).run(now, now, locationId)
+  })
+
+  transaction()
+}
+
+// Record a Game Master synchronization error.
+export const setGmSyncError = (database: AppDatabase, locationId: number, error: string) => {
+  database.prepare(`
+    UPDATE escape_locations
+    SET last_members_sync_error = ?, updated_at = ?
+    WHERE id = ?
+  `).run(error.slice(0, 500), new Date().toISOString(), locationId)
+}
+
+// List cached Game Masters for one location.
+export const listGmMembers = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT external_id AS externalId, name
+    FROM gm_members
+    WHERE location_id = ?
+    ORDER BY name COLLATE NOCASE
+  `)
+  .all(locationId) as GmMember[]
+
+// Check whether a Game Master belongs to a location.
+export const gmMemberExists = (database: AppDatabase, locationId: number, gmExternalId: string) => {
+  const row = database.prepare(`
+    SELECT 1 AS found FROM gm_members WHERE location_id = ? AND external_id = ?
+  `).get(locationId, gmExternalId) as { found: number } | undefined
+
+  return Boolean(row)
+}
+
+// Store the Game Master identity selected by a 4GMs user for a location.
+export const upsertUserGmProfile = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  gmExternalId: string
+) => {
+  database.prepare(`
+    INSERT INTO user_escape_profiles (user_id, location_id, gm_external_id, verified_at, updated_at)
+    VALUES (?, ?, ?, NULL, ?)
+    ON CONFLICT(user_id, location_id) DO UPDATE SET
+      gm_external_id = excluded.gm_external_id,
+      updated_at = excluded.updated_at
+  `).run(userId, locationId, gmExternalId, new Date().toISOString())
+}
+
+// Mark a user as having successfully authenticated against one 4escape platform.
+export const markUserLocationVerified = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  gmExternalId?: string | null
+) => {
+  const now = new Date().toISOString()
+
+  if (gmExternalId) {
+    database.prepare(`
+      INSERT INTO user_escape_profiles (user_id, location_id, gm_external_id, verified_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, location_id) DO UPDATE SET
+        gm_external_id = excluded.gm_external_id,
+        verified_at = excluded.verified_at,
+        updated_at = excluded.updated_at
+    `).run(userId, locationId, gmExternalId, now, now)
+    return
+  }
+
+  database.prepare(`
+    UPDATE user_escape_profiles
+    SET verified_at = ?, updated_at = ?
+    WHERE user_id = ? AND location_id = ?
+  `).run(now, now, userId, locationId)
+}
+
+// Return the verification timestamp for one user's 4escape platform affiliation.
+export const getUserLocationVerifiedAt = (database: AppDatabase, userId: number, locationId: number) => {
+  const row = database.prepare(`
+    SELECT verified_at AS verifiedAt
+    FROM user_escape_profiles
+    WHERE user_id = ? AND location_id = ?
+  `).get(userId, locationId) as { verifiedAt: string | null } | undefined
+
+  return row?.verifiedAt ?? null
+}
+
+// Read the selected Game Master identity for a 4GMs user and location.
+export const getUserGmProfile = (database: AppDatabase, userId: number, locationId: number) => {
+  const row = database.prepare(`
+    SELECT gm_external_id AS gmExternalId
+    FROM user_escape_profiles
+    WHERE user_id = ? AND location_id = ?
+  `).get(userId, locationId) as { gmExternalId: string } | undefined
+
+  return row?.gmExternalId ?? null
+}
+
+
+// Record the most recent successful authentication for an account.
+export const touchUserLastLogin = (database: AppDatabase, userId: number) => {
+  const now = new Date().toISOString()
+  database.prepare('UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?').run(now, now, userId)
+}
+
+// Return all accounts with their configured 4escape identities for administrator management.
+export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
+  const users = database.prepare(`
+    SELECT id, email, is_admin, created_at, last_login_at
+    FROM users
+    ORDER BY created_at ASC, id ASC
+  `).all() as Array<{
+    id: number
+    email: string
+    is_admin: number
+    created_at: string
+    last_login_at: string | null
+  }>
+
+  const profileQuery = database.prepare(`
+    SELECT
+      profiles.location_id AS locationId,
+      profiles.gm_external_id AS gmExternalId,
+      members.name AS gmName,
+      profiles.verified_at AS verifiedAt
+    FROM user_escape_profiles AS profiles
+    LEFT JOIN gm_members AS members
+      ON members.location_id = profiles.location_id
+      AND members.external_id = profiles.gm_external_id
+    WHERE profiles.user_id = ?
+    ORDER BY profiles.location_id ASC
+  `)
+  const affiliationQuery = database.prepare(`
+    SELECT location_id AS locationId
+    FROM user_location_affiliations
+    WHERE user_id = ?
+    ORDER BY location_id ASC
+  `)
+  const notificationQuery = database.prepare(`
+    SELECT
+      location_id AS locationId,
+      enabled,
+      alerts_on_shift_enabled AS alertsOnShiftEnabled,
+      support_alert_enabled AS supportAlertEnabled,
+      support_days_json AS supportDaysJson
+    FROM user_notification_preferences
+    WHERE user_id = ?
+    ORDER BY location_id ASC
+  `)
+  const deviceQuery = database.prepare(`
+    SELECT device_label AS label, updated_at AS updatedAt
+    FROM push_subscriptions
+    WHERE user_id = ?
+    ORDER BY updated_at DESC, id DESC
+  `)
+
+  return users.map(user => {
+    const notificationPreferences = (notificationQuery.all(user.id) as Array<{
+      locationId: number
+      enabled: number
+      alertsOnShiftEnabled: number
+      supportAlertEnabled: number
+      supportDaysJson: string
+    }>).map(row => {
+      let supportDays: string[] = []
+
+      try {
+        const parsed = JSON.parse(row.supportDaysJson) as unknown
+        supportDays = Array.isArray(parsed)
+          ? parsed.filter((value): value is string => typeof value === 'string')
+          : []
+      } catch {
+        supportDays = []
+      }
+
+      return {
+        locationId: row.locationId,
+        reservationEnabled: row.enabled === 1,
+        alertsOnShiftEnabled: row.alertsOnShiftEnabled === 1,
+        supportAlertEnabled: row.supportAlertEnabled === 1,
+        supportDays
+      }
+    })
+
+    return {
+      id: user.id,
+      email: user.email,
+      isAdmin: user.is_admin === 1,
+      createdAt: user.created_at,
+      lastLoginAt: user.last_login_at,
+      profiles: profileQuery.all(user.id) as AdminUser['profiles'],
+      affiliationLocationIds: (affiliationQuery.all(user.id) as Array<{ locationId: number }>).map(row => row.locationId),
+      notificationLocationIds: notificationPreferences
+        .filter(preference => preference.reservationEnabled)
+        .map(preference => preference.locationId),
+      notificationPreferences,
+      pushDevices: deviceQuery.all(user.id) as AdminUser['pushDevices']
+    }
+  })
+}
+
+// Check that a local account exists before applying administrator changes.
+export const userExists = (database: AppDatabase, userId: number) => Boolean(
+  database.prepare('SELECT 1 AS found FROM users WHERE id = ?').get(userId)
+)
+
+// Count administrator accounts to avoid locking the application without an administrator.
+export const countAdmins = (database: AppDatabase) => {
+  const row = database.prepare('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1').get() as { count: number }
+  return row.count
+}
+
+// Change the administrator role of an existing account.
+export const setUserAdmin = (database: AppDatabase, userId: number, isAdmin: boolean) => {
+  const now = new Date().toISOString()
+  database.prepare('UPDATE users SET is_admin = ?, updated_at = ? WHERE id = ?').run(isAdmin ? 1 : 0, now, userId)
+}
+
+// Remove one selected Game Master identity from an account.
+export const deleteUserGmProfile = (database: AppDatabase, userId: number, locationId: number) => {
+  database.prepare('DELETE FROM user_escape_profiles WHERE user_id = ? AND location_id = ?').run(userId, locationId)
+}
+
+// Delete a local account and all dependent sessions/profiles through foreign keys.
+export const deleteUser = (database: AppDatabase, userId: number) => {
+  database.prepare('DELETE FROM users WHERE id = ?').run(userId)
+}
+
+const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
+  'date',
+  'start',
+  'room',
+  'status',
+  'players',
+  'customer',
+  'payment',
+  'bookingLink'
+]
+
+const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
+  'date',
+  'start',
+  'end',
+  'room',
+  'status',
+  'players',
+  'customer',
+  'payment',
+  'bookingLink',
+  'reference',
+  'source'
+])
+
+interface PlanningCacheRow {
+  cache_key: string
+  event_id: string
+  start_at: string
+  end_at: string | null
+  room_id: string | null
+  room_name: string
+  gm_external_ids_json: string
+  is_booked: number
+  player_count: number | null
+  team_count: number | null
+  customer_name: string | null
+  payment_status: PlanningItem['paymentStatus']
+  remaining_due: number | null
+  amount_paid: number | null
+  amount_total: number | null
+  booking_id: string | null
+  booking_reference: string | null
+  booking_source: string | null
+}
+
+// Convert one persisted planning cache row into the shared application model.
+const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
+  let gmExternalIds: string[] = []
+
+  try {
+    const parsed = JSON.parse(row.gm_external_ids_json) as unknown
+    gmExternalIds = Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string')
+      : []
+  } catch {
+    gmExternalIds = []
+  }
+
+  return {
+    id: row.event_id,
+    cacheKey: row.cache_key,
+    start: row.start_at,
+    end: row.end_at,
+    roomId: row.room_id,
+    roomName: row.room_name,
+    gmExternalIds,
+    isBooked: row.is_booked === 1,
+    playerCount: row.player_count,
+    teamCount: row.team_count,
+    customerName: row.customer_name,
+    paymentStatus: row.payment_status,
+    remainingDue: row.remaining_due,
+    amountPaid: row.amount_paid,
+    amountTotal: row.amount_total,
+    bookingId: row.booking_id,
+    bookingReference: row.booking_reference,
+    bookingSource: row.booking_source
+  }
+}
+
+// Read the entire cached planning snapshot for one configured location.
+export const listPlanningCache = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT
+      cache_key,
+      event_id,
+      start_at,
+      end_at,
+      room_id,
+      room_name,
+      gm_external_ids_json,
+      is_booked,
+      player_count,
+      team_count,
+      customer_name,
+      payment_status,
+      remaining_due,
+      amount_paid,
+      amount_total,
+      booking_id,
+      booking_reference,
+      booking_source
+    FROM planning_cache
+    WHERE location_id = ?
+    ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
+  `)
+  .all(locationId)
+  .map(row => mapPlanningCacheRow(row as PlanningCacheRow))
+
+// Replace one location planning snapshot atomically and record successful synchronization metadata.
+export const replacePlanningCache = (
+  database: AppDatabase,
+  locationId: number,
+  items: PlanningItem[],
+  range: { start: string; end: string },
+  syncedAt = new Date().toISOString()
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare('DELETE FROM planning_cache WHERE location_id = ?').run(locationId)
+    const insert = database.prepare(`
+      INSERT INTO planning_cache (
+        location_id,
+        cache_key,
+        event_id,
+        start_at,
+        end_at,
+        room_id,
+        room_name,
+        gm_external_ids_json,
+        is_booked,
+        player_count,
+        team_count,
+        customer_name,
+        payment_status,
+        remaining_due,
+        amount_paid,
+        amount_total,
+        booking_id,
+        booking_reference,
+        booking_source,
+        synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+
+    for (const item of items) {
+      insert.run(
+        locationId,
+        item.cacheKey,
+        item.id,
+        item.start,
+        item.end,
+        item.roomId,
+        item.roomName,
+        JSON.stringify(item.gmExternalIds),
+        item.isBooked ? 1 : 0,
+        item.playerCount,
+        item.teamCount,
+        item.customerName,
+        item.paymentStatus,
+        item.remainingDue,
+        item.amountPaid,
+        item.amountTotal,
+        item.bookingId,
+        item.bookingReference,
+        item.bookingSource,
+        syncedAt
+      )
+    }
+
+    database.prepare(`
+      UPDATE escape_locations
+      SET last_planning_sync_at = ?,
+          last_planning_sync_error = NULL,
+          planning_range_start = ?,
+          planning_range_end = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(syncedAt, range.start, range.end, syncedAt, locationId)
+  })
+
+  transaction()
+}
+
+// Record a planning synchronization failure without discarding the last valid cached snapshot.
+export const setPlanningSyncError = (database: AppDatabase, locationId: number, error: string) => {
+  database.prepare(`
+    UPDATE escape_locations
+    SET last_planning_sync_error = ?, updated_at = ?
+    WHERE id = ?
+  `).run(error.slice(0, 500), new Date().toISOString(), locationId)
+}
+
+// Merge newly discovered Game Masters without deleting identities that remain useful for cached aliases.
+export const mergeGmMembers = (database: AppDatabase, locationId: number, members: GmMember[]) => {
+  const now = new Date().toISOString()
+  const upsert = database.prepare(`
+    INSERT INTO gm_members (location_id, external_id, name, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(location_id, external_id) DO UPDATE SET
+      name = excluded.name,
+      updated_at = excluded.updated_at
+  `)
+  const transaction = database.transaction(() => {
+    for (const member of members) {
+      upsert.run(locationId, member.externalId, member.name, now)
+    }
+
+    if (members.length > 0) {
+      database.prepare(`
+        UPDATE escape_locations
+        SET last_members_sync_at = ?, last_members_sync_error = NULL, updated_at = ?
+        WHERE id = ?
+      `).run(now, now, locationId)
+    }
+  })
+
+  transaction()
+}
+
+
+// Merge the complete room catalog discovered in 4escape planning HTML.
+export const mergeEscapeRooms = (
+  database: AppDatabase,
+  locationId: number,
+  rooms: Array<{ externalId: string; name: string }>
+) => {
+  const validRooms = rooms.filter(room => room.externalId && room.name)
+  const now = new Date().toISOString()
+  const upsert = database.prepare(`
+    INSERT INTO escape_rooms (location_id, external_id, name, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(location_id, external_id) DO UPDATE SET
+      name = excluded.name,
+      updated_at = excluded.updated_at
+  `)
+  const transaction = database.transaction(() => {
+    for (const room of validRooms) {
+      upsert.run(locationId, room.externalId, room.name, now)
+    }
+
+    if (validRooms.length > 0) {
+      const placeholders = validRooms.map(() => '?').join(', ')
+      database.prepare(`
+        DELETE FROM escape_rooms
+        WHERE location_id = ?
+          AND external_id NOT IN (${placeholders})
+      `).run(locationId, ...validRooms.map(room => room.externalId))
+    }
+  })
+
+  transaction()
+}
+
+// List every room known for one configured escape.
+export const listEscapeRooms = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT external_id AS externalId, name
+    FROM escape_rooms
+    WHERE location_id = ?
+    ORDER BY name COLLATE NOCASE ASC
+  `)
+  .all(locationId) as Array<{ externalId: string; name: string }>
+
+// Return every local account that selected a Game Master identity for one location.
+export const listUserProfilesForLocation = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT user_id AS userId, gm_external_id AS gmExternalId
+    FROM user_escape_profiles
+    WHERE location_id = ?
+  `)
+  .all(locationId) as Array<{ userId: number; gmExternalId: string }>
+
+// Return all notification options for one user and escape with safe defaults.
+export const getUserNotificationPreference = (database: AppDatabase, userId: number, locationId: number) => {
+  const row = database.prepare(`
+    SELECT enabled, alerts_on_shift_enabled AS alertsOnShiftEnabled,
+           support_alert_enabled AS supportAlertEnabled, support_days_json AS supportDaysJson
+    FROM user_notification_preferences
+    WHERE user_id = ? AND location_id = ?
+  `).get(userId, locationId) as {
+    enabled: number
+    alertsOnShiftEnabled: number
+    supportAlertEnabled: number
+    supportDaysJson: string
+  } | undefined
+
+  let supportDays = ['fri', 'sat']
+
+  if (row?.supportDaysJson) {
+    try {
+      const parsed = JSON.parse(row.supportDaysJson) as unknown
+      if (Array.isArray(parsed)) {
+        supportDays = parsed.filter((value): value is string => typeof value === 'string')
+      }
+    } catch {
+      supportDays = ['fri', 'sat']
+    }
+  }
+
+  return {
+    enabled: row?.enabled === 1,
+    alertsOnShiftEnabled: row ? row.alertsOnShiftEnabled === 1 : true,
+    supportAlertEnabled: row?.supportAlertEnabled === 1,
+    supportDays
+  }
+}
+
+// Update only the master Push preference while preserving detailed alert options.
+export const setUserNotificationPreference = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  enabled: boolean
+) => {
+  const current = getUserNotificationPreference(database, userId, locationId)
+  setUserNotificationOptions(database, userId, locationId, { ...current, enabled })
+}
+
+// Persist the complete per-escape notification configuration.
+export const setUserNotificationOptions = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  options: { enabled: boolean; alertsOnShiftEnabled: boolean; supportAlertEnabled: boolean; supportDays: string[] }
+) => {
+  database.prepare(`
+    INSERT INTO user_notification_preferences (
+      user_id, location_id, enabled, alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, location_id) DO UPDATE SET
+      enabled = excluded.enabled,
+      alerts_on_shift_enabled = excluded.alerts_on_shift_enabled,
+      support_alert_enabled = excluded.support_alert_enabled,
+      support_days_json = excluded.support_days_json,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    locationId,
+    options.enabled ? 1 : 0,
+    options.alertsOnShiftEnabled ? 1 : 0,
+    options.supportAlertEnabled ? 1 : 0,
+    JSON.stringify(options.supportDays),
+    new Date().toISOString()
+  )
+}
+
+// Return all location notification preferences for one user.
+export const listUserNotificationPreferences = (database: AppDatabase, userId: number) => database
+  .prepare(`
+    SELECT location_id AS locationId
+    FROM user_notification_preferences
+    WHERE user_id = ?
+    ORDER BY location_id ASC
+  `)
+  .all(userId)
+  .map(row => {
+    const locationId = (row as { locationId: number }).locationId
+    return { locationId, ...getUserNotificationPreference(database, userId, locationId) }
+  })
+
+// Return every user notification configuration that can receive manual GM alerts for one escape.
+export const listLocationNotificationPreferences = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT user_id AS userId
+    FROM user_notification_preferences
+    WHERE location_id = ?
+      AND (alerts_on_shift_enabled = 1 OR support_alert_enabled = 1)
+    ORDER BY user_id ASC
+  `)
+  .all(locationId)
+  .map(row => {
+    const userId = (row as { userId: number }).userId
+    return { userId, ...getUserNotificationPreference(database, userId, locationId) }
+  })
+
+// Read planning display preferences with safe defaults for users created before this feature.
+export const getUserPlanningPreferences = (database: AppDatabase, userId: number): UserPlanningPreferences => {
+  const row = database.prepare(`
+    SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour
+    FROM user_preferences
+    WHERE user_id = ?
+  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number } | undefined
+
+  if (!row) {
+    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6 }
+  }
+
+  let fields = [...DEFAULT_PLANNING_FIELDS]
+
+  try {
+    const parsed = JSON.parse(row.planningFieldsJson) as unknown
+
+    if (Array.isArray(parsed)) {
+      fields = parsed.filter((value): value is PlanningField => typeof value === 'string' && PERSISTED_PLANNING_FIELDS.has(value as PlanningField))
+    }
+  } catch {
+    fields = [...DEFAULT_PLANNING_FIELDS]
+  }
+
+  const view: PlanningViewMode = ['cards', 'table', 'timeline'].includes(row.planningView)
+    ? row.planningView as PlanningViewMode
+    : 'cards'
+
+  const dayStartHour = row.planningDayStartHour === 0 ? 0 : 6
+
+  return { view, fields: fields.length > 0 ? fields : [...DEFAULT_PLANNING_FIELDS], dayStartHour }
+}
+
+// Persist a user's planning view and visible field selection.
+export const setUserPlanningPreferences = (
+  database: AppDatabase,
+  userId: number,
+  preferences: UserPlanningPreferences
+) => {
+  database.prepare(`
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      planning_view = excluded.planning_view,
+      planning_fields_json = excluded.planning_fields_json,
+      planning_day_start_hour = excluded.planning_day_start_hour,
+      updated_at = excluded.updated_at
+  `).run(userId, preferences.view, JSON.stringify(preferences.fields), preferences.dayStartHour, new Date().toISOString())
+}
+
+
+
+const THEME_BACKGROUNDS = new Set<ThemeBackground>(['dark', 'gray', 'light'])
+
+// Read the user's background palette with the current dark appearance as the stable default.
+export const getUserThemeBackground = (database: AppDatabase, userId: number): ThemeBackground => {
+  const row = database.prepare('SELECT background_theme AS background FROM user_preferences WHERE user_id = ?')
+    .get(userId) as { background: string } | undefined
+
+  return row && THEME_BACKGROUNDS.has(row.background as ThemeBackground)
+    ? row.background as ThemeBackground
+    : 'dark'
+}
+
+// Persist the user's background palette without changing planning display preferences.
+export const setUserThemeBackground = (database: AppDatabase, userId: number, background: ThemeBackground) => {
+  if (!THEME_BACKGROUNDS.has(background)) {
+    throw new Error('Fond invalide')
+  }
+
+  const existing = getUserPlanningPreferences(database, userId)
+  const primaryColor = getUserPrimaryColor(database, userId)
+  database.prepare(`
+    INSERT INTO user_preferences (
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, background_theme, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      background_theme = excluded.background_theme,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    existing.view,
+    JSON.stringify(existing.fields),
+    existing.dayStartHour,
+    primaryColor,
+    background,
+    new Date().toISOString()
+  )
+
+  return background
+}
+
+const THEME_PRIMARY_COLORS = new Set<ThemePrimaryColor>(['red', 'purple', 'orange', 'green', 'blue'])
+
+// Read the user's primary accent color with a stable dark-theme default.
+export const getUserPrimaryColor = (database: AppDatabase, userId: number): ThemePrimaryColor => {
+  const row = database.prepare('SELECT primary_color AS primaryColor FROM user_preferences WHERE user_id = ?')
+    .get(userId) as { primaryColor: string } | undefined
+
+  return row && THEME_PRIMARY_COLORS.has(row.primaryColor as ThemePrimaryColor)
+    ? row.primaryColor as ThemePrimaryColor
+    : 'red'
+}
+
+// Persist the user's primary accent color without changing planning display preferences.
+export const setUserPrimaryColor = (database: AppDatabase, userId: number, primaryColor: ThemePrimaryColor) => {
+  if (!THEME_PRIMARY_COLORS.has(primaryColor)) {
+    throw new Error('Couleur principale invalide')
+  }
+
+  const existing = getUserPlanningPreferences(database, userId)
+  database.prepare(`
+    INSERT INTO user_preferences (
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      primary_color = excluded.primary_color,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    existing.view,
+    JSON.stringify(existing.fields),
+    existing.dayStartHour,
+    primaryColor,
+    new Date().toISOString()
+  )
+
+  return primaryColor
+}
+
+// Store reversible per-user 4escape credentials only when the user explicitly opts in.
+export const upsertEncryptedUserEscapeCredentials = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  values: {
+    usernameCiphertext: string
+    usernameIv: string
+    usernameTag: string
+    passwordCiphertext: string
+    passwordIv: string
+    passwordTag: string
+  }
+) => {
+  database.prepare(`
+    INSERT INTO user_escape_credentials (
+      user_id, location_id, username_ciphertext, username_iv, username_tag,
+      password_ciphertext, password_iv, password_tag, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, location_id) DO UPDATE SET
+      username_ciphertext = excluded.username_ciphertext,
+      username_iv = excluded.username_iv,
+      username_tag = excluded.username_tag,
+      password_ciphertext = excluded.password_ciphertext,
+      password_iv = excluded.password_iv,
+      password_tag = excluded.password_tag,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    locationId,
+    values.usernameCiphertext,
+    values.usernameIv,
+    values.usernameTag,
+    values.passwordCiphertext,
+    values.passwordIv,
+    values.passwordTag,
+    new Date().toISOString()
+  )
+}
+
+// Read one encrypted per-user credential row without returning it to the frontend.
+export const getEncryptedUserEscapeCredentials = (database: AppDatabase, userId: number, locationId: number) => database
+  .prepare(`
+    SELECT username_ciphertext, username_iv, username_tag, password_ciphertext, password_iv, password_tag
+    FROM user_escape_credentials
+    WHERE user_id = ? AND location_id = ?
+  `)
+  .get(userId, locationId) as {
+    username_ciphertext: string
+    username_iv: string
+    username_tag: string
+    password_ciphertext: string
+    password_iv: string
+    password_tag: string
+  } | undefined
+
+// Return whether a user opted in to persisted 4escape credentials.
+export const hasUserEscapeCredentials = (database: AppDatabase, userId: number, locationId: number) => Boolean(
+  database.prepare('SELECT 1 AS found FROM user_escape_credentials WHERE user_id = ? AND location_id = ?').get(userId, locationId)
+)
+
+// Delete persisted per-user credentials while preserving the verified affiliation marker.
+export const deleteUserEscapeCredentials = (database: AppDatabase, userId: number, locationId: number) => {
+  database.prepare('DELETE FROM user_escape_credentials WHERE user_id = ? AND location_id = ?').run(userId, locationId)
+}
+
+// Upsert planning items into the lightweight month history used by the Stats tab.
+export const upsertPlanningHistory = (
+  database: AppDatabase,
+  locationId: number,
+  items: PlanningItem[],
+  syncedAt = new Date().toISOString()
+) => {
+  const upsert = database.prepare(`
+    INSERT INTO planning_history (
+      location_id, cache_key, event_id, start_at, room_id, room_name,
+      gm_external_ids_json, is_booked, booking_id, icon_urls_json, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(location_id, cache_key) DO UPDATE SET
+      event_id = excluded.event_id,
+      start_at = excluded.start_at,
+      room_id = excluded.room_id,
+      room_name = excluded.room_name,
+      gm_external_ids_json = excluded.gm_external_ids_json,
+      is_booked = excluded.is_booked,
+      booking_id = excluded.booking_id,
+      icon_urls_json = excluded.icon_urls_json,
+      synced_at = excluded.synced_at
+  `)
+  const transaction = database.transaction(() => {
+    for (const item of items) {
+      upsert.run(
+        locationId,
+        item.cacheKey,
+        item.id,
+        item.start,
+        item.roomId,
+        item.roomName,
+        JSON.stringify(item.gmExternalIds),
+        item.isBooked ? 1 : 0,
+        item.bookingId,
+        JSON.stringify(item.iconUrls ?? []),
+        syncedAt
+      )
+    }
+  })
+
+  transaction()
+}
+
+// Replace one civil-date range in the Stats history so cancelled or moved bookings cannot survive as stale rows.
+export const replacePlanningHistoryRange = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string,
+  items: PlanningItem[],
+  syncedAt = new Date().toISOString()
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare(`
+      DELETE FROM planning_history
+      WHERE location_id = ?
+        AND replace(start_at, ' ', 'T') >= ?
+        AND replace(start_at, ' ', 'T') < ?
+    `).run(locationId, start, end)
+
+    upsertPlanningHistory(database, locationId, items, syncedAt)
+  })
+
+  transaction()
+}
+
+// Read planning history for one calendar month.
+export const listPlanningHistory = (database: AppDatabase, locationId: number, monthKey: string) => database
+  .prepare(`
+    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json
+    FROM planning_history
+    WHERE location_id = ? AND substr(start_at, 1, 7) = ?
+    ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
+  `)
+  .all(locationId, monthKey)
+  .map(row => {
+    const value = row as {
+      cache_key: string
+      event_id: string
+      start_at: string
+      room_id: string | null
+      room_name: string
+      gm_external_ids_json: string
+      is_booked: number
+      booking_id: string | null
+      icon_urls_json: string
+    }
+    let gmExternalIds: string[] = []
+    let iconUrls: string[] = []
+
+    try {
+      const parsed = JSON.parse(value.gm_external_ids_json) as unknown
+      gmExternalIds = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+    } catch {
+      gmExternalIds = []
+    }
+
+    try {
+      const parsed = JSON.parse(value.icon_urls_json) as unknown
+      iconUrls = Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : []
+    } catch {
+      iconUrls = []
+    }
+
+    return {
+      cacheKey: value.cache_key,
+      id: value.event_id,
+      start: value.start_at,
+      roomId: value.room_id,
+      roomName: value.room_name,
+      gmExternalIds,
+      isBooked: value.is_booked === 1,
+      bookingId: value.booking_id,
+      iconUrls
+    }
+  })
+
+
+// Find a historical booked session by booking id for user-initiated reservation opening.
+export const findPlanningHistoryBooking = (
+  database: AppDatabase,
+  locationId: number,
+  bookingId: string
+) => {
+  const row = database.prepare(`
+    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json
+    FROM planning_history
+    WHERE location_id = ? AND booking_id = ?
+    ORDER BY start_at ASC
+    LIMIT 1
+  `).get(locationId, bookingId) as {
+    cache_key: string
+    event_id: string
+    start_at: string
+    room_id: string | null
+    room_name: string
+    gm_external_ids_json: string
+    is_booked: number
+    booking_id: string | null
+    icon_urls_json: string
+  } | undefined
+
+  if (!row) {
+    return null
+  }
+
+  let gmExternalIds: string[] = []
+
+  try {
+    const parsed = JSON.parse(row.gm_external_ids_json) as unknown
+    gmExternalIds = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    gmExternalIds = []
+  }
+
+  return {
+    cacheKey: row.cache_key,
+    id: row.event_id,
+    start: row.start_at,
+    roomId: row.room_id,
+    roomName: row.room_name,
+    gmExternalIds,
+    isBooked: row.is_booked === 1,
+    bookingId: row.booking_id
+  }
+}
+
+// Read the user's Stats net percentage with a safe default.
+export const getUserStatsNetPercent = (database: AppDatabase, userId: number) => {
+  const row = database.prepare('SELECT net_percent AS netPercent FROM user_stats_settings WHERE user_id = ?')
+    .get(userId) as { netPercent: number } | undefined
+
+  return row?.netPercent ?? 78.6
+}
+
+// Persist the user's Stats net percentage.
+export const setUserStatsNetPercent = (database: AppDatabase, userId: number, netPercent: number) => {
+  database.prepare(`
+    INSERT INTO user_stats_settings (user_id, net_percent, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      net_percent = excluded.net_percent,
+      updated_at = excluded.updated_at
+  `).run(userId, netPercent, new Date().toISOString())
+}
+
+// Return configured per-room rates, defaulting to 20 euros when no override exists.
+export const listUserStatsRoomRates = (database: AppDatabase, userId: number, locationId: number) => database
+  .prepare(`
+    SELECT room_id AS roomId, rate_cents AS rateCents
+    FROM user_stats_room_rates
+    WHERE user_id = ? AND location_id = ?
+  `)
+  .all(userId, locationId) as Array<{ roomId: string; rateCents: number }>
+
+// Replace the user's room rate overrides for one escape.
+export const setUserStatsRoomRates = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  rates: Array<{ roomId: string; rateCents: number }>
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare('DELETE FROM user_stats_room_rates WHERE user_id = ? AND location_id = ?').run(userId, locationId)
+    const insert = database.prepare(`
+      INSERT INTO user_stats_room_rates (user_id, location_id, room_id, rate_cents, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `)
+    const now = new Date().toISOString()
+
+    for (const rate of rates) {
+      insert.run(userId, locationId, rate.roomId, rate.rateCents, now)
+    }
+  })
+
+  transaction()
+}
+
+// Track whether the current calendar month received its one-time historical backfill.
+export const hasPlanningStatsBackfill = (database: AppDatabase, locationId: number, monthKey: string) => Boolean(
+  database.prepare('SELECT 1 AS found FROM stats_sync_state WHERE location_id = ? AND month_key = ?').get(locationId, monthKey)
+)
+
+// Mark a calendar month as backfilled for Stats.
+export const markPlanningStatsBackfill = (database: AppDatabase, locationId: number, monthKey: string) => {
+  database.prepare(`
+    INSERT INTO stats_sync_state (location_id, month_key, synced_at) VALUES (?, ?, ?)
+    ON CONFLICT(location_id, month_key) DO UPDATE SET synced_at = excluded.synced_at
+  `).run(locationId, monthKey, new Date().toISOString())
+}
+
+
+// Return the last successful Stats synchronization timestamp for one month.
+export const getPlanningStatsSyncAt = (database: AppDatabase, locationId: number, monthKey: string) => {
+  const row = database.prepare(`
+    SELECT synced_at AS syncedAt
+    FROM stats_sync_state
+    WHERE location_id = ? AND month_key = ?
+  `).get(locationId, monthKey) as { syncedAt: string } | undefined
+
+  return row?.syncedAt ?? null
+}
+
+// Update a Stats synchronization timestamp after a successful month/day refresh.
+export const setPlanningStatsSyncAt = (
+  database: AppDatabase,
+  locationId: number,
+  monthKey: string,
+  syncedAt = new Date().toISOString()
+) => {
+  database.prepare(`
+    INSERT INTO stats_sync_state (location_id, month_key, synced_at) VALUES (?, ?, ?)
+    ON CONFLICT(location_id, month_key) DO UPDATE SET synced_at = excluded.synced_at
+  `).run(locationId, monthKey, syncedAt)
+}
+
+// Create or update one browser push subscription for the authenticated user.
+export const upsertPushSubscription = (
+  database: AppDatabase,
+  userId: number,
+  subscription: { endpoint: string; p256dh: string; auth: string; deviceLabel: string; userAgent: string | null }
+) => {
+  const now = new Date().toISOString()
+  database.prepare(`
+    INSERT INTO push_subscriptions (
+      user_id, endpoint, p256dh, auth, device_label, user_agent, created_at, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET
+      user_id = excluded.user_id,
+      p256dh = excluded.p256dh,
+      auth = excluded.auth,
+      device_label = excluded.device_label,
+      user_agent = excluded.user_agent,
+      updated_at = excluded.updated_at
+  `).run(
+    userId,
+    subscription.endpoint,
+    subscription.p256dh,
+    subscription.auth,
+    subscription.deviceLabel,
+    subscription.userAgent,
+    now,
+    now
+  )
+}
+
+// Remove one invalid or explicitly disabled browser push subscription.
+export const deletePushSubscription = (database: AppDatabase, endpoint: string) => {
+  database.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint)
+}
+
+// Return all browser push subscriptions for one user.
+export const listPushSubscriptionsForUser = (database: AppDatabase, userId: number) => database
+  .prepare(`
+    SELECT endpoint, p256dh, auth, device_label AS deviceLabel, user_agent AS userAgent
+    FROM push_subscriptions
+    WHERE user_id = ?
+    ORDER BY id ASC
+  `)
+  .all(userId) as Array<{
+    endpoint: string
+    p256dh: string
+    auth: string
+    deviceLabel: string
+    userAgent: string | null
+  }>

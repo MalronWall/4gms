@@ -1,0 +1,125 @@
+export interface AuthenticatedUser {
+  id: number
+  email: string
+  isAdmin: boolean
+  isImpersonating: boolean
+  isFreshPreview: boolean
+}
+
+export interface EscapePremise {
+  id: string
+  name: string
+}
+
+export interface EscapeLocation {
+  id: number
+  label: string
+  baseUrl: string
+  premises: EscapePremise[]
+  lastConnectionTestAt: string | null
+  lastConnectionOk: boolean | null
+  lastMembersSyncAt: string | null
+  lastMembersSyncError: string | null
+  lastPlanningSyncAt: string | null
+  lastPlanningSyncError: string | null
+  planningRangeStart: string | null
+  planningRangeEnd: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface EscapeCredentials {
+  username: string
+  password: string
+}
+
+export interface GmMember {
+  externalId: string
+  name: string
+}
+
+export interface AdminUserProfile {
+  locationId: number
+  gmExternalId: string
+  gmName: string | null
+  verifiedAt: string | null
+}
+
+export interface AdminPushDevice {
+  label: string
+  updatedAt: string
+}
+
+export interface AdminUserNotificationPreference {
+  locationId: number
+  reservationEnabled: boolean
+  alertsOnShiftEnabled: boolean
+  supportAlertEnabled: boolean
+  supportDays: string[]
+}
+
+export interface AdminUser {
+  id: number
+  email: string
+  isAdmin: boolean
+  createdAt: string
+  lastLoginAt: string | null
+  profiles: AdminUserProfile[]
+  affiliationLocationIds: number[]
+  notificationLocationIds: number[]
+  notificationPreferences: AdminUserNotificationPreference[]
+  pushDevices: AdminPushDevice[]
+}
+
+export type PlanningPaymentStatus = 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
+
+export interface PlanningItem {
+  id: string
+  cacheKey: string
+  start: string
+  end: string | null
+  roomId: string | null
+  roomName: string
+  gmExternalIds: string[]
+  isBooked: boolean
+  playerCount: number | null
+  teamCount: number | null
+  customerName: string | null
+  paymentStatus: PlanningPaymentStatus
+  remainingDue: number | null
+  amountPaid: number | null
+  amountTotal: number | null
+  bookingId: string | null
+  bookingReference: string | null
+  bookingSource: string | null
+  iconUrls?: string[]
+}
+
+export type PlanningViewMode = 'cards' | 'table' | 'timeline'
+
+export type PlanningField =
+  | 'date'
+  | 'start'
+  | 'end'
+  | 'room'
+  | 'status'
+  | 'players'
+  | 'customer'
+  | 'payment'
+  | 'bookingLink'
+  | 'reference'
+  | 'source'
+
+export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
+export type ThemeBackground = 'dark' | 'gray' | 'light'
+
+export interface UserPlanningPreferences {
+  view: PlanningViewMode
+  fields: PlanningField[]
+  dayStartHour: 0 | 6
+}
+
+export interface UserThemePreferences {
+  primaryColor: ThemePrimaryColor
+  background: ThemeBackground
+}

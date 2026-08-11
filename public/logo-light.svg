@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 104" role="img" aria-labelledby="title desc">
+  <title id="title">4GMs</title>
+  <desc id="desc">Logo 4GMs avec le 4 rouge et un G inspiré d'un chronomètre</desc>
+  <defs>
+    <linearGradient id="fourRed" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ef304b"/>
+      <stop offset="1" stop-color="#a90f26"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#151518"/>
+      <stop offset="1" stop-color="#3d4046"/>
+    </linearGradient>
+  </defs>
+
+  <g aria-hidden="true">
+    <path fill="url(#fourRed)" d="M10 66 44 12h23v52h13v18H67v16H47V82H10V66Zm37-2V38L30 64h17Z"/>
+
+    <!-- The G remains the dominant silhouette; stopwatch details are intentionally secondary. -->
+    <g transform="translate(84 5)">
+      <path d="M82 29c-8-10-20-16-34-16-24 0-43 19-43 43s19 43 43 43c20 0 35-11 40-27V53H50v15h20c-4 8-11 12-22 12-14 0-25-11-25-24s11-24 25-24c8 0 14 3 19 9Z" fill="url(#metal)"/>
+      <circle cx="49" cy="56" r="22" fill="#ffffff"/>
+      <path d="M82 29c-8-10-20-16-34-16-24 0-43 19-43 43s19 43 43 43c20 0 35-11 40-27V53H50v15h20c-4 8-11 12-22 12-14 0-25-11-25-24s11-24 25-24c8 0 14 3 19 9Z" fill="none" stroke="url(#metal)" stroke-width="2"/>
+
+      <rect x="40" y="0" width="18" height="8" rx="3.5" fill="#ef304b"/>
+      <rect x="45" y="6" width="8" height="8" rx="2" fill="#2b2d31"/>
+      <path d="m72 13 8-6 6 7-8 6" fill="none" stroke="#ef304b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="49" cy="56" r="4.5" fill="#ef304b"/>
+      <path d="M49 56 61 43" stroke="#ef304b" stroke-width="3.5" stroke-linecap="round"/>
+    </g>
+
+    <path fill="#151518" d="M193 27h23l18 44 18-44h23v70h-19V57l-15 40h-14l-15-40v40h-19V27Zm91 51c6 4 13 6 21 6 6 0 9-2 9-5 0-3-3-4-11-6-14-3-22-9-22-22 0-15 12-25 31-25 10 0 20 2 28 7l-7 15c-6-3-13-5-20-5-6 0-9 2-9 5s4 4 12 6c14 3 22 10 22 22 0 15-12 24-32 24-12 0-23-3-31-9l9-13Z"/>
+  </g>
+</svg>

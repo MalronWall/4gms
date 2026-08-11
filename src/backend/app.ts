@@ -1,0 +1,104 @@
+import { existsSync } from 'node:fs'
+import path from 'node:path'
+import Fastify, { type FastifyInstance } from 'fastify'
+import cookie from '@fastify/cookie'
+import rateLimit from '@fastify/rate-limit'
+import fastifyStatic from '@fastify/static'
+import type { AppConfig } from './config.js'
+import { createDatabase, deleteExpiredSessions, type AppDatabase } from './lib/database.js'
+import { loadOrCreateEncryptionKey } from './lib/encryption.js'
+import { registerAdminRoutes } from './routes/admin.js'
+import { registerAdminPlanningSyncRoutes } from './routes/adminPlanningSync.js'
+import { registerAlertRoutes } from './routes/alerts.js'
+import { registerAuthRoutes } from './routes/auth.js'
+import { registerHealthRoutes } from './routes/health.js'
+import { registerLogRoutes } from './routes/logs.js'
+import { registerPlanningRoutes } from './routes/planning.js'
+import { registerPushRoutes } from './routes/push.js'
+import { registerRealtimeRoutes } from './routes/realtime.js'
+import { registerSettingsRoutes } from './routes/settings.js'
+import { registerStatsRoutes } from './routes/stats.js'
+import { LogService } from './services/logService.js'
+import { NotificationService } from './services/notificationService.js'
+
+export interface AppDependencies {
+  database?: AppDatabase
+  encryptionKey?: Buffer
+  logger?: boolean
+  logService?: LogService
+  notificationService?: NotificationService
+}
+
+// Build the Fastify application with all API routes and the compiled PWA when available.
+export const createApp = async (
+  config: AppConfig,
+  dependencies: AppDependencies = {}
+): Promise<FastifyInstance> => {
+  const app = Fastify({
+    trustProxy: true,
+    bodyLimit: 128 * 1024,
+    logger: (dependencies.logger ?? config.isProduction)
+      ? {
+          redact: {
+            paths: ['req.headers.cookie', 'req.headers.authorization'],
+            censor: '[REDACTED]'
+          }
+        }
+      : false
+  })
+  const database = dependencies.database ?? createDatabase(config.dataDir)
+  const encryptionKey = dependencies.encryptionKey ?? loadOrCreateEncryptionKey(config.dataDir, config.encryptionKey)
+  const logService = dependencies.logService ?? new LogService(config.dataDir, database, config.timezone)
+  const notificationService = dependencies.notificationService
+    ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local')
+
+  await app.register(cookie)
+  await app.register(rateLimit, {
+    global: false
+  })
+
+  registerHealthRoutes(app)
+  registerAuthRoutes(app, database, config, logService)
+  registerAdminRoutes(app, database, encryptionKey, logService)
+  registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
+  registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
+  registerSettingsRoutes(app, database, logService)
+  registerStatsRoutes(app, database, encryptionKey, config.timezone, logService)
+  registerPushRoutes(app, database, notificationService, logService)
+  registerAlertRoutes(app, database, config.timezone, notificationService, logService)
+  registerRealtimeRoutes(app, database)
+  registerLogRoutes(app, database, logService)
+
+  const frontendDir = path.resolve(process.cwd(), 'dist/frontend')
+
+  if (existsSync(frontendDir)) {
+    await app.register(fastifyStatic, {
+      root: frontendDir,
+      prefix: '/'
+    })
+  }
+
+  app.setNotFoundHandler(async (request, reply) => {
+    if (request.url.startsWith('/api/')) {
+      return reply.code(404).send({ message: 'Route API introuvable' })
+    }
+
+    if (existsSync(path.join(frontendDir, 'index.html'))) {
+      return reply.type('text/html').sendFile('index.html')
+    }
+
+    return reply.code(404).send({ message: 'Frontend non compilé' })
+  })
+
+  deleteExpiredSessions(database)
+  logService.cleanup()
+  const logCleanupTimer = setInterval(() => logService.cleanup(), 60 * 1000)
+  logCleanupTimer.unref()
+
+  app.addHook('onClose', async () => {
+    clearInterval(logCleanupTimer)
+    database.close()
+  })
+
+  return app
+}

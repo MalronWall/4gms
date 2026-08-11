@@ -1,0 +1,170 @@
+export interface User {
+  id: number
+  email: string
+  isAdmin: boolean
+  isImpersonating?: boolean
+  isFreshPreview?: boolean
+}
+
+export interface GmMember {
+  externalId: string
+  name: string
+}
+
+export interface Premise {
+  id: string
+  name: string
+}
+
+export interface PlanningLocation {
+  id: number
+  label: string
+  baseUrl: string
+  premises: Premise[]
+  gms: GmMember[]
+  selectedGmId: string | null
+  verifiedAt: string | null
+  hasStoredCredentials: boolean
+  lastSyncAt: string | null
+  lastSyncError: string | null
+}
+
+export interface AdminLocation {
+  id: number
+  label: string
+  baseUrl: string
+  premises: Premise[]
+  usernameHint: string
+  premiseCount: number
+  gmCount: number
+  hasRegistrationCode: boolean
+  lastConnectionTestAt: string | null
+  lastConnectionOk: boolean | null
+  lastMembersSyncAt: string | null
+  lastMembersSyncError: string | null
+  lastPlanningSyncAt: string | null
+  lastPlanningSyncError: string | null
+}
+
+export interface AdminUserProfile {
+  locationId: number
+  gmExternalId: string
+  gmName: string | null
+  verifiedAt: string | null
+}
+
+export interface AdminPushDevice {
+  label: string
+  updatedAt: string
+}
+
+export interface AdminUserNotificationPreference {
+  locationId: number
+  reservationEnabled: boolean
+  alertsOnShiftEnabled: boolean
+  supportAlertEnabled: boolean
+  supportDays: string[]
+}
+
+export interface AdminUser {
+  id: number
+  email: string
+  isAdmin: boolean
+  createdAt: string
+  lastLoginAt: string | null
+  profiles: AdminUserProfile[]
+  affiliationLocationIds: number[]
+  notificationLocationIds: number[]
+  notificationPreferences: AdminUserNotificationPreference[]
+  pushDevices: AdminPushDevice[]
+  isCurrent: boolean
+}
+
+export interface AdminUserLocation {
+  id: number
+  label: string
+  gms: GmMember[]
+}
+
+export interface PlanningItem {
+  id: string
+  cacheKey: string
+  start: string
+  end: string | null
+  roomId: string | null
+  roomName: string
+  gmExternalIds: string[]
+  isBooked: boolean
+  playerCount: number | null
+  teamCount: number | null
+  customerName: string | null
+  paymentStatus: 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
+  remainingDue: number | null
+  amountPaid: number | null
+  amountTotal: number | null
+  bookingId: string | null
+  bookingReference: string | null
+  bookingSource: string | null
+}
+
+export type PlanningViewMode = 'cards' | 'table' | 'timeline'
+
+export type PlanningField =
+  | 'date'
+  | 'start'
+  | 'end'
+  | 'room'
+  | 'status'
+  | 'players'
+  | 'customer'
+  | 'payment'
+  | 'bookingLink'
+  | 'reference'
+  | 'source'
+
+export interface UserPlanningPreferences {
+  view: PlanningViewMode
+  fields: PlanningField[]
+  dayStartHour: 0 | 6
+}
+
+export interface SettingsLocation {
+  id: number
+  label: string
+  gms: GmMember[]
+  selectedGmId: string | null
+  verifiedAt: string | null
+  notificationsEnabled: boolean
+  alertsOnShiftEnabled: boolean
+  supportAlertEnabled: boolean
+  supportDays: string[]
+  hasStoredCredentials: boolean
+}
+
+export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
+export type ThemeBackground = 'dark' | 'gray' | 'light'
+
+export interface AppSettingsResponse {
+  planning: UserPlanningPreferences
+  theme: {
+    primaryColor: ThemePrimaryColor
+    background: ThemeBackground
+  }
+  locations: SettingsLocation[]
+  admin: null | {
+    planningSyncIntervalMinutes: number
+    statsSyncIntervalMinutes: number
+    syncIntervalSuggestions: number[]
+  }
+}
+
+export type AppLogLevel = 'info' | 'ok' | 'warning' | 'error'
+export type LogRetentionUnit = 'minutes' | 'hours' | 'days'
+
+export interface AppLogEntry {
+  timestamp: string
+  level: AppLogLevel
+  category: string
+  message: string
+  details?: Record<string, string | number | boolean | null>
+}

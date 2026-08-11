@@ -1,0 +1,87 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  createDatabase,
+  findLocationById,
+  insertLocation,
+  listPlanningCache,
+  replacePlanningCache,
+  setPlanningSyncError
+} from '../src/backend/lib/database.js'
+import type { PlanningItem } from '../src/backend/types.js'
+
+const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
+  id: 'slot-1',
+  cacheKey: 'slot-1',
+  start: '2026-08-10 17:20:00',
+  end: '2026-08-10 18:20:00',
+  roomId: 'room-1',
+  roomName: 'La Chambre',
+  gmExternalIds: ['gm-1'],
+  isBooked: true,
+  playerCount: 3,
+  teamCount: 1,
+  customerName: 'Client Test',
+  paymentStatus: 'paid',
+  remainingDue: 0,
+  amountPaid: 91,
+  amountTotal: 91,
+  bookingId: 'booking-1',
+  bookingReference: '2026-P5502',
+  bookingSource: 'public',
+  ...overrides
+})
+
+describe('planning cache', () => {
+  it('persists one platform snapshot and retains it when a later synchronization fails', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-planning-cache-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+      replacePlanningCache(database, locationId, [createItem()], {
+        start: '2026-08-10T00:00:00',
+        end: '2026-08-31T00:00:00'
+      }, '2026-08-10T08:00:00.000Z')
+
+      expect(listPlanningCache(database, locationId)).toEqual([createItem()])
+      expect(findLocationById(database, locationId)).toMatchObject({
+        lastPlanningSyncAt: '2026-08-10T08:00:00.000Z',
+        planningRangeStart: '2026-08-10T00:00:00',
+        planningRangeEnd: '2026-08-31T00:00:00'
+      })
+
+      setPlanningSyncError(database, locationId, 'Upstream unavailable')
+
+      expect(listPlanningCache(database, locationId)).toHaveLength(1)
+      expect(findLocationById(database, locationId)?.lastPlanningSyncError).toBe('Upstream unavailable')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps every Game Master identity in the same location snapshot', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-planning-all-gms-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+      replacePlanningCache(database, locationId, [
+        createItem({ cacheKey: 'slot-gm-a', id: 'slot-gm-a', gmExternalIds: ['gm-a'] }),
+        createItem({ cacheKey: 'slot-gm-b', id: 'slot-gm-b', gmExternalIds: ['gm-b'] })
+      ], {
+        start: '2026-08-10T00:00:00',
+        end: '2026-08-31T00:00:00'
+      })
+
+      expect(listPlanningCache(database, locationId).map(item => item.gmExternalIds)).toEqual([['gm-a'], ['gm-b']])
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+})

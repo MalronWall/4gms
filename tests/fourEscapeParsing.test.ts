@@ -1,0 +1,641 @@
+import { describe, expect, it } from 'vitest'
+import {
+  buildPlanningFormBody,
+  normalizePlanningItems,
+  normalizePlanningSnapshotItems,
+  mergeNormalizedPlanningItems,
+  parseAuthenticatedUserFromPlanningHtml,
+  parseMembersFromHtml,
+  parseMembersFromPlanningHtml,
+  parsePremisesFromLoginHtml,
+  parseRoomsFromPlanningHtml,
+  splitPlanningWindowIntoDays
+} from '../src/backend/services/fourEscapeClient.js'
+
+describe('4escape parsing', () => {
+  it('extracts premises from the login select', () => {
+    const premises = parsePremisesFromLoginHtml(`
+      <select name="premise">
+        <option value="">Choisir</option>
+        <option value="111111111111111111111111">Bordeaux Lac</option>
+        <option value="222222222222222222222222">Bordeaux Centre</option>
+      </select>
+    `)
+
+    expect(premises).toEqual([
+      { id: '111111111111111111111111', name: 'Bordeaux Lac' },
+      { id: '222222222222222222222222', name: 'Bordeaux Centre' }
+    ])
+  })
+
+  it('accepts a login page without a premise selector', () => {
+    expect(parsePremisesFromLoginHtml('<html><body><form action="/login"></form></body></html>')).toEqual([])
+  })
+
+  it('extracts member ids and names from the members page', () => {
+    const members = parseMembersFromHtml(`
+      <a href="/admin/rooms/members/68d4713b03fcc7135415f2a8/show">Alice GM</a>
+      <a href="/admin/rooms/members/698b36a8dde4fbb320fbdddb/show">Bob GM</a>
+    `)
+
+    expect(members).toEqual([
+      { externalId: '68d4713b03fcc7135415f2a8', name: 'Alice GM' },
+      { externalId: '698b36a8dde4fbb320fbdddb', name: 'Bob GM' }
+    ])
+  })
+
+  it('extracts planning member account ids and room names from BookingData JavaScript metadata', () => {
+    const html = `
+      <script>
+        window.App.BookingData = {
+          rooms: [{
+            "_id": "aaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Room Alpha"
+          }],
+          members: [{
+            "_id": "bbbbbbbbbbbbbbbbbbbbbbbb",
+            "type": "organization",
+            "user": {
+              "name": {
+                "family_name": "Martin",
+                "given_name": "Alice",
+                "full": "Alice MARTIN"
+              }
+            }
+          }],
+          premises: []
+        }
+      </script>
+    `
+
+    expect(parseMembersFromPlanningHtml(html)).toEqual([
+      { externalId: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'Alice MARTIN' }
+    ])
+    expect(parseRoomsFromPlanningHtml(html).get('aaaaaaaaaaaaaaaaaaaaaaaa')).toBe('Room Alpha')
+  })
+
+
+
+  it('keeps only room-prefixed planning options and ignores unrelated 24-character selectors', () => {
+    const html = `
+      <select>
+        <option value="111111111111111111111111">Tarif classique</option>
+        <option value="222222222222222222222222">Halloween</option>
+        <option value="room-aaaaaaaaaaaaaaaaaaaaaaaa">13 : La Chambre du Marionnettiste</option>
+      </select>
+      <script>
+        window.App.BookingData = {
+          rooms: [{
+            "_id": "aaaaaaaaaaaaaaaaaaaaaaaa",
+            "picture": { "name": "Votre photo chambre" },
+            "name": "13 : La Chambre du Marionnettiste"
+          }],
+          members: []
+        }
+      </script>
+    `
+
+    expect([...parseRoomsFromPlanningHtml(html).entries()]).toEqual([
+      ['aaaaaaaaaaaaaaaaaaaaaaaa', '13 : La Chambre du Marionnettiste']
+    ])
+  })
+
+  it('identifies the authenticated Game Master from planning metadata', () => {
+    const html = `
+      <script>
+        window.App.Config = { userId: '666c47cd43dddd4276756c61' }
+        window.App.BookingData = {
+          members: [{
+            "_id": "666c47cd43dddd4276756c61",
+            "user": { "name": { "full": "Thibaut TOURTE" } }
+          }]
+        }
+      </script>
+    `
+
+    expect(parseAuthenticatedUserFromPlanningHtml(html)).toEqual({
+      externalId: '666c47cd43dddd4276756c61',
+      name: 'Thibaut TOURTE'
+    })
+  })
+
+  it('builds the exact form-urlencoded planning request with every premise repeated', () => {
+    const body = buildPlanningFormBody({
+      start: '2026-08-10T00:00:00',
+      end: '2026-08-11T00:00:00'
+    }, [
+      '111111111111111111111111',
+      '222222222222222222222222',
+      '333333333333333333333333'
+    ])
+
+    expect(body.get('start')).toBe('2026-08-10T00:00:00')
+    expect(body.get('end')).toBe('2026-08-11T00:00:00')
+    expect(body.get('view')).toBe('timelineDay')
+    expect(body.get('cache')).toBe('false')
+    expect(body.getAll('premises[]')).toEqual([
+      '111111111111111111111111',
+      '222222222222222222222222',
+      '333333333333333333333333'
+    ])
+    expect(body.toString()).toContain('premises%5B%5D=111111111111111111111111')
+  })
+
+  it('builds a planning request without a premises field when the platform has no selectable local', () => {
+    const body = buildPlanningFormBody({
+      start: '2026-08-10T00:00:00',
+      end: '2026-08-11T00:00:00'
+    }, [])
+
+    expect(body.getAll('premises[]')).toEqual([])
+    expect(body.get('view')).toBe('timelineDay')
+  })
+
+  it('keeps assignments for every Game Master in one unfiltered platform snapshot', () => {
+    const payload = {
+      eventsData: [
+        { id: 'slot-a', start: '2026-08-10 10:00:00', game_master: ['gm-a'] },
+        { id: 'slot-b', start: '2026-08-10 11:00:00', game_master: ['gm-b'] }
+      ]
+    }
+
+    const items = normalizePlanningSnapshotItems(payload, new Map())
+
+    expect(items.map(item => item.gmExternalIds)).toEqual([['gm-a'], ['gm-b']])
+  })
+
+  it('normalizes the real 4escape empty-event shape assigned to a Game Master', () => {
+    const payload = {
+      success: true,
+      eventsData: [{
+        title: '10:40\nICONS',
+        resourceId: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+        roomId: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+        start: '2026-08-10 10:40:00',
+        end: '2026-08-10 11:40:00',
+        className: 'empty-event slot-cccccccccccccccccccccccc gamemaster-dddddddddddddddddddddddd',
+        slot: {
+          _id: 'cccccccccccccccccccccccc',
+          room: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+          game_master: ['dddddddddddddddddddddddd'],
+          enabled: true
+        },
+        nbPlayers: 0,
+        disabled: false
+      }]
+    }
+
+    const items = normalizePlanningItems(
+      payload,
+      'dddddddddddddddddddddddd',
+      new Map([['aaaaaaaaaaaaaaaaaaaaaaaa', 'Room Alpha']])
+    )
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      start: '2026-08-10 10:40:00',
+      roomName: 'Room Alpha',
+      isBooked: false,
+      playerCount: 0,
+      paymentStatus: 'not_applicable'
+    })
+  })
+
+  it('keeps assigned unbooked slots and extracts reservation details for booked slots', () => {
+    const rooms = parseRoomsFromPlanningHtml(`
+      <option value="room-aaaaaaaaaaaaaaaaaaaaaaaa">Room A</option>
+      <option value="room-bbbbbbbbbbbbbbbbbbbbbbbb">Room B</option>
+    `)
+    const payload = {
+      eventsData: [
+        {
+          id: 'slot-1',
+          start: '2026-08-14 10:00:00',
+          roomId: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+          slot: { game_master: ['gm-123456'] }
+        },
+        {
+          id: 'slot-2',
+          start: '2026-08-14 14:00:00',
+          roomId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
+          className: 'booked-event',
+          nbPlayers: 5,
+          customerName: 'Jean Dupont',
+          slot: { game_master: ['gm-123456'] },
+          booking: {
+            _id: 'booking-2',
+            start: '2026-08-14T12:00:00.000Z',
+            game_master: ['gm-123456'],
+            teams: 1,
+            order: {
+              aggregate_amount_due: 2500,
+              reference: '2026-P5502',
+              source: 'public'
+            }
+          }
+        },
+        {
+          id: 'other-gm',
+          start: '2026-08-14 16:00:00',
+          roomId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
+          slot: { game_master: ['gm-other'] }
+        }
+      ]
+    }
+
+    const items = normalizePlanningItems(payload, 'gm-123456', rooms)
+
+    expect(items).toHaveLength(2)
+    expect(items[0]).toMatchObject({
+      roomName: 'Room A',
+      isBooked: false,
+      paymentStatus: 'not_applicable'
+    })
+    expect(items[1]).toMatchObject({
+      roomName: 'Room B',
+      isBooked: true,
+      playerCount: 5,
+      customerName: 'Jean Dupont',
+      paymentStatus: 'unpaid',
+      remainingDue: 25,
+      amountPaid: null,
+      amountTotal: null,
+      teamCount: 1,
+      bookingReference: '2026-P5502',
+      bookingSource: 'public'
+    })
+  })
+
+  it('finds assigned slots recursively in nested planning payloads and keeps unbooked sessions', () => {
+    const rooms = new Map([['aaaaaaaaaaaaaaaaaaaaaaaa', 'Room A']])
+    const payload = {
+      result: {
+        groups: [
+          {
+            children: [
+              {
+                event: {
+                  id: 'nested-slot',
+                  startMmt: { _i: '2026-08-18 11:30:00' },
+                  end: '2026-08-18 12:30:00',
+                  room: { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Fallback room' },
+                  game_master: [{ _id: 'gm-nested-123' }]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+
+    const items = normalizePlanningItems(payload, 'gm-nested-123', rooms)
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      id: 'nested-slot',
+      start: '2026-08-18 11:30:00',
+      roomName: 'Room A',
+      isBooked: false,
+      paymentStatus: 'not_applicable'
+    })
+  })
+
+  it('finds Game Master assignments encoded in className and removes recursive duplicates', () => {
+    const sharedEvent = {
+      start: '2026-08-20 15:00:00',
+      roomId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
+      className: ['planning-event', 'gamemaster-abc123456', 'booked-event'],
+      customerName: 'Client test',
+      nbPlayers: 4
+    }
+    const payload = {
+      eventsData: [
+        sharedEvent,
+        {
+          wrapper: {
+            ...sharedEvent
+          }
+        }
+      ]
+    }
+
+    const items = normalizePlanningItems(payload, 'abc123456', new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      roomId: 'bbbbbbbbbbbbbbbbbbbbbbbb',
+      isBooked: true,
+      playerCount: 4,
+      customerName: 'Client test'
+    })
+  })
+
+  it('deduplicates the two 4escape representations of the same booked slot and keeps payment details', () => {
+    const payload = {
+      eventsData: [
+        {
+          start: '2026-08-18 21:00:00',
+          end: '2026-08-18 22:00:00',
+          roomId: 'room-duplicate',
+          slotId: 'slot-duplicate',
+          className: 'booked-event room-room-duplicate booking-booking-duplicate slot-slot-duplicate',
+          slot: {
+            _id: 'slot-duplicate',
+            game_master: ['gm-duplicate']
+          },
+          nbPlayers: 4,
+          booking: {
+            _id: 'booking-duplicate',
+            game_master: ['gm-duplicate'],
+            customer: { user: { name: { full: 'Client Duplicate' } } },
+            order: {
+              amount_charged: 9000,
+              aggregate_amount_due: 3000
+            }
+          }
+        },
+        {
+          start: '2026-08-18 21:00:00',
+          end: '2026-08-18 22:00:00',
+          roomId: 'room-duplicate',
+          className: 'booked-event room-room-duplicate booking-booking-duplicate slot-slot-duplicate',
+          nbPlayers: 4,
+          booking: {
+            _id: 'booking-duplicate',
+            game_master: ['gm-duplicate'],
+            customer: { user: { name: { full: 'Client Duplicate' } } },
+            order: {
+              amount_charged: 9000,
+              aggregate_amount_due: 3000
+            }
+          }
+        }
+      ]
+    }
+
+    const items = normalizePlanningItems(payload, 'gm-duplicate', new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      cacheKey: 'slot-duplicate',
+      bookingId: 'booking-duplicate',
+      amountPaid: 60,
+      amountTotal: 90,
+      paymentStatus: 'unpaid'
+    })
+  })
+
+  it('ignores cancelled assigned sessions', () => {
+    const payload = {
+      data: {
+        start: '2026-08-22 10:00:00',
+        game_master: ['gm-123456'],
+        cancelled: true
+      }
+    }
+
+    expect(normalizePlanningItems(payload, 'gm-123456', new Map())).toEqual([])
+  })
+
+  it('splits a multi-week timelineDay range into one request per calendar day', () => {
+    const days = splitPlanningWindowIntoDays({
+      start: '2026-08-14T00:00:00',
+      end: '2026-08-17T00:00:00'
+    })
+
+    expect(days).toEqual([
+      { start: '2026-08-14T00:00:00', end: '2026-08-15T00:00:00' },
+      { start: '2026-08-15T00:00:00', end: '2026-08-16T00:00:00' },
+      { start: '2026-08-16T00:00:00', end: '2026-08-17T00:00:00' }
+    ])
+  })
+
+  it('recognizes nested Game Master member ids and 4escape room_players values', () => {
+    const payload = {
+      eventsData: [{
+        id: 'booking-nested-gm',
+        start: '2026-08-24 09:30:00',
+        booking: {
+          game_master: [{
+            member: { _id: 'member-123456' },
+            user: { _id: 'user-999999' }
+          }],
+          room_players: 7,
+          room: { _id: 'cccccccccccccccccccccccc', name: 'Room C' }
+        }
+      }]
+    }
+
+    const items = normalizePlanningItems(payload, 'member-123456', new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      roomName: 'Room C',
+      isBooked: true,
+      playerCount: 7
+    })
+  })
+
+  it('matches any external Game Master alias supplied for multi-premise locations', () => {
+    const payload = {
+      eventsData: [{
+        id: 'alias-slot',
+        start: '2026-08-25 18:00:00',
+        game_master: ['premise-two-member-id']
+      }]
+    }
+
+    const items = normalizePlanningItems(
+      payload,
+      ['premise-one-member-id', 'premise-two-member-id'],
+      new Map()
+    )
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.id).toBe('alias-slot')
+  })
+})
+
+describe('4escape duplicate slot preference', () => {
+  it('keeps the booked representation when an empty background event for the same midnight slot appears first', () => {
+    const payload = {
+      eventsData: [
+        {
+          start: '2026-08-09 00:00:00',
+          end: '2026-08-09 01:00:00',
+          roomId: 'room-midnight',
+          slotId: 'slot-midnight',
+          className: 'empty-event slot-slot-midnight gamemaster-gm-midnight',
+          slot: { _id: 'slot-midnight', game_master: ['gm-midnight'] },
+          nbPlayers: 0
+        },
+        {
+          start: '2026-08-09 00:00:00',
+          end: '2026-08-09 01:00:00',
+          roomId: 'room-midnight',
+          slotId: 'slot-midnight',
+          className: 'booked-event slot-slot-midnight booking-booking-midnight',
+          slot: { _id: 'slot-midnight', game_master: ['gm-midnight'] },
+          nbPlayers: 4,
+          booking: {
+            _id: 'booking-midnight',
+            game_master: ['gm-midnight'],
+            customer: { user: { name: { full: 'Client Minuit' } } },
+            order: { amount_charged: 8000, aggregate_amount_due: 0 }
+          }
+        }
+      ]
+    }
+
+    const items = normalizePlanningItems(payload, 'gm-midnight', new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      start: '2026-08-09 00:00:00',
+      cacheKey: 'slot-midnight',
+      isBooked: true,
+      bookingId: 'booking-midnight',
+      customerName: 'Client Minuit',
+      amountPaid: 80,
+      amountTotal: 80
+    })
+  })
+
+  it('keeps the booked representation when the matching empty background event appears last', () => {
+    const payload = {
+      eventsData: [
+        {
+          start: '2026-08-09 00:00:00',
+          end: '2026-08-09 01:00:00',
+          roomId: 'room-midnight',
+          slotId: 'slot-midnight',
+          className: 'booked-event slot-slot-midnight booking-booking-midnight',
+          slot: { _id: 'slot-midnight', game_master: ['gm-midnight'] },
+          nbPlayers: 4,
+          booking: {
+            _id: 'booking-midnight',
+            game_master: ['gm-midnight'],
+            customer: { user: { name: { full: 'Client Minuit' } } },
+            order: { amount_charged: 8000, aggregate_amount_due: 0 }
+          }
+        },
+        {
+          start: '2026-08-09 00:00:00',
+          end: '2026-08-09 01:00:00',
+          roomId: 'room-midnight',
+          slotId: 'slot-midnight',
+          className: 'empty-event slot-slot-midnight gamemaster-gm-midnight',
+          slot: { _id: 'slot-midnight', game_master: ['gm-midnight'] },
+          nbPlayers: 0
+        }
+      ]
+    }
+
+    const items = normalizePlanningItems(payload, 'gm-midnight', new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      cacheKey: 'slot-midnight',
+      isBooked: true,
+      bookingId: 'booking-midnight',
+      customerName: 'Client Minuit'
+    })
+  })
+})
+
+describe('played planning events', () => {
+  it('keeps played midnight sessions as booked Stats entries', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        _id: 'played-midnight',
+        start: '2026-08-09 00:00:00',
+        end: '2026-08-09 01:00:00',
+        roomId: 'room-midnight',
+        className: 'played-event booking-booking-midnight gamemaster-gm-midnight',
+        slot: {
+          _id: 'slot-midnight',
+          room: 'room-midnight',
+          game_master: ['gm-midnight'],
+          enabled: true
+        },
+        booking: {
+          _id: 'booking-midnight',
+          game_master: ['gm-midnight'],
+          room_players: 4,
+          enabled: true,
+          archived: false
+        }
+      }]
+    }, new Map([['room-midnight', 'Salle Minuit']]))
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.start).toBe('2026-08-09 00:00:00')
+    expect(items[0]?.isBooked).toBe(true)
+    expect(items[0]?.bookingId).toBe('booking-midnight')
+  })
+})
+
+
+describe('4escape booked Game Master authority and cross-day merge', () => {
+  it('uses the booking Game Master instead of a stale slot assignment for a booked session', () => {
+    const payload = {
+      eventsData: [{
+        start: '2026-08-08 16:25:00',
+        end: '2026-08-08 17:25:00',
+        roomId: 'room-marionnettiste',
+        slotId: 'slot-marionnettiste',
+        className: 'booked-event slot-slot-marionnettiste booking-booking-marionnettiste gamemaster-gm-slot',
+        slot: { _id: 'slot-marionnettiste', game_master: ['gm-slot'] },
+        booking: {
+          _id: 'booking-marionnettiste',
+          game_master: ['gm-booking'],
+          enabled: true
+        }
+      }]
+    }
+
+    expect(normalizePlanningItems(payload, 'gm-slot', new Map())).toEqual([])
+    expect(normalizePlanningItems(payload, 'gm-booking', new Map())).toHaveLength(1)
+  })
+
+  it('keeps a booked after-midnight representation returned by the previous 4escape day', () => {
+    const bookedDay = normalizePlanningSnapshotItems({
+      eventsData: [{
+        start: '2026-08-09 00:00:00',
+        end: '2026-08-09 01:00:00',
+        roomId: 'room-midnight',
+        slotId: 'slot-midnight',
+        className: 'booked-event played-event slot-slot-midnight booking-booking-midnight',
+        slot: { _id: 'slot-midnight', game_master: ['gm-stale'] },
+        booking: {
+          _id: 'booking-midnight',
+          game_master: ['gm-real'],
+          start: '2026-08-08T22:00:00.000Z',
+          end: '2026-08-08T23:00:00.000Z',
+          enabled: true,
+          is_played: true
+        }
+      }]
+    }, new Map([['room-midnight', 'Salle Minuit']]), 'Europe/Paris')
+    const followingDay = normalizePlanningSnapshotItems({
+      eventsData: [{
+        start: '2026-08-09 00:00:00',
+        end: '2026-08-09 01:00:00',
+        roomId: 'room-midnight',
+        slotId: 'slot-midnight',
+        className: 'empty-event slot-slot-midnight gamemaster-gm-stale',
+        slot: { _id: 'slot-midnight', game_master: ['gm-stale'] }
+      }]
+    }, new Map([['room-midnight', 'Salle Minuit']]), 'Europe/Paris')
+
+    const items = mergeNormalizedPlanningItems([bookedDay, followingDay])
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      start: '2026-08-09 00:00:00',
+      isBooked: true,
+      bookingId: 'booking-midnight',
+      gmExternalIds: ['gm-real']
+    })
+  })
+})
