@@ -17,9 +17,9 @@ La v1.0.0 stabilise la première version de production de 4GMs sans modifier les
 - les photos de réservation affichées dans Stats utilisent un fond rond blanc/gris discret pour rester lisibles quel que soit le thème
 - codes d'inscription déplacés directement dans la carte du bon établissement ; les onglets Admin séparés `Inscriptions` et `Synchronisation` sont supprimés
 - `Admin > Comptes` enrichi d'une ligne `Voir en tant que` : choix direct d'un compte enregistré ou aperçu `Nouveau` avec les mêmes données/préférences que l'administrateur mais sans ses droits d'administration
+- workflow GitHub Actions unique pour les contrôles qualité et la publication Docker, sans double build applicatif
 - publication automatique d'une image Docker versionnée sur GitHub Container Registry à chaque push sur `master` ou `main`
 - tags Docker publiés pour la version exacte, la version mineure, la version majeure et `latest`
-- CI GitHub alignée sur `npm ci` puis `npm run check`
 - proposition explicite d’installation de la PWA directement sur la page de connexion, avec bouton natif lorsque le navigateur le permet et instructions de repli sur iPhone/iPad ou autres navigateurs ; l’installation est recommandée pour bénéficier au mieux de toutes les fonctionnalités
 - sortie Vitest rendue plus lisible avec le reporter compact `dot` et des diffs volumineux tronqués au lieu d’afficher des fichiers source entiers lors d’un échec
 - version applicative, Service Worker, documentation et tests alignés sur `1.0.0`
@@ -681,7 +681,7 @@ Le conteneur :
 
 ### Image GitHub Container Registry / Unraid
 
-À chaque push sur `master` ou `main`, `.github/workflows/publish-image.yml` construit le `Dockerfile` puis publie automatiquement sur GHCR :
+À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
 ghcr.io/<propriétaire-github>/<repository>:1.0.0
@@ -763,26 +763,21 @@ Les tests couvrent notamment :
 
 ## GitHub Actions
 
-Deux workflows sont fournis :
+Un seul workflow `.github/workflows/ci.yml` gère les contrôles et la publication afin d'éviter deux exécutions GitHub Actions pour le même push.
 
-### CI
+### Push sur `master` / `main`
 
-Sur les pushes `master` / `main` et les Pull Requests :
+1. `npm ci`
+2. `npm run typecheck`
+3. `npm run test`
+4. si les contrôles réussissent, lecture et validation de la version `package.json` / `package-lock.json`
+5. build multi-stage du `Dockerfile`, qui exécute uniquement `npm run build` pour produire les fichiers de production
+6. publication automatique sur GHCR avec les tags `<version>`, `<major.minor>`, `<major>` et `latest`
 
-```text
-npm ci
-npm run check
-```
+Le build applicatif n'est donc plus refait une première fois dans la CI avant d'être reconstruit dans Docker : sur un push, les tests/typechecks passent une fois puis le build de production est réalisé une fois par le build Docker.
 
-### Publication Docker
+### Pull Requests
 
-Sur chaque push `master` / `main` :
+Les Pull Requests exécutent `npm ci`, le typecheck, les tests et un build de production, mais ne publient aucune image Docker.
 
-1. lecture de la version dans `package.json`
-2. vérification du format de version et de son alignement avec `package-lock.json`
-3. connexion à `ghcr.io` avec `GITHUB_TOKEN`
-4. build multi-stage du `Dockerfile`
-5. exécution indirecte de `npm run check` pendant le build Docker
-6. publication automatique des tags `<version>`, `<major.minor>`, `<major>` et `latest`
-
-Aucun tag Git n'est nécessaire pour publier une version. Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le workflow utilise la permission `packages: write`.
+Aucun tag Git n'est nécessaire pour publier une version. Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le job de publication utilise la permission `packages: write`.
