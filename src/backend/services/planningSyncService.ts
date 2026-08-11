@@ -19,6 +19,7 @@ import { NotificationService } from './notificationService.js'
 import { getPlanningWindow } from './planningWindow.js'
 import { readLocationCredentials } from './locationService.js'
 import { realtimeService } from './realtimeService.js'
+import { getReservationStatusKey, type ReservationStatusKey } from './reservationStatus.js'
 
 const activeSyncs = new Map<number, Promise<PlanningSyncResult>>()
 
@@ -38,38 +39,58 @@ export interface PlanningSyncResult {
 }
 
 
-// Return newly booked slots that genuinely existed as unbooked slots in the previous snapshot.
-export const findReservationTransitions = (previous: PlanningItem[], current: PlanningItem[]) => {
-  const previousByKey = new Map(previous.map(item => [item.cacheKey, item]))
-
-  return current.filter(item => {
-    if (!item.isBooked) {
-      return false
-    }
-
-    const direct = previousByKey.get(item.cacheKey)
-
-    if (direct) {
-      return !direct.isBooked
-    }
-
-    return previous.some(before =>
-      !before.isBooked
-      && before.start === item.start
-      && (before.roomId || before.roomName) === (item.roomId || item.roomName)
-      && before.gmExternalIds.some(id => item.gmExternalIds.includes(id))
-    )
-  })
+export interface ReservationTransition {
+  item: PlanningItem
+  previousStatus: ReservationStatusKey
+  currentStatus: ReservationStatusKey
 }
 
-// Notify only users who enabled notifications and whose selected GM is assigned to the transitioned slot.
+// Match one current slot to its previous snapshot even when booking changes alter the cache key.
+const findPreviousPlanningItem = (previous: PlanningItem[], item: PlanningItem, previousByKey: Map<string, PlanningItem>) => {
+  const direct = previousByKey.get(item.cacheKey)
+
+  if (direct) {
+    return direct
+  }
+
+  return previous.find(before =>
+    before.start === item.start
+    && (before.roomId || before.roomName) === (item.roomId || item.roomName)
+    && before.gmExternalIds.some(id => item.gmExternalIds.includes(id))
+  ) ?? null
+}
+
+// Return every user-visible reservation status change between two complete planning snapshots.
+export const findReservationTransitions = (previous: PlanningItem[], current: PlanningItem[]): ReservationTransition[] => {
+  const previousByKey = new Map(previous.map(item => [item.cacheKey, item]))
+  const transitions: ReservationTransition[] = []
+
+  for (const item of current) {
+    const before = findPreviousPlanningItem(previous, item, previousByKey)
+
+    if (!before) {
+      continue
+    }
+
+    const previousStatus = getReservationStatusKey(before)
+    const currentStatus = getReservationStatusKey(item)
+
+    if (previousStatus !== currentStatus) {
+      transitions.push({ item, previousStatus, currentStatus })
+    }
+  }
+
+  return transitions
+}
+
+// Notify only users who enabled reservation notifications and whose selected GM is assigned to the changed slot.
 const notifyReservationTransitions = async (
   database: AppDatabase,
   notificationService: NotificationService,
   locationId: number,
   locationLabel: string,
   members: ReturnType<typeof listGmMembers>,
-  transitions: PlanningItem[]
+  transitions: ReservationTransition[]
 ) => {
   if (transitions.length === 0) {
     return 0
@@ -85,12 +106,19 @@ const notifyReservationTransitions = async (
 
     const aliases = new Set(resolveGmExternalIds(members, profile.gmExternalId))
 
-    for (const item of transitions) {
-      if (!item.gmExternalIds.some(id => aliases.has(id))) {
+    for (const transition of transitions) {
+      if (!transition.item.gmExternalIds.some(id => aliases.has(id))) {
         continue
       }
 
-      sent += await notificationService.sendPlanningTransition(profile.userId, locationLabel, item)
+      sent += await notificationService.sendPlanningTransition(
+        profile.userId,
+        locationId,
+        locationLabel,
+        transition.item,
+        transition.previousStatus,
+        transition.currentStatus
+      )
     }
   }
 

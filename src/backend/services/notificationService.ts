@@ -14,6 +14,7 @@ import {
   type NotificationActionTarget,
   type NotificationTemplateKind
 } from './notificationSettings.js'
+import { getReservationStatusLabel, type ReservationStatusKey } from './reservationStatus.js'
 
 interface VapidKeys {
   publicKey: string
@@ -47,6 +48,14 @@ interface PushPayload {
   clickHandler?: Omit<PushAction, 'action' | 'title'>
 }
 
+interface TemplatePayloadOptions {
+  tag: string
+  url?: string
+  appUrl?: string
+  bookingUrl?: string
+  alertContext?: AlertActionContext
+}
+
 // Load persisted VAPID keys or generate them once inside the private data directory.
 const loadOrCreateVapidKeys = (dataDir: string): VapidKeys => {
   const secretsDir = path.join(dataDir, 'secrets')
@@ -73,10 +82,11 @@ const loadOrCreateVapidKeys = (dataDir: string): VapidKeys => {
   return keys
 }
 
-// Format a compact reservation status for push notifications.
-const getReservationStatus = (item: PlanningItem) => item.paymentStatus === 'unpaid'
-  ? 'Paiement incomplet'
-  : 'Réservé'
+// Format one planning timestamp as the compact French date exposed to notification templates.
+const formatPlanningDate = (value: string) => {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value.slice(0, 10)
+}
 
 // Convert one administrator action into a service-worker behavior and omit context-dependent actions when unavailable.
 const buildPushAction = (
@@ -84,7 +94,7 @@ const buildPushAction = (
   index: number,
   label: string,
   target: NotificationActionTarget,
-  alertContext?: AlertActionContext
+  options: TemplatePayloadOptions
 ): PushAction | null => {
   const action = `${kind}-${index}`
 
@@ -93,7 +103,7 @@ const buildPushAction = (
   }
 
   if (target === 'arrive') {
-    if (!alertContext) {
+    if (!options.alertContext) {
       return null
     }
 
@@ -103,12 +113,20 @@ const buildPushAction = (
       behavior: 'arrive',
       request: {
         url: '/api/alerts/arriving',
-        body: alertContext
+        body: options.alertContext
       }
     }
   }
 
-  return { action, title: label, behavior: 'navigate', url: '/' }
+  if (target === 'booking') {
+    if (!options.bookingUrl) {
+      return null
+    }
+
+    return { action, title: label, behavior: 'navigate', url: options.bookingUrl }
+  }
+
+  return { action, title: label, behavior: 'navigate', url: options.appUrl || options.url || '/' }
 }
 
 // Send Web Push notifications and automatically remove expired browser subscriptions.
@@ -134,24 +152,25 @@ export class NotificationService {
   buildTemplatePayload(
     kind: NotificationTemplateKind,
     variables: Record<string, string>,
-    options: { tag: string; url?: string; alertContext?: AlertActionContext }
+    options: TemplatePayloadOptions
   ): PushPayload {
     const template = getNotificationTemplates(this.database)[kind]
     const source = renderNotificationText(template.source, variables)
     const title = renderNotificationText(template.title, variables)
     const body = renderNotificationText(template.body, variables)
     const actions = template.actions
-      .map((action, index) => buildPushAction(kind, index, action.label, action.target, options.alertContext))
+      .map((action, index) => buildPushAction(kind, index, action.label, action.target, options))
       .filter((action): action is PushAction => action !== null)
-    const clickAction = buildPushAction(kind, -1, '', template.clickTarget, options.alertContext)
+    const clickAction = buildPushAction(kind, -1, '', template.clickTarget, options)
+    const fallbackUrl = options.bookingUrl || options.appUrl || options.url || '/'
     const clickHandler = clickAction
       ? { behavior: clickAction.behavior, url: clickAction.url, request: clickAction.request }
-      : { behavior: 'navigate' as const, url: options.url || '/' }
+      : { behavior: 'navigate' as const, url: fallbackUrl }
 
     return {
       title: source ? `${source} · ${title}` : title,
       body,
-      url: options.url || '/',
+      url: fallbackUrl,
       tag: options.tag,
       requireInteraction: template.requireInteraction,
       actions,
@@ -172,7 +191,10 @@ export class NotificationService {
             p256dh: subscription.p256dh,
             auth: subscription.auth
           }
-        }, JSON.stringify(payload), { TTL: 300 })
+        }, JSON.stringify(payload), {
+          TTL: 86_400,
+          urgency: 'high'
+        })
         sent += 1
       } catch (error) {
         const statusCode = typeof error === 'object' && error !== null && 'statusCode' in error
@@ -193,20 +215,30 @@ export class NotificationService {
     return sent
   }
 
-  // Send the reservation transition notification requested by the user.
-  async sendPlanningTransition(userId: number, locationLabel: string, item: PlanningItem) {
-    const status = getReservationStatus(item)
+  // Send one reservation status transition with both the previous and current states available to customization.
+  async sendPlanningTransition(
+    userId: number,
+    locationId: number,
+    locationLabel: string,
+    item: PlanningItem,
+    previousStatus: ReservationStatusKey,
+    currentStatus: ReservationStatusKey
+  ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
+    const bookingUrl = `/?tab=planning&locationId=${encodeURIComponent(String(locationId))}&focus=${encodeURIComponent(item.cacheKey)}`
     const payload = this.buildTemplatePayload('planningReservation', {
       etablissement: locationLabel,
-      statut: status,
+      date: formatPlanningDate(item.start),
+      statut: getReservationStatusLabel(currentStatus),
+      statut_precedent: getReservationStatusLabel(previousStatus),
       heure: time,
       salle: item.roomName,
       client: item.customerName || '',
       reference: item.bookingReference || ''
     }, {
-      tag: `planning-${item.cacheKey}`,
-      url: '/?tab=planning'
+      tag: `planning-${item.cacheKey}-${Date.now()}`,
+      appUrl: '/?tab=planning',
+      bookingUrl
     })
 
     return this.sendToUser(userId, payload)

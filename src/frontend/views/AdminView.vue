@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Eye, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
@@ -37,7 +37,8 @@ type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'log
 
 const FOUR_ESCAPE_SUFFIX = '.4escape.io'
 
-const activeAdminTab = ref<AdminTab>('locations')
+const requestedAdminTab = new URLSearchParams(window.location.search).get('adminTab')
+const activeAdminTab = ref<AdminTab>(requestedAdminTab === 'feedback' ? 'feedback' : 'locations')
 const locations = ref<AdminLocation[]>([])
 const loading = ref(true)
 const saving = ref(false)
@@ -78,6 +79,9 @@ const savingNotificationTemplates = ref(false)
 const feedbackEntries = ref<FeedbackEntry[]>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
+const feedbackCreateOpen = ref(false)
+const feedbackDraft = ref('')
+const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const notificationTemplates = ref<NotificationTemplates | null>(null)
 const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
@@ -85,12 +89,13 @@ const notificationActionTargets: Array<{ value: NotificationActionTarget; label:
   { value: 'close', label: 'Fermer la notification' }
 ]
 const gmAlertArrivalAction: { value: NotificationActionTarget; label: string } = { value: 'arrive', label: "Envoyer « J'arrive » à ceux sur place" }
+const planningBookingAction: { value: NotificationActionTarget; label: string } = { value: 'booking', label: 'Ouvrir réservation' }
 const notificationTemplateMeta = [
   {
     key: 'planningReservation' as const,
-    title: 'Nouvelle réservation',
-    description: 'Notification envoyée lorsqu’un créneau attribué au GM devient réservé.',
-    variables: ['{etablissement}', '{statut}', '{heure}', '{salle}', '{client}']
+    title: 'Changement de statut d’une réservation',
+    description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
+    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}']
   },
   {
     key: 'gmAlert' as const,
@@ -103,6 +108,12 @@ const notificationTemplateMeta = [
     title: 'Réponse « J’arrive »',
     description: 'Notification envoyée aux GMs éligibles lorsqu’un GM utilise le bouton « J’arrive » depuis une alerte.',
     variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}']
+  },
+  {
+    key: 'feedback' as const,
+    title: 'Nouveau retour utilisateur',
+    description: 'Notification envoyée aux administrateurs lorsqu’un utilisateur envoie un nouveau retour.',
+    variables: ['{email}', '{date}', '{message}']
   }
 ]
 const logLevels: AppLogLevel[] = ['info', 'ok', 'warning', 'error']
@@ -612,6 +623,34 @@ const loadFeedback = async () => {
   }
 }
 
+// Create an administrator note directly in the feedback queue as an item to process.
+const createAdminFeedback = async () => {
+  const draft = feedbackDraft.value.trim()
+  if (!draft) {
+    error.value = 'Le retour ne peut pas être vide'
+    return
+  }
+
+  creatingFeedback.value = true
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ feedback: FeedbackEntry }>('/api/admin/feedback', {
+      method: 'POST',
+      body: JSON.stringify({ message: draft })
+    })
+    feedbackEntries.value = [response.feedback, ...feedbackEntries.value.filter(entry => entry.id !== response.feedback.id)]
+    feedbackDraft.value = ''
+    feedbackCreateOpen.value = false
+    message.value = 'Retour administrateur ajouté à la liste À traiter.'
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’ajouter ce retour'
+  } finally {
+    creatingFeedback.value = false
+  }
+}
+
 // Update one feedback status or remove it permanently.
 const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'delete') => {
   updatingFeedbackId.value = entry.id
@@ -732,9 +771,11 @@ const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.pa
 const getNotificationTemplate = (key: keyof NotificationTemplates) => notificationTemplates.value?.[key] ?? null
 
 // Return the actions supported by one notification kind without allowing recursive arrival replies.
-const getNotificationActionTargets = (key: keyof NotificationTemplates) => key === 'gmAlert'
-  ? [...notificationActionTargets, gmAlertArrivalAction]
-  : notificationActionTargets
+const getNotificationActionTargets = (key: keyof NotificationTemplates) => {
+  if (key === 'gmAlert') return [...notificationActionTargets, gmAlertArrivalAction]
+  if (key === 'planningReservation') return [...notificationActionTargets, planningBookingAction]
+  return notificationActionTargets
+}
 
 // Resize one template action list while preserving existing button configuration.
 const setNotificationActionCount = (key: keyof NotificationTemplates, rawCount: string | number) => {
@@ -756,13 +797,16 @@ const setNotificationActionCount = (key: keyof NotificationTemplates, rawCount: 
 const renderNotificationPreview = (template: NotificationTemplate, field: 'source' | 'title' | 'body') => {
   const sampleValues: Record<string, string> = {
     etablissement: 'The Hostel',
+    date: '11/08/2026',
     statut: 'Réservé',
+    statut_precedent: 'Paiement incomplet',
     heure: '18:30',
     salle: 'La Chambre',
     client: 'Jean DUPONT',
     type: 'Joueurs compliqués',
     gm: 'Alice GM',
-    message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide'
+    message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
+    email: 'gm@example.com'
   }
 
   return template[field]
@@ -930,9 +974,27 @@ const formatPremises = (premises: Premise[]) => premises.length
 const getUserNotificationLocationLabel = (locationId: number) => userLocations.value
   .find(location => location.id === locationId)?.label || `Établissement #${locationId}`
 
+// Refresh the feedback table when another user submits or an administrator triages a return.
+const handleRealtimeFeedback = (event: Event) => {
+  const detail = (event as CustomEvent<{ type?: string }>).detail
+
+  if (detail?.type === 'feedback-updated') {
+    void loadFeedback()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('4gms-realtime', handleRealtimeFeedback)
   void loadLocations()
   void loadFeedback()
+
+  if (activeAdminTab.value === 'feedback') {
+    void selectAdminTab('feedback')
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
 })
 </script>
 
@@ -1534,7 +1596,10 @@ onMounted(() => {
             <h2>Retours utilisateurs</h2>
             <p class="muted">Bugs, idées et conseils envoyés depuis l’application.</p>
           </div>
-          <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback" @click="loadFeedback">Actualiser</button>
+          <div class="button-row compact-button-row">
+            <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback" @click="loadFeedback">Actualiser</button>
+            <button class="button button-primary button-small" type="button" @click="feedbackCreateOpen = true">Ajouter</button>
+          </div>
         </div>
         <p v-if="loadingFeedback" class="muted">Chargement…</p>
         <p v-else-if="feedbackEntries.length === 0" class="empty-state compact-empty">Aucun retour pour le moment.</p>
@@ -1551,6 +1616,21 @@ onMounted(() => {
           </table>
         </div>
       </article>
+
+      <div v-if="feedbackCreateOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-create-title" @click.self="feedbackCreateOpen = false">
+        <form class="modal-card admin-feedback-modal" @submit.prevent="createAdminFeedback">
+          <div class="modal-heading">
+            <div><p class="eyebrow">Bloc-notes administrateur</p><h2 id="feedback-create-title">Ajouter un retour</h2></div>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackCreateOpen = false"><X :size="20" /></button>
+          </div>
+          <p class="muted">Ce retour sera associé à ton compte et ajouté directement avec le statut « À traiter ».</p>
+          <label class="field"><span>Message</span><textarea v-model="feedbackDraft" rows="8" maxlength="5000" required placeholder="Bug, idée, tâche à prévoir…"></textarea></label>
+          <div class="button-row">
+            <button class="button button-secondary" type="button" :disabled="creatingFeedback" @click="feedbackCreateOpen = false">Annuler</button>
+            <button class="button button-primary" type="submit" :disabled="creatingFeedback || !feedbackDraft.trim()">{{ creatingFeedback ? 'Ajout…' : 'Ajouter' }}</button>
+          </div>
+        </form>
+      </div>
 
       <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title" @click.self="feedbackModalId = null">
         <section class="modal-card admin-feedback-modal">

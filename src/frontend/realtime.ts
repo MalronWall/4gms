@@ -1,8 +1,9 @@
 interface RealtimeEventPayload {
-  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated'
+  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated'
   locationId?: number
   userId?: number
   syncedAt?: string
+  feedbackId?: number
 }
 
 let eventSource: EventSource | null = null

@@ -290,9 +290,9 @@ export const createDatabase = (dataDir: string) => {
       user_id INTEGER NOT NULL,
       location_id INTEGER NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 0,
-      alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 1,
+      alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 0,
       support_alert_enabled INTEGER NOT NULL DEFAULT 0,
-      support_days_json TEXT NOT NULL DEFAULT '["fri","sat"]',
+      support_days_json TEXT NOT NULL DEFAULT '[]',
       updated_at TEXT NOT NULL,
       PRIMARY KEY (user_id, location_id),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -413,9 +413,9 @@ export const createDatabase = (dataDir: string) => {
 
   const notificationColumns = database.prepare('PRAGMA table_info(user_notification_preferences)').all() as Array<{ name: string }>
   const notificationMigrations = [
-    ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_alert_enabled', 'INTEGER NOT NULL DEFAULT 0'],
-    ['support_days_json', "TEXT NOT NULL DEFAULT '[\"fri\",\"sat\"]'"]
+    ['support_days_json', "TEXT NOT NULL DEFAULT '[]'"]
   ] as const
 
   for (const [column, type] of notificationMigrations) {
@@ -570,9 +570,9 @@ export interface FeedbackEntry {
 }
 
 // Store one user feedback message for administrator review.
-export const createUserFeedback = (database: AppDatabase, userId: number, message: string) => {
+export const createUserFeedback = (database: AppDatabase, userId: number, message: string, status: FeedbackStatus = 'pending') => {
   const now = new Date().toISOString()
-  const result = database.prepare('INSERT INTO user_feedback (user_id, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(userId, message, 'pending', now, now)
+  const result = database.prepare('INSERT INTO user_feedback (user_id, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(userId, message, status, now, now)
   return Number(result.lastInsertRowid)
 }
 
@@ -592,6 +592,12 @@ export const setFeedbackStatus = (database: AppDatabase, id: number, status: Fee
 
 // Remove one feedback entry permanently.
 export const deleteFeedback = (database: AppDatabase, id: number) => database.prepare('DELETE FROM user_feedback WHERE id = ?').run(id).changes > 0
+
+// Count feedback entries that still require administrator attention.
+export const countOpenFeedback = (database: AppDatabase) => {
+  const row = database.prepare("SELECT COUNT(*) AS count FROM user_feedback WHERE status <> 'done'").get() as { count: number }
+  return row.count
+}
 
 // Count registered users to determine whether initial setup is required.
 export const countUsers = (database: AppDatabase) => {
@@ -1520,7 +1526,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     supportDaysJson: string
   } | undefined
 
-  let supportDays = ['fri', 'sat']
+  let supportDays: string[] = []
 
   if (row?.supportDaysJson) {
     try {
@@ -1529,13 +1535,13 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
         supportDays = parsed.filter((value): value is string => typeof value === 'string')
       }
     } catch {
-      supportDays = ['fri', 'sat']
+      supportDays = []
     }
   }
 
   return {
     enabled: row?.enabled === 1,
-    alertsOnShiftEnabled: row ? row.alertsOnShiftEnabled === 1 : true,
+    alertsOnShiftEnabled: row?.alertsOnShiftEnabled === 1,
     supportAlertEnabled: row?.supportAlertEnabled === 1,
     supportDays
   }

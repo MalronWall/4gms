@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Plus, X } from 'lucide-vue-next'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
@@ -10,6 +10,10 @@ import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanni
 import type { AppSettingsResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
+
+const initialSearchParams = new URLSearchParams(window.location.search)
+const requestedLocationId = Number.parseInt(initialSearchParams.get('locationId') || '', 10)
+const requestedFocusCacheKey = ref(initialSearchParams.get('focus') || '')
 
 const locations = ref<PlanningLocation[]>([])
 const selectedLocationId = ref<number | null>(null)
@@ -162,6 +166,46 @@ const openDefaultPlanningDay = () => {
   openDayKeys.value = new Set(target ? [target.date] : [])
 }
 
+// Remove focus-only query parameters after the requested reservation has been located.
+const clearFocusQuery = () => {
+  const url = new URL(window.location.href)
+  url.searchParams.delete('locationId')
+  url.searchParams.delete('focus')
+  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+}
+
+// Open only the requested reservation day, center the row/card and blink it three times with the active theme color.
+const focusRequestedReservation = async () => {
+  const cacheKey = requestedFocusCacheKey.value
+
+  if (!cacheKey) {
+    return
+  }
+
+  const item = items.value.find(candidate => candidate.cacheKey === cacheKey)
+
+  if (!item) {
+    return
+  }
+
+  openDayKeys.value = new Set([getPlanningDayKey(item.start)])
+  await nextTick()
+  const elements = [...document.querySelectorAll<HTMLElement>('[data-planning-cache-key]')]
+  const element = elements.find(candidate => candidate.dataset.planningCacheKey === cacheKey)
+
+  if (!element) {
+    return
+  }
+
+  element.classList.remove('planning-focus-highlight')
+  void element.offsetWidth
+  element.classList.add('planning-focus-highlight')
+  element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+  window.setTimeout(() => element.classList.remove('planning-focus-highlight'), 2600)
+  requestedFocusCacheKey.value = ''
+  clearFocusQuery()
+}
+
 // Keep the native details state mirrored in Vue so user choices survive cache refreshes.
 const handleDayToggle = (date: string, event: Event) => {
   const details = event.currentTarget as HTMLDetailsElement
@@ -193,12 +237,16 @@ const loadInitialData = async () => {
     dayStartHour.value = settingsResponse.planning.dayStartHour
 
     const rememberedId = readRememberedLocationId()
+    const requestedLocation = Number.isInteger(requestedLocationId)
+      ? locations.value.find(location => location.id === requestedLocationId)
+      : null
     const rememberedLocation = rememberedId
       ? locations.value.find(location => location.id === rememberedId)
       : null
+    const initialLocation = requestedLocation || rememberedLocation
 
-    if (rememberedLocation) {
-      void selectLocation(rememberedLocation)
+    if (initialLocation) {
+      void selectLocation(initialLocation)
     } else if (rememberedId) {
       forgetRememberedLocation()
     }
@@ -435,6 +483,7 @@ const loadPlanningCache = async () => {
     applyPlanningMemory(response, isFirstSnapshot)
     location.lastSyncAt = response.lastSyncAt
     location.lastSyncError = response.lastSyncError
+    await focusRequestedReservation()
   } catch (caughtError) {
     if (selectedLocationId.value === locationId) {
       error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de lire le planning'
@@ -526,6 +575,10 @@ const formatReservationStatus = (item: PlanningItem) => {
     return 'Non réservé'
   }
 
+  if (item.customerName?.trim().toUpperCase() === 'ANONYMOUS') {
+    return 'En cours'
+  }
+
   if (item.paymentStatus === 'unpaid') {
     return 'Paiement incomplet'
   }
@@ -537,6 +590,10 @@ const formatReservationStatus = (item: PlanningItem) => {
 const reservationStatusClass = (item: PlanningItem) => {
   if (!item.isBooked) {
     return 'status-open'
+  }
+
+  if (item.customerName?.trim().toUpperCase() === 'ANONYMOUS') {
+    return 'status-booked'
   }
 
   return item.paymentStatus === 'unpaid' ? 'status-warning' : 'status-ok'
@@ -1007,7 +1064,7 @@ onUnmounted(() => {
             </summary>
 
             <div class="day-cards-grid planning-day-content">
-              <article v-for="item in group.schedule" :key="item.cacheKey" class="schedule-card">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="schedule-card" :data-planning-cache-key="item.cacheKey">
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
@@ -1068,7 +1125,7 @@ onUnmounted(() => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="item in group.schedule" :key="item.cacheKey">
+                  <tr v-for="item in group.schedule" :key="item.cacheKey" :data-planning-cache-key="item.cacheKey">
                     <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                     <td v-for="field in tableFields" :key="field">
                       <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
@@ -1106,7 +1163,7 @@ onUnmounted(() => {
             </summary>
 
             <div class="timeline-track planning-day-content">
-              <article v-for="item in group.schedule" :key="item.cacheKey" class="timeline-item">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="timeline-item" :data-planning-cache-key="item.cacheKey">
                 <div class="timeline-marker"></div>
                 <div class="timeline-time">{{ formatTime(item.start) }}</div>
                 <div class="timeline-content">

@@ -123,9 +123,9 @@ export const registerSettingsRoutes = (
         selectedGmId: getUserGmProfile(database, user.id, location.id),
         verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
         notificationsEnabled: notificationPreferences.get(location.id)?.enabled ?? false,
-        alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? true,
+        alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? false,
         supportAlertEnabled: notificationPreferences.get(location.id)?.supportAlertEnabled ?? false,
-        supportDays: notificationPreferences.get(location.id)?.supportDays ?? ['fri', 'sat'],
+        supportDays: notificationPreferences.get(location.id)?.supportDays ?? [],
         hasStoredCredentials: hasUserEscapeCredentials(database, user.id, location.id)
       })),
       admin: user.isAdmin
@@ -281,8 +281,8 @@ export const registerSettingsRoutes = (
       const allowedDays = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
       const supportDays = Array.isArray(body.supportDays)
         ? [...new Set(body.supportDays.filter((day): day is string => typeof day === 'string' && allowedDays.has(day)))]
-        : ['fri', 'sat']
-      const alertsOnShiftEnabled = typeof body.alertsOnShiftEnabled === 'boolean' ? body.alertsOnShiftEnabled : true
+        : []
+      const alertsOnShiftEnabled = typeof body.alertsOnShiftEnabled === 'boolean' ? body.alertsOnShiftEnabled : false
       const supportAlertEnabled = typeof body.supportAlertEnabled === 'boolean' ? body.supportAlertEnabled : false
       const anyNotificationEnabled = body.enabled || alertsOnShiftEnabled || supportAlertEnabled
 

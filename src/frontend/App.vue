@@ -24,6 +24,7 @@ const user = ref<User | null>(null)
 const authScreen = ref<AuthScreen>('login')
 const activeTab = ref<AppTab>(getDefaultAppTab())
 const updateAvailable = ref(false)
+const adminFeedbackCount = ref(0)
 const alertModalOpen = ref(false)
 const alertLocations = ref<PlanningLocation[]>([])
 const alertLocationId = ref<number | null>(null)
@@ -72,12 +73,28 @@ const syncThemeFromServer = async () => {
   }
 }
 
+// Refresh the administrator badge without loading the complete feedback list.
+const refreshAdminFeedbackCount = async () => {
+  if (!user.value?.isAdmin) {
+    adminFeedbackCount.value = 0
+    return
+  }
+
+  try {
+    const response = await apiRequest<{ pendingCount: number }>('/api/admin/feedback/count')
+    adminFeedbackCount.value = response.pendingCount
+  } catch {
+    // Keep navigation usable if the badge endpoint is temporarily unavailable.
+  }
+}
+
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
   void syncThemeFromServer()
+  void refreshAdminFeedbackCount()
   startRealtimeUpdates()
 }
 
@@ -112,6 +129,7 @@ const refreshAuthenticatedUser = async () => {
   user.value = response.user
   activeTab.value = getRequestedAppTab(response.user)
   void syncThemeFromServer()
+  void refreshAdminFeedbackCount()
 }
 
 // Close the backend session, or return to the original administrator when impersonating another account.
@@ -127,6 +145,7 @@ const logout = async () => {
   } finally {
     stopRealtimeUpdates()
     user.value = null
+    adminFeedbackCount.value = 0
     authScreen.value = 'login'
     activeTab.value = getDefaultAppTab()
   }
@@ -228,6 +247,15 @@ const handleAuthenticatedUserChanged = () => {
   void refreshAuthenticatedUser()
 }
 
+// Keep the Admin navigation badge synchronized with feedback submissions and triage changes.
+const handleRealtimeFeedback = (event: Event) => {
+  const detail = (event as CustomEvent<{ type?: string }>).detail
+
+  if (detail?.type === 'feedback-updated') {
+    void refreshAdminFeedbackCount()
+  }
+}
+
 watch(alertLocationId, (locationId, previousLocationId) => {
   if (alertModalOpen.value && locationId !== previousLocationId) {
     void loadAlertContext(locationId)
@@ -238,6 +266,7 @@ onMounted(() => {
   window.addEventListener('4gms-pwa-update-available', showUpdatePrompt)
   window.addEventListener('4gms-theme-changed', handleThemeChanged)
   window.addEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
+  window.addEventListener('4gms-realtime', handleRealtimeFeedback)
   void bootstrap()
 })
 
@@ -246,6 +275,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-pwa-update-available', showUpdatePrompt)
   window.removeEventListener('4gms-theme-changed', handleThemeChanged)
   window.removeEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
+  window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
 })
 </script>
 
@@ -319,13 +349,14 @@ onUnmounted(() => {
           </button>
           <button
             v-if="user.isAdmin"
-            class="nav-item"
+            class="nav-item nav-admin-item"
             :class="{ 'nav-item-active': activeTab === 'admin' }"
             type="button"
             @click="activeTab = 'admin'"
           >
             <ShieldCheck class="nav-icon-svg" :size="18" />
             <span>Admin</span>
+            <span v-if="adminFeedbackCount" class="admin-tab-count nav-feedback-count">{{ adminFeedbackCount }}</span>
           </button>
         </nav>
 
@@ -394,13 +425,14 @@ onUnmounted(() => {
       </button>
       <button
         v-if="user.isAdmin"
-        class="nav-item"
+        class="nav-item nav-admin-item"
         :class="{ 'nav-item-active': activeTab === 'admin' }"
         type="button"
         @click="activeTab = 'admin'"
       >
         <ShieldCheck class="nav-icon-svg" :size="20" />
         <span>Admin</span>
+        <span v-if="adminFeedbackCount" class="admin-tab-count nav-feedback-count">{{ adminFeedbackCount }}</span>
       </button>
     </nav>
 

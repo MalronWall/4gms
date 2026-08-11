@@ -25,6 +25,7 @@ import {
   readUserEscapeCredentials,
   saveUserEscapeCredentials
 } from '../services/userEscapeCredentialService.js'
+import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
 import { getPlanningWindow } from '../services/planningWindow.js'
 import { getPlanningSyncInterval } from '../services/planningSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
@@ -413,7 +414,7 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: planningItem.start.slice(0, 10)
+        date: getFourEscapePlanningDate(planningItem.start)
       })
 
       return reply
@@ -504,7 +505,7 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: bookingItem.start.slice(0, 10)
+        date: getFourEscapePlanningDate(bookingItem.start)
       })
 
       return reply

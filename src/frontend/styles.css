@@ -4429,3 +4429,131 @@ h3 {
 
 .bottom-nav .nav-item { min-width: 76px; }
 .settings-location-summary-main:hover, .settings-location-summary-main:focus-visible { color: var(--primary-strong); outline: none; }
+
+/* Keep the administrator feedback counter pinned to the corner of both desktop and mobile navigation buttons. */
+.nav-admin-item {
+  position: relative;
+}
+
+.nav-feedback-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--background);
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 850;
+  line-height: 1;
+}
+
+/* Explain background Push requirements without hiding the actual notification controls on small screens. */
+.notification-help-row {
+  display: grid;
+  gap: 10px;
+  padding: 12px 13px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.notification-help-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.notification-help-copy svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--primary-hover);
+}
+
+.notification-help-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.notification-help-actions .button {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.notification-guide-modal {
+  width: min(680px, calc(100vw - 24px));
+}
+
+.notification-guide-device-selector {
+  margin-top: 14px;
+}
+
+.notification-guide-device {
+  margin: 14px 0 8px;
+}
+
+.notification-guide-steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.45;
+}
+
+.notification-guide-disable-note {
+  margin: 16px 0 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.84rem;
+}
+
+/* Highlight a reservation opened from a Push notification in every planning view. */
+.planning-focus-highlight {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  animation: planning-focus-pulse 800ms ease-in-out 3;
+}
+
+@keyframes planning-focus-pulse {
+  0%, 100% {
+    outline-color: color-mix(in srgb, var(--primary) 100%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+
+  50% {
+    outline-color: color-mix(in srgb, var(--primary) 28%, transparent);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 16%, transparent);
+  }
+}
+
+@media (min-width: 680px) {
+  .notification-help-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .notification-help-actions {
+    grid-template-columns: auto auto;
+  }
+
+  .notification-help-actions .button {
+    width: auto;
+  }
+}

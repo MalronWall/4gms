@@ -32,6 +32,12 @@ describe('user planning preferences', () => {
       expect(getUserPlanningPreferences(database, userId)).toMatchObject({ view: 'cards', dayStartHour: 6 })
       expect(getUserPrimaryColor(database, userId)).toBe('red')
       expect(getUserThemeBackground(database, userId)).toBe('dark')
+      expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
+        enabled: false,
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
       setUserPlanningPreferences(database, userId, {
         view: 'timeline',
         fields: ['status', 'phone', 'email', 'bookingLink'],
@@ -54,9 +60,9 @@ describe('user planning preferences', () => {
       })
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
         enabled: true,
-        alertsOnShiftEnabled: true,
+        alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
-        supportDays: ['fri', 'sat']
+        supportDays: []
       })
 
       setUserNotificationOptions(database, userId, locationId, {

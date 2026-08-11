@@ -1,4 +1,4 @@
-const CACHE_NAME = '4gms-shell-v1.0.1'
+const CACHE_NAME = '4gms-shell-v1.0.3'
 const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg']
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.
@@ -141,8 +141,7 @@ self.addEventListener('notificationclick', event => {
       const existing = clients.find(client => client.url.startsWith(self.location.origin))
 
       if (existing) {
-        existing.navigate(targetUrl)
-        return existing.focus()
+        return existing.navigate(targetUrl).then(client => client ? client.focus() : existing.focus())
       }
 
       return self.clients.openWindow(targetUrl)

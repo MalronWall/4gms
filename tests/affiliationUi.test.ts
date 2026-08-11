@@ -26,14 +26,15 @@ describe('escape affiliations and alerts UI', () => {
     expect(app).toContain("'/api/alerts'")
   })
 
-  it('keeps alert notification preferences per escape with Friday and Saturday support defaults', () => {
+  it('keeps alert notification preferences per escape with every category disabled by default', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const database = read('src/backend/lib/database.ts')
 
     expect(settings).toContain('Notification des alertes de la part d’autres GMs')
     expect(settings).toContain('Notification car je suis responsable ou de soutien')
     expect(settings).toContain('supportDays')
-    expect(database).toContain("supportDays = ['fri', 'sat']")
+    expect(database).toContain('let supportDays: string[] = []')
+    expect(database).toContain('alertsOnShiftEnabled: row?.alertsOnShiftEnabled === 1')
   })
 
   it('defaults Stats to day-by-day and keeps the month label inline', () => {

@@ -6,6 +6,7 @@ import {
   createDatabase,
   createUser,
   createUserFeedback,
+  countOpenFeedback,
   deleteFeedback,
   listFeedback,
   setFeedbackStatus
@@ -20,13 +21,17 @@ describe('user feedback', () => {
       const userId = createUser(database, 'gm@example.com', 'hash', false)
       const firstId = createUserFeedback(database, userId, 'Premier retour')
       const secondId = createUserFeedback(database, userId, 'Deuxième retour')
+      const adminNoteId = createUserFeedback(database, userId, 'Note admin', 'todo')
 
-      expect(listFeedback(database)).toHaveLength(2)
-      expect(listFeedback(database).map(entry => entry.email)).toEqual(['gm@example.com', 'gm@example.com'])
+      expect(listFeedback(database)).toHaveLength(3)
+      expect(countOpenFeedback(database)).toBe(3)
+      expect(listFeedback(database).map(entry => entry.email)).toEqual(['gm@example.com', 'gm@example.com', 'gm@example.com'])
+      expect(listFeedback(database).find(entry => entry.id === adminNoteId)?.status).toBe('todo')
       expect(setFeedbackStatus(database, firstId, 'todo')).toMatchObject({ id: firstId, status: 'todo' })
       expect(setFeedbackStatus(database, firstId, 'done')).toMatchObject({ id: firstId, status: 'done' })
+      expect(countOpenFeedback(database)).toBe(2)
       expect(deleteFeedback(database, secondId)).toBe(true)
-      expect(listFeedback(database)).toHaveLength(1)
+      expect(listFeedback(database)).toHaveLength(2)
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

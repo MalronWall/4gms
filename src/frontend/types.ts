@@ -147,7 +147,7 @@ export interface SettingsLocation {
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'
-export type NotificationActionTarget = 'app' | 'close' | 'arrive'
+export type NotificationActionTarget = 'app' | 'close' | 'arrive' | 'booking'
 
 export interface NotificationActionTemplate {
   label: string
@@ -167,6 +167,7 @@ export interface NotificationTemplates {
   planningReservation: NotificationTemplate
   gmAlert: NotificationTemplate
   gmArrival: NotificationTemplate
+  feedback: NotificationTemplate
 }
 
 export interface AppSettingsResponse {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, KeyRound, Palette, Save } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS } from '../planningPreferences'
-import { enablePushOnCurrentDevice, sendTestPushWithRepair } from '../push'
+import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
+import { isPwaInstalled } from '../pwa'
 import { THEME_BACKGROUND_OPTIONS, THEME_PRIMARY_OPTIONS } from '../theme'
 import type {
   AppSettingsResponse,
@@ -15,7 +16,7 @@ import type {
   ThemePrimaryColor
 } from '../types'
 
-defineProps<{ isAdmin: boolean }>()
+const props = defineProps<{ isAdmin: boolean }>()
 
 type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences'
 
@@ -41,11 +42,20 @@ const openLocationIds = ref<Set<number>>(new Set())
 const credentialDrafts = reactive<Record<string, CredentialDraft>>({})
 const message = ref('')
 const error = ref('')
+const notificationGuideOpen = ref(false)
+const notificationGuideLoading = ref(false)
+const notificationGuide = ref<NotificationDeliveryGuide | null>(null)
+const notificationGuideDevice = ref<NotificationGuideDevice>('other')
+const notificationGuideShownThisSession = ref(false)
+const pwaInstalled = ref(isPwaInstalled())
 const pushSecureContext = typeof window === 'undefined'
   || window.isSecureContext
   || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
 const selectedFieldSet = computed(() => new Set(selectedFields.value))
+const anyNotificationEnabled = computed(() => settings.value?.locations.some(location =>
+  location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled
+) ?? false)
 const supportWeekdays = [
   { value: 'mon', label: 'Lundi' },
   { value: 'tue', label: 'Mardi' },
@@ -315,6 +325,39 @@ const verifyAndSavePersonalAccess = async (location: SettingsLocation) => {
   }
 }
 
+// Open device-aware instructions and select the detected device family by default.
+const openNotificationGuide = async () => {
+  notificationGuideOpen.value = true
+  notificationGuideLoading.value = true
+
+  try {
+    const guide = await getNotificationDeliveryGuide()
+    notificationGuide.value = guide
+    notificationGuideDevice.value = guide.deviceType
+  } finally {
+    notificationGuideLoading.value = false
+  }
+}
+
+// Let administrators preview the instructions displayed for another supported device family.
+const changeNotificationGuideDevice = async (deviceType: NotificationGuideDevice) => {
+  if (!props.isAdmin) return
+  notificationGuideDevice.value = deviceType
+  notificationGuideLoading.value = true
+
+  try {
+    notificationGuide.value = await getNotificationDeliveryGuide(deviceType)
+  } finally {
+    notificationGuideLoading.value = false
+  }
+}
+
+// Normalize the admin device-preview select value before loading its instructions.
+const onNotificationGuideDeviceChange = (event: Event) => {
+  const deviceType = (event.target as HTMLSelectElement).value as NotificationGuideDevice
+  void changeNotificationGuideDevice(deviceType)
+}
+
 // Persist all notification options for one escape while keeping a single master Web Push switch.
 const saveNotificationOptions = async (location: SettingsLocation, enablePush = false) => {
   busyLocationId.value = location.id
@@ -324,6 +367,11 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
   try {
     if (enablePush && (location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
       await enablePushOnCurrentDevice()
+
+      if (pwaInstalled.value && !notificationGuideShownThisSession.value) {
+        notificationGuideShownThisSession.value = true
+        void openNotificationGuide()
+      }
     }
 
     await apiRequest(`/api/settings/locations/${location.id}/notifications`, {
@@ -470,6 +518,23 @@ onUnmounted(() => {
       <button type="button" :class="{ active: activeTab === 'preferences' }" @click="activeTab = 'preferences'">Préférences</button>
     </div>
 
+    <div v-if="activeTab === 'notifications'" class="notification-help-row">
+      <div class="notification-help-copy">
+        <BellRing :size="18" />
+        <span v-if="pwaInstalled && anyNotificationEnabled">Pour recevoir les notifications même quand 4GMs est fermé, vérifie aussi les autorisations système et les restrictions de batterie.</span>
+        <span v-else>Besoin d’aide pour recevoir correctement les notifications sur cet appareil ?</span>
+      </div>
+      <div class="notification-help-actions">
+        <button class="button button-secondary button-small" type="button" @click="openNotificationGuide">
+          <Info :size="16" />
+          Bien recevoir les notifications
+        </button>
+        <button class="button button-secondary button-small" type="button" :disabled="testingPush" @click="testPush">
+          {{ testingPush ? 'Envoi…' : 'Tester les notifications' }}
+        </button>
+      </div>
+    </div>
+
     <div v-if="loading" class="panel muted">Chargement…</div>
 
     <template v-else-if="settings">
@@ -565,9 +630,6 @@ onUnmounted(() => {
             <h2>Notifications et alertes</h2>
             <p class="muted compact">Chaque escape possède ses préférences de réservation et d’alertes.</p>
           </div>
-          <button class="button button-secondary button-small" type="button" :disabled="testingPush" @click="testPush">
-            {{ testingPush ? 'Envoi…' : 'Tester les notifications' }}
-          </button>
         </div>
         <p v-if="!pushSecureContext" class="push-secure-context-warning">Les notifications Web Push sont bloquées par le navigateur sur une adresse réseau en HTTP. Ouvre 4GMs en HTTPS pour pouvoir autoriser et tester les notifications sur mobile.</p>
 
@@ -583,7 +645,7 @@ onUnmounted(() => {
               <label class="toggle-row notification-detail-row">
                 <span>
                   <strong>Réservations de mes créneaux</strong>
-                  <small>Reçois une notification lorsqu’un créneau qui te concerne passe de non réservé à paiement incomplet ou réservé.</small>
+                  <small>Reçois une notification à chaque changement de statut d’une réservation sur un créneau qui te concerne.</small>
                 </span>
                 <input
                   type="checkbox"
@@ -748,5 +810,41 @@ onUnmounted(() => {
         <p v-if="savingPlanning" class="planning-autosave-status muted">Enregistrement…</p>
       </article>
     </template>
+
+    <div v-if="notificationGuideOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="notification-guide-title" @click.self="notificationGuideOpen = false">
+      <article class="modal-card notification-guide-modal">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">Notifications en arrière-plan</p>
+            <h2 id="notification-guide-title">Bien recevoir les notifications</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="notificationGuideOpen = false"><X :size="20" /></button>
+        </div>
+
+        <p class="muted">4GMs utilise un service qui peut recevoir une notification même lorsque l’application est fermée. Attention à bien autoriser l'application à tourner en arrière plan sur mobile !</p>
+        <p v-if="!pwaInstalled" class="alert alert-warning">Pour la meilleure fiabilité sur mobile, installe d’abord 4GMs comme application depuis la page de connexion.</p>
+        <label v-if="isAdmin" class="field notification-guide-device-selector">
+          <span>Aperçu administrateur pour</span>
+          <select :value="notificationGuideDevice" @change="onNotificationGuideDeviceChange">
+            <option v-for="device in NOTIFICATION_GUIDE_DEVICE_OPTIONS" :key="device.value" :value="device.value">{{ device.label }}</option>
+          </select>
+        </label>
+
+        <p v-if="notificationGuideLoading" class="muted">Chargement des instructions…</p>
+
+        <template v-else-if="notificationGuide">
+          <p class="notification-guide-device"><strong>{{ isAdmin ? 'Appareil affiché :' : 'Appareil détecté :' }}</strong> {{ notificationGuide.deviceLabel }}</p>
+          <ol class="notification-guide-steps">
+            <li v-for="step in notificationGuide.steps" :key="step">{{ step }}</li>
+          </ol>
+        </template>
+
+        <p class="notification-guide-disable-note">Si tu ne veux plus recevoir de notifications, décoche simplement les catégories concernées dans 4GMs.</p>
+        <div class="button-row">
+          <button class="button button-secondary" type="button" :disabled="testingPush" @click="testPush">{{ testingPush ? 'Envoi…' : 'Tester les notifications' }}</button>
+          <button class="button button-primary" type="button" @click="notificationGuideOpen = false">Compris</button>
+        </div>
+      </article>
+    </div>
   </section>
 </template>

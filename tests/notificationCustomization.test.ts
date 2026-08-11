@@ -22,10 +22,11 @@ describe('administrator notification customization', () => {
         planningReservation: {
           source: '4GMs',
           title: '{etablissement} · {statut}',
-          body: '{heure} · {salle} · {client}',
+          body: '{date} · {statut_precedent} → {statut}\n{heure} · {salle} · {client}',
           requireInteraction: false,
+          clickTarget: 'booking',
           actions: [
-            { label: '4GMs', target: 'app' },
+            { label: 'Ouvrir réservation', target: 'booking' },
             { label: 'Fermer', target: 'close' }
           ]
         },
@@ -42,6 +43,13 @@ describe('administrator notification customization', () => {
           body: '{etablissement} · {salle} · {type}',
           requireInteraction: false,
           actions: [{ label: 'Fermer', target: 'close' }]
+        },
+        feedback: {
+          source: '{email}',
+          title: 'Nouveau retour',
+          body: '{date}\n{message}',
+          requireInteraction: false,
+          actions: [{ label: 'Ouvrir 4GMs', target: 'app' }]
         }
       })
 
@@ -60,7 +68,7 @@ describe('administrator notification customization', () => {
     }
   })
 
-  it('keeps legacy templates compatible and supplies the new arrival template automatically', () => {
+  it('keeps legacy templates compatible and supplies newer templates automatically', () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-legacy-'))
     const database = createDatabase(dataDir)
 
@@ -75,6 +83,7 @@ describe('administrator notification customization', () => {
 
       expect(saved.planningReservation.actions).toEqual([{ label: 'Ancien planning', target: 'app' }])
       expect(saved.gmArrival).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.gmArrival)
+      expect(saved.feedback).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.feedback)
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

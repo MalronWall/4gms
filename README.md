@@ -2,7 +2,27 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.1**
+Version actuelle : **1.0.3**
+
+## État de la v1.0.3
+
+La v1.0.3 améliore l’accompagnement autour des notifications et les retours administrateur :
+
+- le texte d’aide aux notifications rappelle simplement que 4GMs peut recevoir une notification application fermée et qu’il faut autoriser son activité en arrière-plan sur mobile
+- un administrateur peut prévisualiser dans la modale d’aide les instructions prévues pour iPhone/iPad, Android, Samsung Galaxy, Google Pixel, Xiaomi/Redmi/POCO, Windows, macOS et les autres appareils ; l’appareil détecté reste sélectionné par défaut
+- `Admin > Retours` propose désormais `Ajouter` pour créer un mémo associé au compte administrateur, automatiquement placé en statut `À traiter`
+
+## État de la v1.0.2
+
+La v1.0.2 finalise les règles de navigation et de notification autour des réservations :
+
+- un clic vers 4escape sur une session démarrant entre `00:00` et `05:59` ouvre systématiquement le planning 4escape de la veille, y compris depuis les Stats et lorsque 4GMs affiche le planning en journée civile
+- toutes les catégories de notifications sont désactivées par défaut pour un utilisateur qui n'a encore enregistré aucune préférence
+- les changements de statut observés entre deux snapshots déclenchent désormais une notification à chaque transition (`Non réservé`, `Paiement incomplet`, `Réservé`, `En cours`), avec `{date}` et `{statut_precedent}` disponibles dans la personnalisation
+- une réservation dont le client est `ANONYMOUS` est affichée comme `En cours`
+- l'action `Ouvrir réservation` d'une notification ouvre Plannings, replie les autres journées, centre la réservation concernée et la fait clignoter trois fois avec la couleur principale de l'utilisateur
+- Web Push utilise une durée de vie plus longue et une priorité haute ; Paramètres > Notifications propose aussi une aide adaptée au téléphone détecté pour vérifier les autorisations système et les restrictions de batterie lorsque la PWA est installée
+- les nouveaux retours utilisateurs déclenchent une notification Push administrateur personnalisable ; le nombre de retours non traités apparaît également directement sur le bouton `Admin`
 
 ## État de la v1.0.1
 
@@ -145,6 +165,7 @@ PUT    /api/admin/settings/stats-sync
 PUT    /api/admin/settings/notifications
 POST   /api/feedback
 GET    /api/admin/feedback
+GET    /api/admin/feedback/count
 PUT    /api/admin/feedback/:id
 DELETE /api/admin/feedback/:id
 
@@ -281,7 +302,7 @@ Les credentials 4escape administrateur utilisés pour la synchronisation globale
 
 Chaque utilisateur doit également vérifier une première fois son affiliation avec son propre compte 4escape avant de consulter le planning d’une plateforme. Ces identifiants personnels ne sont **pas conservés par défaut**. Si l’utilisateur coche explicitement `Sauvegarder mes identifiants`, ils sont chiffrés en AES-256-GCM et restent récupérables par le backend uniquement pour les actions lancées par cet utilisateur, par exemple reconnecter son navigateur à 4escape et ouvrir le planning à la date d’une réservation. Comme ils doivent pouvoir être déchiffrés pour reconnecter 4escape, ils ne peuvent pas être hashés.
 
-Lorsque `Lien vers le planning` est activé, 4GMs utilise les identifiants personnels enregistrés par l’utilisateur pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`, calculé depuis la date du créneau ou de la réservation sélectionnée. Aucun helper navigateur et aucun clic automatique sur un événement 4escape ne sont utilisés.
+Lorsque `Lien vers le planning` est activé, 4GMs utilise les identifiants personnels enregistrés par l’utilisateur pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`. Comme 4escape range les sessions de `00:00` à `05:59` dans le planning de la veille, cette date est automatiquement reculée d’un jour pour ces sessions, aussi bien depuis Plannings que depuis Stats. Aucun helper navigateur et aucun clic automatique sur un événement 4escape ne sont utilisés.
 
 La clé de chiffrement est soit fournie via `APP_ENCRYPTION_KEY`, soit générée dans :
 
@@ -449,7 +470,7 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 - choisir son identité GM pour chaque établissement
 - activer ou désactiver les notifications pour chaque établissement
 - choisir si les alertes d’autres GMs sont reçues pendant sa journée de travail opérationnelle
-- activer un rôle responsable/soutien sur des jours choisis, vendredi et samedi par défaut
+- activer un rôle responsable/soutien sur des jours choisis ; aucune catégorie ni aucun jour n’est coché par défaut
 - tester les notifications Push avec réparation automatique de la subscription courante si elle est devenue invalide
 - choisir sa vue de planning
 - choisir les champs affichés
@@ -463,21 +484,7 @@ La section `Préférences` permet aussi de choisir la couleur principale sombre 
 
 ## Notifications Web Push
 
-Les notifications sont déclenchées uniquement lorsque 4GMs observe une vraie transition entre deux snapshots :
-
-```text
-Non réservé
-→ Paiement incomplet
-```
-
-ou :
-
-```text
-Non réservé
-→ Réservé
-```
-
-Un créneau déjà réservé qui passe simplement de paiement incomplet à payé ne génère pas cette notification spécifique.
+Les notifications de réservation sont déclenchées à chaque changement de statut effectivement observé entre deux snapshots. Les statuts suivis sont `Non réservé`, `Paiement incomplet`, `Réservé` et `En cours` ; ce dernier est utilisé lorsqu'une réservation porte le nom `ANONYMOUS`. Une transition de paiement incomplet vers payé déclenche donc elle aussi une notification.
 
 Pour recevoir une notification :
 
@@ -494,7 +501,7 @@ Les clés VAPID sont générées une seule fois et stockées dans :
 
 Elles doivent être sauvegardées avec le reste du volume `/data`.
 
-Les subscriptions invalides renvoyant HTTP 404 ou 410 sont supprimées automatiquement.
+Les subscriptions invalides renvoyant HTTP 404 ou 410 sont supprimées automatiquement. Les envois utilisent une TTL de 24 heures et une urgence `high` afin de laisser au service Push davantage de temps pour réveiller un appareil en veille. La livraison finale reste soumise aux règles du système mobile et du navigateur ; une aide mobile-first dans `Paramètres > Notifications` détecte la plateforme/modèle lorsque le navigateur l’expose et indique où vérifier notifications, batterie et activité en arrière-plan. Les administrateurs peuvent aussi prévisualiser les instructions de chaque famille d’appareil prise en charge depuis cette même modale.
 
 ### HTTPS
 
@@ -532,7 +539,7 @@ Deux vues sont disponibles :
 
 Chaque ligne de réservation affiche aussi les photos associées renvoyées par 4escape. La source prioritaire est `bookingIcons` du JSON Planning : les marqueurs entièrement en majuscules sont ignorés et chaque autre valeur est utilisée comme identifiant public Cloudinary. Les avatars et visuels non liés à la réservation restent volontairement exclus.
 
-Les Stats n’utilisent jamais la limite `06:00` du planning : une journée Stats va toujours de `00:00` à `23:59` et une partie est rattachée à la date de son heure de début.
+Les Stats n’utilisent jamais la limite `06:00` pour leur regroupement : une journée Stats va toujours de `00:00` à `23:59` et une partie est rattachée à la date de son heure de début. En revanche, le clic qui ouvre 4escape tient compte de sa propre règle : une partie démarrant avant `06:00` ouvre le planning 4escape de la veille.
 
 ### Synchronisation Stats
 
@@ -572,7 +579,7 @@ Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supp
 
 Les champs restent éditables entre 5 et 1440 minutes et proposent directement `5 / 10 / 15 / 30 / 45 / 60 / 75 / 90` dans leur liste native. Les options sont affichées sous la forme `5 minutes`, `10 minutes`, etc. Au clic ou à la prise de focus, la valeur courante est effacée afin que toutes les propositions soient immédiatement visibles.
 
-Le même onglet permet de personnaliser séparément les notifications de nouvelle réservation, les alertes GM et la réponse `J'arrive`. Pour chaque type, l'administrateur peut modifier :
+Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, les alertes GM, la réponse `J'arrive` et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
 
 - une provenance optionnelle ajoutée au début du titre
 - le titre et le contenu avec variables dynamiques ; les retours à la ligne saisis dans le contenu sont conservés dans la notification envoyée
@@ -580,7 +587,10 @@ Le même onglet permet de personnaliser séparément les notifications de nouvel
 - zéro, un ou deux boutons d'action
 - l'action `4GMs`, qui ouvre l'application
 - l'action `Fermer`, qui ferme la notification sans ouvrir l'application
+- uniquement sur un changement de statut de réservation, l'action `Ouvrir réservation`, qui ouvre Plannings sur la bonne réservation, replie les autres journées, centre l'élément et le fait clignoter trois fois
 - uniquement sur une alerte GM, l'action `J'arrive`, qui appelle le backend en arrière-plan sans ouvrir 4GMs puis envoie la notification `J'arrive` à la même audience filtrée que les alertes GM, à l'exception du GM qui vient de répondre
+
+Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}` et `{statut_precedent}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}` et acceptent les actions génériques `4GMs` / `Fermer`.
 
 Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Le Service Worker interprète les boutons et exécute soit une navigation, soit une fermeture, soit la réponse `J'arrive`. Cette dernière réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
 
@@ -588,7 +598,7 @@ Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de
 
 Les utilisateurs non administrateurs disposent d’un onglet `Retours` avec un textarea unique pour transmettre un bug, une demande de fonctionnalité ou un conseil. Chaque message est stocké avec l’utilisateur, sa date et son heure.
 
-`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité`. Un retour peut être marqué `À traiter` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
+`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité` et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `À traiter` et ne déclenche pas de notification de nouveau retour. Un retour peut être marqué `À traiter` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 
@@ -688,7 +698,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.1
+ghcr.io/<propriétaire-github>/<repository>:1.0.3
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -720,7 +730,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.1"
+  "version": "1.0.3"
 }
 ```
 

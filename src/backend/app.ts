@@ -59,7 +59,7 @@ export const createApp = async (
   })
 
   registerHealthRoutes(app)
-  registerFeedbackRoutes(app, database, logService)
+  registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
   registerAuthRoutes(app, database, config, logService)
   registerAdminRoutes(app, database, encryptionKey, logService)
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
