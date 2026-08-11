@@ -15,6 +15,9 @@ describe('v1.0 release automation', () => {
     expect(workflow).toContain('${{ steps.package.outputs.image }}:${{ steps.package.outputs.version }}')
     expect(workflow).toContain('${{ steps.package.outputs.image }}:latest')
     expect(workflow).toContain('push: true')
+
+    const dockerIgnore = read('.dockerignore')
+    expect(dockerIgnore.split(/\r?\n/).map(line => line.trim())).not.toContain('.github')
   })
 
   it('keeps package, backend and service-worker release versions aligned', () => {
