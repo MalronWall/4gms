@@ -10,6 +10,6 @@ describe('development scripts', () => {
     const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as PackageJson
 
     expect(packageJson.scripts?.dev).toMatch(/^npm run check && /)
-    expect(packageJson.scripts?.check).toBe('npm run typecheck && npm run test && npm run build')
+    expect(packageJson.scripts?.check).toBe('npm run patch-notes:check && npm run typecheck && npm run test && npm run build')
   })
 })

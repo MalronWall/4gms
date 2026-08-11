@@ -2,7 +2,17 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.3**
+Version actuelle : **1.0.4**
+
+## État de la v1.0.4
+
+La v1.0.4 rend les mises à jour plus lisibles pour les utilisateurs et plus difficiles à publier sans documentation :
+
+- un clic sur le logo 4GMs du header affiche la version installée, la date de dernière mise à jour et la signature du développeur
+- après le passage à une nouvelle version, une modale de patch note résume les changements ; la partie Admin n'est affichée qu'aux administrateurs lorsqu'elle existe
+- `PATCH_NOTES.md`, à la racine du projet, devient la source facilement éditable du résumé de version affiché dans l'application
+- le patch note contient la version et la date de livraison, puis jusqu'à trois sections : expérience utilisateur, expérience Admin et détails techniques
+- `npm run check`, la CI et le hook Git local peuvent refuser une version lorsque le patch note ne correspond pas à `package.json` ou n'a pas évolué avec le changement de version
 
 ## État de la v1.0.3
 
@@ -698,7 +708,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.3
+ghcr.io/<propriétaire-github>/<repository>:1.0.4
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -716,6 +726,36 @@ La version Docker est entièrement dérivée de `package.json`. Il n'est donc pa
 
 Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la même version avant de publier.
 
+
+### Patch notes de version
+
+Le fichier `PATCH_NOTES.md` à la racine est volontairement simple à modifier. Son en-tête doit toujours correspondre à la version de `package.json` :
+
+```text
+# 4GMs v1.0.4
+
+Date : 11/08/2026
+
+## Fonctionnalités / Expérience utilisateur
+
+## Fonctionnalités / Expérience Admin
+
+## Détails techniques
+```
+
+Le fichier contient toujours les trois sections suivantes, dans cet ordre : `Fonctionnalités / Expérience utilisateur`, `Fonctionnalités / Expérience Admin` et `Détails techniques`. Une section reste simplement vide lorsqu'il n'y a rien à annoncer pour cette catégorie. La partie utilisateur doit rester compréhensible sans vocabulaire technique. La partie Admin n'est affichée qu'aux administrateurs. La partie technique peut utiliser le vocabulaire du projet.
+
+Lorsqu'une version change, `scripts/check-patch-notes.mjs` vérifie que le numéro du patch note correspond à `package.json`, que la date est présente et que le fichier n'est pas identique à celui de la version précédente. Cette vérification fait partie de `npm run check` et de la CI.
+
+Pour activer aussi la vérification directement avant chaque commit sur une copie locale du dépôt :
+
+```bash
+git config core.hooksPath .githooks
+git update-index --chmod=+x .githooks/pre-commit
+```
+
+Le hook `.githooks/pre-commit` lance uniquement la validation du patch note et bloque le commit si la version courante n'est pas correctement documentée.
+
 Le package GHCR doit être public pour un pull anonyme depuis Unraid. S'il reste privé, Unraid doit être configuré avec des identifiants GitHub disposant du droit de lecture des packages.
 
 ## Healthcheck
@@ -730,7 +770,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.3"
+  "version": "1.0.4"
 }
 ```
 
@@ -745,7 +785,8 @@ npm run check
 Elle exécute :
 
 ```text
-typecheck
+validation du patch note
+→ typecheck
 → tests
 → build
 ```

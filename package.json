@@ -1,6 +1,6 @@
 {
   "name": "4gms",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,8 +15,9 @@
     "build": "npm run build:frontend && npm run build:backend",
     "build:frontend": "vite build --config vite.config.ts",
     "build:backend": "tsc -p tsconfig.backend.json",
-    "check": "npm run typecheck && npm run test && npm run build",
-    "start": "node dist/backend/server.js"
+    "check": "npm run patch-notes:check && npm run typecheck && npm run test && npm run build",
+    "start": "node dist/backend/server.js",
+    "patch-notes:check": "node scripts/check-patch-notes.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.0",

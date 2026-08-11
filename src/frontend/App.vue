@@ -6,6 +6,7 @@ import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrima
 import { getDefaultAppTab, type AppTab } from './navigation'
 import { readLastPlanningLocationId } from './planningStorage'
 import { applyPwaUpdate } from './pwa'
+import { currentPatchNotes, markCurrentPatchNotesSeen, shouldShowCurrentPatchNotes } from './patchNotes'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
 import SetupView from './views/SetupView.vue'
@@ -24,6 +25,9 @@ const user = ref<User | null>(null)
 const authScreen = ref<AuthScreen>('login')
 const activeTab = ref<AppTab>(getDefaultAppTab())
 const updateAvailable = ref(false)
+const patchNotesOpen = ref(false)
+const brandTooltipOpen = ref(false)
+const patchNotesShortDate = currentPatchNotes.date.replace(/^(\d{2}\/\d{2}\/)\d{2}(\d{2})$/, '$1$2')
 const adminFeedbackCount = ref(0)
 const alertModalOpen = ref(false)
 const alertLocations = ref<PlanningLocation[]>([])
@@ -88,11 +92,34 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
+// Open the current release note once per authenticated user and device.
+const maybeShowPatchNotes = (authenticatedUser: User) => {
+  try {
+    patchNotesOpen.value = shouldShowCurrentPatchNotes(authenticatedUser.id)
+  } catch {
+    patchNotesOpen.value = false
+  }
+}
+
+// Close the release note and remember that this user has acknowledged the current version.
+const closePatchNotes = () => {
+  if (user.value) {
+    try {
+      markCurrentPatchNotesSeen(user.value.id)
+    } catch {
+      // Keep the dialog dismissible even when storage is unavailable.
+    }
+  }
+
+  patchNotesOpen.value = false
+}
+
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
+  maybeShowPatchNotes(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
   startRealtimeUpdates()
@@ -145,6 +172,8 @@ const logout = async () => {
   } finally {
     stopRealtimeUpdates()
     user.value = null
+    patchNotesOpen.value = false
+    brandTooltipOpen.value = false
     adminFeedbackCount.value = 0
     authScreen.value = 'login'
     activeTab.value = getDefaultAppTab()
@@ -304,10 +333,22 @@ onUnmounted(() => {
   <div v-else class="app-shell">
     <header class="topbar">
       <div class="topbar-inner">
-        <div class="brand-inline">
+        <button
+          class="brand-inline brand-info-trigger"
+          type="button"
+          :aria-expanded="brandTooltipOpen"
+          aria-describedby="brand-version-tooltip"
+          @click="brandTooltipOpen = !brandTooltipOpen"
+          @blur="brandTooltipOpen = false"
+        >
           <img class="brand-logo brand-logo-header brand-logo-dark" src="/logo.svg" alt="4GMs">
           <img class="brand-logo brand-logo-header brand-logo-light" src="/logo-light.svg" alt="4GMs">
-        </div>
+          <span v-show="brandTooltipOpen" id="brand-version-tooltip" class="brand-version-tooltip" role="tooltip">
+            <strong>4GMs : v{{ currentPatchNotes.version }}</strong>
+            <span>Dernière mise à jour le {{ patchNotesShortDate }}</span>
+            <span>~ Thibaut Tourte</span>
+          </span>
+        </button>
 
         <nav class="desktop-nav" aria-label="Navigation principale">
           <button
@@ -490,8 +531,44 @@ onUnmounted(() => {
   <div v-if="updateAvailable" class="pwa-update-overlay" role="dialog" aria-modal="true" aria-labelledby="pwa-update-title">
     <article class="pwa-update-card">
       <h2 id="pwa-update-title">Mise à jour disponible</h2>
-      <p class="muted">Une nouvelle version de 4GMs est prête. La mise à jour recharge l’application en conservant tes données serveur.</p>
-      <button class="button button-primary" type="button" @click="applyPwaUpdate">Mettre à jour maintenant</button>
+      <p class="muted">Une nouvelle version de 4GMs est prête. La mise à jour va recharger l’application.</p>
+      <button class="button button-primary" type="button" @click="applyPwaUpdate">Mettre à jour</button>
+    </article>
+  </div>
+
+  <div v-if="patchNotesOpen && user" class="modal-overlay patch-notes-overlay" role="dialog" aria-modal="true" aria-labelledby="patch-notes-title">
+    <article class="modal-card patch-notes-card">
+      <div class="modal-heading">
+        <div>
+          <p class="eyebrow">4GMs v{{ currentPatchNotes.version }}</p>
+          <h2 id="patch-notes-title">Mise à jour effectuée</h2>
+        </div>
+        <button class="icon-button" type="button" aria-label="Fermer" @click="closePatchNotes"><X :size="20" /></button>
+      </div>
+      <p class="muted compact">Voici ce qui a changé dans cette version.</p>
+
+      <section v-if="currentPatchNotes.user.length" class="patch-notes-section">
+        <h3>Fonctionnalités / Expérience utilisateur</h3>
+        <ul>
+          <li v-for="item in currentPatchNotes.user" :key="`user-${item}`">{{ item }}</li>
+        </ul>
+      </section>
+
+      <section v-if="user.isAdmin && currentPatchNotes.admin.length" class="patch-notes-section patch-notes-admin">
+        <h3>Fonctionnalités / Expérience Admin</h3>
+        <ul>
+          <li v-for="item in currentPatchNotes.admin" :key="`admin-${item}`">{{ item }}</li>
+        </ul>
+      </section>
+
+      <section v-if="currentPatchNotes.technical.length" class="patch-notes-section">
+        <h3>Détails techniques</h3>
+        <ul>
+          <li v-for="item in currentPatchNotes.technical" :key="`technical-${item}`">{{ item }}</li>
+        </ul>
+      </section>
+
+      <button class="button button-primary button-block" type="button" @click="closePatchNotes">Continuer</button>
     </article>
   </div>
 </template>
