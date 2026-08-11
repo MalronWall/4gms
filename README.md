@@ -690,11 +690,17 @@ ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
 ```
 
-Pour Unraid, utiliser de préférence le tag exact de version, par exemple :
+Pour Unraid, utiliser de préférence le tag permanent `latest` :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.0
+ghcr.io/<propriétaire-github>/<repository>:latest
 ```
+
+Ainsi, le champ `Repository` du conteneur Unraid ne change jamais. Une mise à jour de l'image suffit pour récupérer la dernière version publiée.
+
+La version Docker est entièrement dérivée de `package.json`. Il n'est donc pas nécessaire de créer ou pousser un tag Git pour déclencher la publication. Pour une future version, il suffit de mettre à jour la version du projet puis de pousser `master`/`main` : GitHub Actions publiera automatiquement les tags `<version>`, `<major.minor>`, `<major>` et `latest`.
+
+Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la même version avant de publier.
 
 Le package GHCR doit être public pour un pull anonyme depuis Unraid. S'il reste privé, Unraid doit être configuré avec des identifiants GitHub disposant du droit de lecture des packages.
 
@@ -773,9 +779,10 @@ npm run check
 Sur chaque push `master` / `main` :
 
 1. lecture de la version dans `package.json`
-2. connexion à `ghcr.io` avec `GITHUB_TOKEN`
-3. build multi-stage du `Dockerfile`
-4. exécution indirecte de `npm run check` pendant le build Docker
-5. publication des tags `<version>`, `<major.minor>`, `<major>` et `latest`
+2. vérification du format de version et de son alignement avec `package-lock.json`
+3. connexion à `ghcr.io` avec `GITHUB_TOKEN`
+4. build multi-stage du `Dockerfile`
+5. exécution indirecte de `npm run check` pendant le build Docker
+6. publication automatique des tags `<version>`, `<major.minor>`, `<major>` et `latest`
 
-Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le workflow utilise la permission `packages: write`.
+Aucun tag Git n'est nécessaire pour publier une version. Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le workflow utilise la permission `packages: write`.

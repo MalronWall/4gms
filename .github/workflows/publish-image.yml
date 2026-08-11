@@ -23,11 +23,23 @@ jobs:
         with:
           node-version: 24
 
-      - name: Read package version
+      - name: Read and validate package version
         id: package
         shell: bash
         run: |
           VERSION="$(node -p "require('./package.json').version")"
+          LOCK_VERSION="$(node -p "require('./package-lock.json').version")"
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid package.json version: $VERSION" >&2
+            exit 1
+          fi
+
+          if [[ "$VERSION" != "$LOCK_VERSION" ]]; then
+            echo "package.json ($VERSION) and package-lock.json ($LOCK_VERSION) versions differ" >&2
+            exit 1
+          fi
+
           MAJOR="${VERSION%%.*}"
           REST="${VERSION#*.}"
           MINOR="${REST%%.*}"
