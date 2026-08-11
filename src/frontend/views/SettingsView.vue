@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { Bell, BellOff, CheckCircle2, ChevronDown, KeyRound, Palette, Save } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, KeyRound, Palette, Save } from 'lucide-vue-next'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS } from '../planningPreferences'
@@ -109,6 +109,30 @@ const toggleLocation = (locationId: number) => {
   openLocationIds.value = openLocationIds.value.has(locationId)
     ? new Set()
     : new Set([locationId])
+}
+
+// Move one establishment in the user-defined order shared by Settings and Planning.
+const moveLocation = async (locationId: number, direction: -1 | 1) => {
+  if (!settings.value) return
+  const current = [...settings.value.locations]
+  const index = current.findIndex(location => location.id === locationId)
+  const target = index + direction
+  if (index < 0 || target < 0 || target >= current.length) return
+  const selected = current[index]!
+  current[index] = current[target]!
+  current[target] = selected
+  settings.value.locations = current
+
+  try {
+    await apiRequest('/api/settings/location-order', {
+      method: 'PUT',
+      body: JSON.stringify({ locationOrder: current.map(location => location.id) })
+    })
+    window.dispatchEvent(new CustomEvent('4gms-locations-changed'))
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier l’ordre des établissements'
+    await loadSettings()
+  }
 }
 
 // Broadcast planning preferences immediately so the mounted planning page updates without a reload.
@@ -459,19 +483,16 @@ onUnmounted(() => {
 
         <div v-else class="settings-location-list compact-location-list">
           <section v-for="location in settings.locations" :key="location.id" class="settings-location-card collapsible-location-card" :class="{ 'settings-location-card-open': openLocationIds.has(location.id) }">
-            <button class="settings-location-summary" type="button" @click="toggleLocation(location.id)">
-              <span class="settings-location-summary-title">
-                <strong>{{ location.label }}</strong>
-              </span>
-              <span class="settings-location-summary-actions">
-                <span class="status-pill" :class="location.notificationsEnabled ? 'status-ok' : ''">
-                  <Bell v-if="location.notificationsEnabled" :size="14" />
-                  <BellOff v-else :size="14" />
-                  Notifications {{ location.notificationsEnabled ? 'ON' : 'OFF' }}
-                </span>
+            <div class="settings-location-summary">
+              <button class="settings-location-summary-main" type="button" @click="toggleLocation(location.id)">
+                <span class="settings-location-summary-title"><strong>{{ location.label }}</strong></span>
                 <ChevronDown class="location-chevron" :class="{ open: openLocationIds.has(location.id) }" :size="18" />
+              </button>
+              <span v-if="settings.locations.length >= 2" class="settings-location-order-actions" aria-label="Ordre de l’établissement">
+                <button class="icon-button" type="button" aria-label="Monter" :disabled="settings.locations[0]?.id === location.id" @click="moveLocation(location.id, -1)"><ArrowUp :size="16" /></button>
+                <button class="icon-button" type="button" aria-label="Descendre" :disabled="settings.locations[settings.locations.length - 1]?.id === location.id" @click="moveLocation(location.id, 1)"><ArrowDown :size="16" /></button>
               </span>
-            </button>
+            </div>
 
             <div v-if="openLocationIds.has(location.id)" class="settings-location-body">
               <p v-if="!location.verifiedAt" class="settings-prerequisite-warning">
@@ -518,7 +539,7 @@ onUnmounted(() => {
                 </div>
 
                 <div class="credential-disclosure">
-                  <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le détail d’une réservation avec ton propre accès 4escape.</p>
+                  <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le planning 4escape directement à la date d’un créneau avec ton propre accès.</p>
                   <p>Pour pouvoir se reconnecter en ton nom, la valeur originale de ton mot de passe 4escape doit pouvoir être retrouvée « telle quelle » après déchiffrement : elle est chiffrée au repos, mais elle ne peut pas être hashée comme un mot de passe 4GMs. Une personne ayant accès au serveur et à sa clé de chiffrement, notamment le développeur, pourrait donc techniquement la lire.</p>
                   <p>Si tu préfères, utilise sur 4escape un mot de passe dédié que tu n’emploies nulle part ailleurs.</p>
                   <p class="credential-humor">Si ça peut vous rassurer, le développeur est déjà administrateur sur la plupart de ces escapes donc il s'en fiche d'avoir les identifiants des gueux, c'est pour vous avant tout ! 😉</p>
@@ -577,7 +598,7 @@ onUnmounted(() => {
               <label class="toggle-row notification-detail-row">
                 <span>
                   <strong>Notification des alertes de la part d’autres GMs</strong>
-                  <small>Tu reçois les alertes si tu es sur le planning de cette journée GM, réservée ou non, de 1 h avant ta première game à 1 h après ta dernière. Une journée GM va de 06:00 à 06:00 et les trous entre deux games restent couverts.</small>
+                  <small>(Non obligatoire mais fortement conseillé pour aider) Tu reçois les alertes des autres GMs si tu es sur le planning de cette journée (partie réservée ou non), de 1 h avant ta première game à 1 h après ta dernière. Les trous entre deux games d'une même journée sont aussi concernés.</small>
                 </span>
                 <input
                   type="checkbox"
@@ -590,7 +611,7 @@ onUnmounted(() => {
               <label class="toggle-row notification-detail-row">
                 <span>
                   <strong>Notification car je suis responsable ou de soutien</strong>
-                  <small>Reçois aussi les alertes les jours choisis, même sans être sur le planning. Chaque jour sélectionné suit la même période 06:00 → 06:00.</small>
+                  <small>Reçois aussi les alertes les jours choisis, même sans être sur le planning.</small>
                 </span>
                 <input
                   type="checkbox"
@@ -650,7 +671,7 @@ onUnmounted(() => {
         <div>
           <p class="eyebrow">Affichage</p>
           <h2>Champs affichés</h2>
-          <p class="muted">Chaque case modifie immédiatement la vue montée dans Plannings.</p>
+          <p class="muted">La date, l’heure de début et la salle sont toujours affichées. Les options ci-dessous ajoutent les informations complémentaires.</p>
         </div>
 
         <div class="field-checkbox-grid">
@@ -664,11 +685,6 @@ onUnmounted(() => {
           </label>
         </div>
 
-        <div v-if="selectedFieldSet.has('bookingLink')" class="planning-link-helper">
-          <strong>Ouverture automatique du panneau 4escape</strong>
-          <span>Pour que 4escape clique automatiquement sur <code>.booking-[bookingId]</code> après le chargement du planning, installe une seule fois le helper navigateur.</span>
-          <a class="button button-secondary button-small" href="/4gms-4escape-helper.user.js" target="_blank" rel="noopener noreferrer">Installer le helper 4escape</a>
-        </div>
       </article>
 
       <article v-show="activeTab === 'preferences'" class="panel settings-panel">
@@ -731,9 +747,7 @@ onUnmounted(() => {
           </label>
         </div>
 
-        <p class="planning-autosave-status muted">
-          {{ savingPlanning ? 'Enregistrement…' : 'Les modifications sont enregistrées.' }}
-        </p>
+        <p v-if="savingPlanning" class="planning-autosave-status muted">Enregistrement…</p>
       </article>
     </template>
   </section>

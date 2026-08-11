@@ -10,7 +10,8 @@ import {
   listAdminUsers,
   listGmMembers,
   listLocations,
-  setLocationRegistrationCodeHash,
+  replaceUserLocationAffiliations,
+  setLocationRegistrationCode,
   setUserAdmin,
   startSessionImpersonation,
   updateLocationConnectionStatus,
@@ -18,6 +19,7 @@ import {
   userExists,
   type AppDatabase
 } from '../lib/database.js'
+import { encryptValue } from '../lib/encryption.js'
 import { hashSecret } from '../lib/password.js'
 import { validateRegistrationCode } from '../lib/validation.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
@@ -44,6 +46,7 @@ interface AdminProfileInput {
 
 interface AdminUserUpdateInput {
   isAdmin?: unknown
+  affiliationLocationIds?: unknown
   profiles?: unknown
 }
 
@@ -96,6 +99,27 @@ const validateUserProfiles = (database: AppDatabase, value: unknown) => {
 
     return { locationId, gmExternalId }
   })
+}
+
+// Normalize and validate the complete set of account affiliations before writing anything.
+const validateUserAffiliations = (database: AppDatabase, value: unknown) => {
+  if (!Array.isArray(value)) {
+    throw new Error('Affiliations utilisateur invalides')
+  }
+
+  const locationIds = value.map(rawLocationId => {
+    const locationId = typeof rawLocationId === 'number'
+      ? rawLocationId
+      : Number.parseInt(String(rawLocationId ?? ''), 10)
+
+    if (!Number.isInteger(locationId) || locationId <= 0 || !findLocationById(database, locationId)) {
+      throw new Error('Établissement invalide dans les affiliations utilisateur')
+    }
+
+    return locationId
+  })
+
+  return [...new Set(locationIds)]
 }
 
 // Register administrator-only location, account and security settings routes.
@@ -298,6 +322,9 @@ export const registerAdminRoutes = (
 
       const body = request.body as AdminUserUpdateInput
       const roleChange = typeof body.isAdmin === 'boolean' ? body.isAdmin : null
+      const affiliations = body.affiliationLocationIds === undefined
+        ? null
+        : validateUserAffiliations(database, body.affiliationLocationIds)
       const profiles = body.profiles === undefined ? null : validateUserProfiles(database, body.profiles)
 
       if (roleChange === false && userId === admin.id) {
@@ -313,6 +340,10 @@ export const registerAdminRoutes = (
       const transaction = database.transaction(() => {
         if (roleChange !== null) {
           setUserAdmin(database, userId, roleChange)
+        }
+
+        if (affiliations) {
+          replaceUserLocationAffiliations(database, userId, affiliations)
         }
 
         if (profiles) {
@@ -388,7 +419,12 @@ export const registerAdminRoutes = (
         })
       }
 
-      setLocationRegistrationCodeHash(database, locationId, await hashSecret(registrationCode))
+      setLocationRegistrationCode(
+        database,
+        locationId,
+        await hashSecret(registrationCode),
+        encryptValue(registrationCode, encryptionKey)
+      )
       logService.write('ok', 'admin', 'Code d’inscription d’un établissement remplacé', { locationId })
       realtimeService.publish({ type: 'locations-updated', locationId })
       return { success: true }

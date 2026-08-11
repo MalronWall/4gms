@@ -38,6 +38,7 @@ export interface AdminLocation {
   premiseCount: number
   gmCount: number
   hasRegistrationCode: boolean
+  registrationCode: string | null
   lastConnectionTestAt: string | null
   lastConnectionOk: boolean | null
   lastMembersSyncAt: string | null
@@ -98,6 +99,8 @@ export interface PlanningItem {
   playerCount: number | null
   teamCount: number | null
   customerName: string | null
+  phoneNumber?: string | null
+  customerEmail?: string | null
   paymentStatus: 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
   remainingDue: number | null
   amountPaid: number | null
@@ -117,15 +120,16 @@ export type PlanningField =
   | 'status'
   | 'players'
   | 'customer'
+  | 'phone'
+  | 'email'
   | 'payment'
   | 'bookingLink'
-  | 'reference'
-  | 'source'
 
 export interface UserPlanningPreferences {
   view: PlanningViewMode
   fields: PlanningField[]
   dayStartHour: 0 | 6
+  locationOrder: number[]
 }
 
 export interface SettingsLocation {
@@ -143,6 +147,27 @@ export interface SettingsLocation {
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'
+export type NotificationActionTarget = 'app' | 'close' | 'arrive'
+
+export interface NotificationActionTemplate {
+  label: string
+  target: NotificationActionTarget
+}
+
+export interface NotificationTemplate {
+  source: string
+  title: string
+  body: string
+  requireInteraction: boolean
+  clickTarget: NotificationActionTarget
+  actions: NotificationActionTemplate[]
+}
+
+export interface NotificationTemplates {
+  planningReservation: NotificationTemplate
+  gmAlert: NotificationTemplate
+  gmArrival: NotificationTemplate
+}
 
 export interface AppSettingsResponse {
   planning: UserPlanningPreferences
@@ -155,6 +180,7 @@ export interface AppSettingsResponse {
     planningSyncIntervalMinutes: number
     statsSyncIntervalMinutes: number
     syncIntervalSuggestions: number[]
+    notificationTemplates: NotificationTemplates
   }
 }
 
@@ -167,4 +193,15 @@ export interface AppLogEntry {
   category: string
   message: string
   details?: Record<string, string | number | boolean | null>
+}
+
+export type FeedbackStatus = 'pending' | 'todo' | 'done'
+
+export interface FeedbackEntry {
+  id: number
+  email: string
+  message: string
+  status: FeedbackStatus
+  createdAt: string
+  updatedAt: string
 }

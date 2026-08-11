@@ -105,12 +105,12 @@ describe('planning UI structure', () => {
     expect(settingsSource).toContain('4gms-affiliation-changed')
   })
 
-  it('moves synchronization controls to a dedicated wrapping Admin tab', () => {
+  it('moves synchronization controls to the Admin personalization tab', () => {
     const adminSource = readFrontendFile('src/frontend/views/AdminView.vue')
     const settingsSource = readFrontendFile('src/frontend/views/SettingsView.vue')
     const styles = readFrontendFile('src/frontend/styles.css')
 
-    expect(adminSource).toContain("activeAdminTab === 'sync'")
+    expect(adminSource).toContain("activeAdminTab === 'personalization'")
     expect(adminSource).toContain('Synchronisation automatique')
     expect(adminSource).toContain('/api/admin/settings/planning-sync')
     expect(adminSource).toContain('/api/admin/settings/stats-sync')
@@ -200,4 +200,18 @@ describe('v0.9 Stats and settings UX', () => {
     expect(statsView).toContain('Appliquer à toutes')
     expect(statsView).not.toContain('20 € par partie sont utilisés par défaut')
   })
+  it('offers reservation phone and email fields with direct contact links in every planning layout', () => {
+    const planningSource = readFrontendFile('src/frontend/views/PlanningView.vue')
+    const preferencesSource = readFrontendFile('src/frontend/planningPreferences.ts')
+    const styles = readFrontendFile('src/frontend/styles.css')
+
+    expect(preferencesSource).toContain("{ value: 'phone', label: 'Téléphone de la réservation' }")
+    expect(preferencesSource).toContain("{ value: 'email', label: 'Adresse mail de la réservation' }")
+    expect(planningSource).toContain("return `tel:${dialable || phoneNumber.trim()}`")
+    expect(planningSource).toContain("const getEmailHref = (email: string) => `mailto:${email.trim()}`")
+    expect(planningSource.match(/class="phone-link"/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(planningSource.match(/class="email-link"/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(styles).toContain('.email-link {')
+  })
+
 })

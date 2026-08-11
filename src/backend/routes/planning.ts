@@ -10,6 +10,7 @@ import {
   hasUserLocationAffiliation,
   listGmMembers,
   listLocations,
+  sortLocationsForUser,
   listPlanningCache,
   markUserLocationVerified,
   mergeGmMembers,
@@ -53,7 +54,7 @@ const parseLocationId = (value: string) => {
 
 // Administrators can access every configured escape; normal users only see code-unlocked affiliations.
 const userCanAccessLocation = (database: AppDatabase, user: { id: number; isAdmin: boolean; isFreshPreview?: boolean }, locationId: number) =>
-  !user.isFreshPreview && (user.isAdmin || hasUserLocationAffiliation(database, user.id, locationId))
+  user.isAdmin || user.isFreshPreview === true || hasUserLocationAffiliation(database, user.id, locationId)
 
 // Normalize credentials received only for the explicit affiliation check.
 const parseUserCredentials = (value: unknown) => {
@@ -86,16 +87,9 @@ const buildBookingLauncher = (input: {
   username: string
   password: string
   premiseId?: string
-  bookingId?: string | null
-  slotId?: string | null
   date: string
 }) => {
-  const target = input.bookingId
-    ? `&bookingId=${encodeURIComponent(input.bookingId)}#booking-${encodeURIComponent(input.bookingId)}`
-    : input.slotId
-      ? `&slotId=${encodeURIComponent(input.slotId)}#slot-${encodeURIComponent(input.slotId)}`
-      : ''
-  const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}${target}`
+  const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}`
   const premiseField = input.premiseId
     ? `<input type="hidden" name="premise" value="${escapeHtmlAttribute(input.premiseId)}">`
     : ''
@@ -105,7 +99,7 @@ const buildBookingLauncher = (input: {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ouverture de la réservation 4escape…</title>
+  <title>Ouverture du planning 4escape…</title>
   <style>body{font-family:system-ui,sans-serif;background:#0b0b0d;color:#f5f5f7;display:grid;place-items:center;min-height:100vh;margin:0}p{opacity:.78}</style>
 </head>
 <body>
@@ -139,8 +133,8 @@ export const registerPlanningRoutes = (
 
     return {
       planningSyncIntervalMinutes: getPlanningSyncInterval(database),
-      locations: listLocations(database)
-        .filter(location => userCanAccessLocation(database, user, location.id))
+      locations: sortLocationsForUser(database, user.id, listLocations(database)
+        .filter(location => userCanAccessLocation(database, user, location.id)))
         .map(location => ({
         id: location.id,
         label: location.label,
@@ -419,8 +413,6 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        bookingId: planningItem.bookingId,
-        slotId: planningItem.bookingId ? null : planningItem.id,
         date: planningItem.start.slice(0, 10)
       })
 
@@ -480,7 +472,7 @@ export const registerPlanningRoutes = (
       }
 
       if (!hasUserEscapeCredentials(database, user.id, locationId)) {
-        return reply.code(409).type('text/plain').send('Pour ouvrir une réservation en ton nom, reconnecte cet escape et coche « Sauvegarder mes identifiants ».')
+        return reply.code(409).type('text/plain').send('Pour ouvrir le planning 4escape à la date de cette réservation, reconnecte cet escape et coche « Sauvegarder mes identifiants ».')
       }
 
       const credentials = readUserEscapeCredentials(database, encryptionKey, user.id, locationId)
@@ -512,7 +504,6 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        bookingId,
         date: bookingItem.start.slice(0, 10)
       })
 
@@ -522,8 +513,8 @@ export const registerPlanningRoutes = (
         .type('text/html; charset=utf-8')
         .send(launcher)
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Impossible de charger la réservation'
-      logService.write('error', 'planning-booking', 'Échec de chargement d’une réservation 4escape', {
+      const message = error instanceof Error ? error.message : 'Impossible d’ouvrir le planning 4escape'
+      logService.write('error', 'planning-booking', 'Échec d’ouverture du planning 4escape depuis une réservation', {
         userId: user.id,
         message
       })

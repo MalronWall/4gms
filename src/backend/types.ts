@@ -85,6 +85,8 @@ export interface PlanningItem {
   playerCount: number | null
   teamCount: number | null
   customerName: string | null
+  phoneNumber?: string | null
+  customerEmail?: string | null
   paymentStatus: PlanningPaymentStatus
   remainingDue: number | null
   amountPaid: number | null
@@ -105,10 +107,10 @@ export type PlanningField =
   | 'status'
   | 'players'
   | 'customer'
+  | 'phone'
+  | 'email'
   | 'payment'
   | 'bookingLink'
-  | 'reference'
-  | 'source'
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'
@@ -117,6 +119,7 @@ export interface UserPlanningPreferences {
   view: PlanningViewMode
   fields: PlanningField[]
   dayStartHour: 0 | 6
+  locationOrder: number[]
 }
 
 export interface UserThemePreferences {

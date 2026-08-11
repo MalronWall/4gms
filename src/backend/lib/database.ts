@@ -190,6 +190,8 @@ export const createDatabase = (dataDir: string) => {
       player_count INTEGER,
       team_count INTEGER,
       customer_name TEXT,
+      phone_number TEXT,
+      customer_email TEXT,
       payment_status TEXT NOT NULL,
       remaining_due REAL,
       amount_paid REAL,
@@ -257,6 +259,7 @@ export const createDatabase = (dataDir: string) => {
       planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
       primary_color TEXT NOT NULL DEFAULT 'red',
       background_theme TEXT NOT NULL DEFAULT 'dark',
+      location_order_json TEXT NOT NULL DEFAULT '[]',
       updated_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
@@ -264,6 +267,9 @@ export const createDatabase = (dataDir: string) => {
     CREATE TABLE IF NOT EXISTS location_registration_codes (
       location_id INTEGER PRIMARY KEY,
       code_hash TEXT NOT NULL,
+      code_ciphertext TEXT,
+      code_iv TEXT,
+      code_tag TEXT,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
     );
@@ -308,6 +314,19 @@ export const createDatabase = (dataDir: string) => {
 
     CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id
       ON push_subscriptions(user_id);
+
+    CREATE TABLE IF NOT EXISTS user_feedback (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_feedback_status_created
+      ON user_feedback(status, created_at DESC);
   `)
 
   const userColumns = database.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>
@@ -346,6 +365,10 @@ export const createDatabase = (dataDir: string) => {
     database.exec("ALTER TABLE user_preferences ADD COLUMN background_theme TEXT NOT NULL DEFAULT 'dark'")
   }
 
+  if (!preferenceColumns.some(column => column.name === 'location_order_json')) {
+    database.exec("ALTER TABLE user_preferences ADD COLUMN location_order_json TEXT NOT NULL DEFAULT '[]'")
+  }
+
   const locationColumns = database.prepare('PRAGMA table_info(escape_locations)').all() as Array<{ name: string }>
   const locationMigrations = [
     ['last_planning_sync_at', 'TEXT'],
@@ -364,7 +387,9 @@ export const createDatabase = (dataDir: string) => {
   const planningCacheMigrations = [
     ['amount_paid', 'REAL'],
     ['amount_total', 'REAL'],
-    ['booking_id', 'TEXT']
+    ['booking_id', 'TEXT'],
+    ['phone_number', 'TEXT'],
+    ['customer_email', 'TEXT']
   ] as const
   const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
     !planningCacheColumns.some(existing => existing.name === column)
@@ -396,6 +421,19 @@ export const createDatabase = (dataDir: string) => {
   for (const [column, type] of notificationMigrations) {
     if (!notificationColumns.some(existing => existing.name === column)) {
       database.exec(`ALTER TABLE user_notification_preferences ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  const registrationCodeColumns = database.prepare('PRAGMA table_info(location_registration_codes)').all() as Array<{ name: string }>
+  const registrationCodeMigrations = [
+    ['code_ciphertext', 'TEXT'],
+    ['code_iv', 'TEXT'],
+    ['code_tag', 'TEXT']
+  ] as const
+
+  for (const [column, type] of registrationCodeMigrations) {
+    if (!registrationCodeColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE location_registration_codes ADD COLUMN ${column} ${type}`)
     }
   }
 
@@ -473,6 +511,17 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV5MigrationKey, 'done', new Date().toISOString())
   }
 
+  const statsSyncV6MigrationKey = 'migration_stats_sync_v6'
+  const statsSyncV6Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV6MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV6Migration) {
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV6MigrationKey, 'done', new Date().toISOString())
+  }
+
   const bookingLinkMigrationKey = 'migration_booking_link_default_v1'
   const bookingLinkMigration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(bookingLinkMigrationKey) as { value: string } | undefined
 
@@ -508,6 +557,41 @@ export const createDatabase = (dataDir: string) => {
 
   return database
 }
+
+export type FeedbackStatus = 'pending' | 'todo' | 'done'
+
+export interface FeedbackEntry {
+  id: number
+  email: string
+  message: string
+  status: FeedbackStatus
+  createdAt: string
+  updatedAt: string
+}
+
+// Store one user feedback message for administrator review.
+export const createUserFeedback = (database: AppDatabase, userId: number, message: string) => {
+  const now = new Date().toISOString()
+  const result = database.prepare('INSERT INTO user_feedback (user_id, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(userId, message, 'pending', now, now)
+  return Number(result.lastInsertRowid)
+}
+
+// List all feedback newest first with the sender email.
+export const listFeedback = (database: AppDatabase): FeedbackEntry[] => database.prepare(`
+  SELECT feedback.id, users.email, feedback.message, feedback.status, feedback.created_at AS createdAt, feedback.updated_at AS updatedAt
+  FROM user_feedback feedback
+  INNER JOIN users ON users.id = feedback.user_id
+  ORDER BY feedback.created_at DESC, feedback.id DESC
+`).all().map(row => row as FeedbackEntry)
+
+// Change the triage state of one feedback entry.
+export const setFeedbackStatus = (database: AppDatabase, id: number, status: FeedbackStatus) => {
+  database.prepare('UPDATE user_feedback SET status = ?, updated_at = ? WHERE id = ?').run(status, new Date().toISOString(), id)
+  return listFeedback(database).find(entry => entry.id === id) ?? null
+}
+
+// Remove one feedback entry permanently.
+export const deleteFeedback = (database: AppDatabase, id: number) => database.prepare('DELETE FROM user_feedback WHERE id = ?').run(id).changes > 0
 
 // Count registered users to determine whether initial setup is required.
 export const countUsers = (database: AppDatabase) => {
@@ -656,16 +740,40 @@ export const setSetting = (database: AppDatabase, key: string, value: string) =>
   `).run(key, value, new Date().toISOString())
 }
 
-// Store the registration-code hash dedicated to one configured escape.
-export const setLocationRegistrationCodeHash = (database: AppDatabase, locationId: number, codeHash: string) => {
+// Store the registration-code hash and encrypted display value dedicated to one configured escape.
+export const setLocationRegistrationCode = (
+  database: AppDatabase,
+  locationId: number,
+  codeHash: string,
+  encryptedCode: { ciphertext: string; iv: string; tag: string }
+) => {
   database.prepare(`
-    INSERT INTO location_registration_codes (location_id, code_hash, updated_at)
-    VALUES (?, ?, ?)
+    INSERT INTO location_registration_codes (location_id, code_hash, code_ciphertext, code_iv, code_tag, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(location_id) DO UPDATE SET
       code_hash = excluded.code_hash,
+      code_ciphertext = excluded.code_ciphertext,
+      code_iv = excluded.code_iv,
+      code_tag = excluded.code_tag,
       updated_at = excluded.updated_at
-  `).run(locationId, codeHash, new Date().toISOString())
+  `).run(
+    locationId,
+    codeHash,
+    encryptedCode.ciphertext,
+    encryptedCode.iv,
+    encryptedCode.tag,
+    new Date().toISOString()
+  )
 }
+
+// Read the encrypted registration code so an administrator can redisplay the single active value.
+export const getEncryptedLocationRegistrationCode = (database: AppDatabase, locationId: number) => database
+  .prepare(`
+    SELECT code_ciphertext AS ciphertext, code_iv AS iv, code_tag AS tag
+    FROM location_registration_codes
+    WHERE location_id = ?
+  `)
+  .get(locationId) as { ciphertext: string | null; iv: string | null; tag: string | null } | undefined
 
 // List configured escape registration hashes for secure code resolution.
 export const listLocationRegistrationCodeHashes = (database: AppDatabase) => database
@@ -687,6 +795,20 @@ export const addUserLocationAffiliation = (database: AppDatabase, userId: number
     INSERT OR IGNORE INTO user_location_affiliations (user_id, location_id, created_at)
     VALUES (?, ?, ?)
   `).run(userId, locationId, new Date().toISOString())
+}
+
+// Replace the establishments affiliated with one local account without altering unrelated user preferences.
+export const replaceUserLocationAffiliations = (database: AppDatabase, userId: number, locationIds: number[]) => {
+  database.prepare('DELETE FROM user_location_affiliations WHERE user_id = ?').run(userId)
+  const insert = database.prepare(`
+    INSERT INTO user_location_affiliations (user_id, location_id, created_at)
+    VALUES (?, ?, ?)
+  `)
+  const now = new Date().toISOString()
+
+  for (const locationId of [...new Set(locationIds)]) {
+    insert.run(userId, locationId, now)
+  }
 }
 
 // Test whether a normal account has unlocked one escape through its dedicated code.
@@ -1120,10 +1242,10 @@ const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
   'status',
   'players',
   'customer',
+  'phone',
+  'email',
   'payment',
-  'bookingLink',
-  'reference',
-  'source'
+  'bookingLink'
 ])
 
 interface PlanningCacheRow {
@@ -1138,6 +1260,8 @@ interface PlanningCacheRow {
   player_count: number | null
   team_count: number | null
   customer_name: string | null
+  phone_number: string | null
+  customer_email: string | null
   payment_status: PlanningItem['paymentStatus']
   remaining_due: number | null
   amount_paid: number | null
@@ -1172,6 +1296,8 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     playerCount: row.player_count,
     teamCount: row.team_count,
     customerName: row.customer_name,
+    phoneNumber: row.phone_number,
+    customerEmail: row.customer_email,
     paymentStatus: row.payment_status,
     remainingDue: row.remaining_due,
     amountPaid: row.amount_paid,
@@ -1197,6 +1323,8 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       player_count,
       team_count,
       customer_name,
+      phone_number,
+      customer_email,
       payment_status,
       remaining_due,
       amount_paid,
@@ -1235,6 +1363,8 @@ export const replacePlanningCache = (
         player_count,
         team_count,
         customer_name,
+        phone_number,
+        customer_email,
         payment_status,
         remaining_due,
         amount_paid,
@@ -1243,7 +1373,7 @@ export const replacePlanningCache = (
         booking_reference,
         booking_source,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1260,6 +1390,8 @@ export const replacePlanningCache = (
         item.playerCount,
         item.teamCount,
         item.customerName,
+        item.phoneNumber ?? null,
+        item.customerEmail ?? null,
         item.paymentStatus,
         item.remainingDue,
         item.amountPaid,
@@ -1480,13 +1612,13 @@ export const listLocationNotificationPreferences = (database: AppDatabase, locat
 // Read planning display preferences with safe defaults for users created before this feature.
 export const getUserPlanningPreferences = (database: AppDatabase, userId: number): UserPlanningPreferences => {
   const row = database.prepare(`
-    SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour
+    SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour, location_order_json AS locationOrderJson
     FROM user_preferences
     WHERE user_id = ?
-  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number } | undefined
+  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number; locationOrderJson: string } | undefined
 
   if (!row) {
-    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6 }
+    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6, locationOrder: [] }
   }
 
   let fields = [...DEFAULT_PLANNING_FIELDS]
@@ -1506,15 +1638,24 @@ export const getUserPlanningPreferences = (database: AppDatabase, userId: number
     : 'cards'
 
   const dayStartHour = row.planningDayStartHour === 0 ? 0 : 6
+  let locationOrder: number[] = []
 
-  return { view, fields: fields.length > 0 ? fields : [...DEFAULT_PLANNING_FIELDS], dayStartHour }
+  try {
+    const parsed = JSON.parse(row.locationOrderJson) as unknown
+    if (Array.isArray(parsed)) locationOrder = parsed.filter((value): value is number => Number.isInteger(value) && value > 0)
+  } catch {
+    locationOrder = []
+  }
+
+  fields = [...new Set<PlanningField>(['date', 'start', 'room', ...fields])]
+  return { view, fields, dayStartHour, locationOrder }
 }
 
 // Persist a user's planning view and visible field selection.
 export const setUserPlanningPreferences = (
   database: AppDatabase,
   userId: number,
-  preferences: UserPlanningPreferences
+  preferences: Pick<UserPlanningPreferences, 'view' | 'fields' | 'dayStartHour'>
 ) => {
   database.prepare(`
     INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, updated_at)
@@ -1527,6 +1668,25 @@ export const setUserPlanningPreferences = (
   `).run(userId, preferences.view, JSON.stringify(preferences.fields), preferences.dayStartHour, new Date().toISOString())
 }
 
+
+// Persist the preferred order of establishments for this user.
+export const setUserLocationOrder = (database: AppDatabase, userId: number, locationOrder: number[]) => {
+  const existing = getUserPlanningPreferences(database, userId)
+  database.prepare(`
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, background_theme, location_order_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      location_order_json = excluded.location_order_json,
+      updated_at = excluded.updated_at
+  `).run(userId, existing.view, JSON.stringify(existing.fields), existing.dayStartHour, getUserPrimaryColor(database, userId), getUserThemeBackground(database, userId), JSON.stringify(locationOrder), new Date().toISOString())
+}
+
+// Sort locations according to the user's saved order while keeping new establishments at the end.
+export const sortLocationsForUser = <T extends { id: number }>(database: AppDatabase, userId: number, locations: T[]) => {
+  const order = getUserPlanningPreferences(database, userId).locationOrder
+  const rank = new Map(order.map((id, index) => [id, index]))
+  return [...locations].sort((left, right) => (rank.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.id) ?? Number.MAX_SAFE_INTEGER) || left.id - right.id)
+}
 
 
 const THEME_BACKGROUNDS = new Set<ThemeBackground>(['dark', 'gray', 'light'])

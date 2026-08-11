@@ -16,6 +16,8 @@ import {
   listUserNotificationPreferences,
   setUserNotificationOptions,
   setUserPlanningPreferences,
+  setUserLocationOrder,
+  sortLocationsForUser,
   setUserPrimaryColor,
   setUserThemeBackground,
   type AppDatabase
@@ -31,6 +33,7 @@ import {
 import { getStatsSyncInterval, setStatsSyncInterval } from '../services/statsSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
+import { getNotificationTemplates, setNotificationTemplates } from '../services/notificationSettings.js'
 
 const ALLOWED_VIEWS = new Set<PlanningViewMode>(['cards', 'table', 'timeline'])
 const ALLOWED_FIELDS = new Set<PlanningField>([
@@ -41,10 +44,10 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'status',
   'players',
   'customer',
+  'phone',
+  'email',
   'payment',
-  'bookingLink',
-  'reference',
-  'source'
+  'bookingLink'
 ])
 
 interface LocationIdParams {
@@ -61,9 +64,10 @@ const parsePlanningPreferences = (value: unknown) => {
   const view = typeof record.view === 'string' && ALLOWED_VIEWS.has(record.view as PlanningViewMode)
     ? record.view as PlanningViewMode
     : null
-  const fields = Array.isArray(record.fields)
+  const optionalFields = Array.isArray(record.fields)
     ? [...new Set(record.fields.filter((field): field is PlanningField => typeof field === 'string' && ALLOWED_FIELDS.has(field as PlanningField)))]
     : null
+  const fields = optionalFields ? [...new Set<PlanningField>(['date', 'start', 'room', ...optionalFields])] : null
 
   const dayStartHour: 0 | 6 | null = record.dayStartHour === 0 ? 0 : record.dayStartHour === 6 ? 6 : null
 
@@ -103,9 +107,8 @@ export const registerSettingsRoutes = (
         .map(preference => [preference.locationId, preference])
     )
     const affiliationIds = new Set(listUserLocationAffiliationIds(database, user.id))
-    const visibleLocations = user.isFreshPreview
-      ? []
-      : listLocations(database).filter(location => user.isAdmin || affiliationIds.has(location.id))
+    const visibleLocations = sortLocationsForUser(database, user.id, listLocations(database)
+      .filter(location => user.isAdmin || user.isFreshPreview || affiliationIds.has(location.id)))
 
     return {
       planning: getUserPlanningPreferences(database, user.id),
@@ -129,7 +132,8 @@ export const registerSettingsRoutes = (
         ? {
             planningSyncIntervalMinutes: getPlanningSyncInterval(database),
             statsSyncIntervalMinutes: getStatsSyncInterval(database),
-            syncIntervalSuggestions: PLANNING_SYNC_INTERVAL_SUGGESTIONS
+            syncIntervalSuggestions: PLANNING_SYNC_INTERVAL_SUGGESTIONS,
+            notificationTemplates: getNotificationTemplates(database)
           }
         : null
     }
@@ -305,6 +309,19 @@ export const registerSettingsRoutes = (
     }
   })
 
+  app.put('/api/settings/location-order', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+    if (!user) return
+
+    const body = request.body as { locationOrder?: unknown }
+    if (!Array.isArray(body.locationOrder)) return reply.code(400).send({ message: 'Ordre des établissements invalide' })
+    const allowed = new Set(listLocations(database).filter(location => user.isAdmin || user.isFreshPreview || hasUserLocationAffiliation(database, user.id, location.id)).map(location => location.id))
+    const locationOrder = [...new Set(body.locationOrder.filter((id): id is number => Number.isInteger(id) && allowed.has(id as number)))]
+    setUserLocationOrder(database, user.id, locationOrder)
+    realtimeService.publish({ type: 'settings-updated', userId: user.id })
+    return { success: true, locationOrder }
+  })
+
   app.put('/api/admin/settings/planning-sync', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) {
       return
@@ -336,6 +353,22 @@ export const registerSettingsRoutes = (
       return { success: true, intervalMinutes }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Intervalle invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put('/api/admin/settings/notifications', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const templates = setNotificationTemplates(database, request.body)
+      logService.write('ok', 'settings', 'Personnalisation des notifications modifiée')
+      realtimeService.publish({ type: 'settings-updated' })
+      return { success: true, notificationTemplates: templates }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Personnalisation des notifications invalide'
       return reply.code(400).send({ message })
     }
   })

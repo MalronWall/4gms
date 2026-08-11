@@ -544,25 +544,91 @@ const extractCanonicalBookedTimestamp = (
     || normalizePlanningTimestamp(fallback, timezone)
 }
 
-// Extract small Cloudinary image URLs embedded in planning payload strings while ignoring avatar initials.
+// Extract reservation image URLs from HTML and structured planning metadata while ignoring avatars and room artwork.
 const extractIconUrls = (event: UnknownRecord) => {
   const urls = new Set<string>()
   const visited = new Set<unknown>()
+  const mediaKeyPattern = /(?:^|_)(?:photo|photos|image|images|picture|pictures|media|medias|attachment|attachments|thumbnail|thumbnails)(?:$|_)/
+  const excludedContextKeys = new Set(['avatar', 'avatars', 'logo', 'logos', 'room', 'rooms', 'premise', 'premises', 'member', 'members', 'gamemaster', 'gamemasters', 'game_master', 'game_masters'])
 
-  const walk = (value: unknown, depth = 0) => {
-    if (value === null || value === undefined || depth > 5) {
+  // Normalize object keys so camelCase, snake_case and kebab-case metadata are treated consistently.
+  const normalizeKey = (value: string) => value
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .toLowerCase()
+
+  // Keep only remote HTTP images because data URLs are used by 4escape for generated avatars.
+  const addUrl = (value: string) => {
+    const url = value.replace(/&amp;/g, '&').trim()
+
+    if (/^https?:\/\//i.test(url)) {
+      urls.add(url)
+    }
+  }
+
+  // Convert 4escape bookingIcons public IDs into the exact Cloudinary URLs used by its planning UI.
+  const addBookingIcons = (value: unknown) => {
+    if (!Array.isArray(value)) {
+      return
+    }
+
+    for (const icon of value) {
+      if (typeof icon !== 'string') {
+        continue
+      }
+
+      const publicId = icon.trim()
+
+      if (!publicId || /^[A-Z0-9_]+$/.test(publicId)) {
+        continue
+      }
+
+      if (/^https?:\/\//i.test(publicId)) {
+        addUrl(publicId)
+        continue
+      }
+
+      urls.add(`https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/${publicId}`)
+    }
+  }
+
+  addBookingIcons(event.bookingIcons)
+  addBookingIcons(event.booking_icons)
+
+  // Read the final DOM-like HTML fragments returned by some planning payload variants.
+  const readHtmlImages = (html: string) => {
+    if (!html.includes('<img')) {
+      return
+    }
+
+    const $ = cheerio.load(html)
+
+    $('img').each((_, element) => {
+      const classes = new Set(($(element).attr('class') || '').split(/\s+/).filter(Boolean))
+
+      if (classes.has('avatar')) {
+        return
+      }
+
+      addUrl($(element).attr('src') || '')
+    })
+  }
+
+  // Walk unknown planning structures and keep only values that are actually image-shaped metadata.
+  const walk = (value: unknown, context: string[] = [], mediaContext = false, depth = 0) => {
+    if (value === null || value === undefined || depth > 8) {
       return
     }
 
     if (typeof value === 'string') {
-      if (!value.includes('<img') || value.includes('avatar--initials') || /<img[^>]+\bname\s*=/.test(value)) {
-        return
-      }
+      readHtmlImages(value)
 
-      const matches = value.match(/https:\/\/res\.cloudinary\.com\/[^"'<>\s]+/g) ?? []
+      const normalizedContext = context.map(normalizeKey)
+      const hasExcludedContext = normalizedContext.some(key => excludedContextKeys.has(key))
+      const isForescapeCloudinaryUrl = /^https?:\/\/res\.cloudinary\.com\/forescape\/image\/upload\//i.test(value.trim())
 
-      for (const url of matches) {
-        urls.add(url.replace(/&amp;/g, '&'))
+      if (!hasExcludedContext && (mediaContext || isForescapeCloudinaryUrl)) {
+        addUrl(value)
       }
       return
     }
@@ -575,13 +641,28 @@ const extractIconUrls = (event: UnknownRecord) => {
 
     if (Array.isArray(value)) {
       for (const item of value) {
-        walk(item, depth + 1)
+        walk(item, context, mediaContext, depth + 1)
       }
       return
     }
 
-    for (const nested of Object.values(value as UnknownRecord)) {
-      walk(nested, depth + 1)
+    const record = value as UnknownRecord
+    const recordClasses = new Set(getClassName(record).split(/\s+/).filter(Boolean))
+
+    if (recordClasses.has('avatar')) {
+      return
+    }
+
+    for (const [key, nested] of Object.entries(record)) {
+      const normalizedKey = normalizeKey(key)
+
+      if (normalizedKey === 'avatar' || normalizedKey === 'avatars') {
+        continue
+      }
+
+      const keyIsMedia = mediaKeyPattern.test(`_${normalizedKey}_`)
+        || mediaContext && (normalizedKey === 'src' || normalizedKey === 'url')
+      walk(nested, [...context, normalizedKey], mediaContext || keyIsMedia, depth + 1)
     }
   }
 
@@ -671,6 +752,146 @@ const extractCustomerName = (event: UnknownRecord, isBooked: boolean) => {
 
   const title = getString(event, 'title')
   return title ? title.split('\n')[0]?.trim() || null : null
+}
+
+// Extract a reservation phone from scalar, contact-object and HTML representations used by 4escape.
+const extractPhoneNumber = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) {
+    return null
+  }
+
+  const booking = getRecord(event, 'booking')
+  const customer = booking ? getRecord(booking, 'customer') : null
+  const user = customer ? getRecord(customer, 'user') : null
+  const directPhone = user
+    ? getString(user, 'phone_mobile')
+      || getString(user, 'phoneMobile')
+      || getString(user, 'mobile')
+      || getString(user, 'phone')
+    : null
+
+  if (directPhone?.trim()) {
+    return directPhone.trim()
+  }
+
+  const visited = new Set<unknown>()
+
+  // Normalize metadata keys before checking whether they describe a phone value.
+  const normalizeKey = (value: string) => value
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .toLowerCase()
+
+  // Recognize the common phone field names without matching unrelated words such as "hotel".
+  const isPhoneKey = (value: string) => {
+    const compact = normalizeKey(value).replace(/_/g, '')
+    return ['phone', 'phonenumber', 'telephone', 'tel', 'mobile', 'mobilephone', 'phonemobile', 'gsm', 'cellphone'].includes(compact)
+  }
+
+  // Keep a plausible dialable value while preserving the source formatting for display.
+  const normalizeCandidate = (value: string | number) => {
+    const candidate = String(value).replace(/\s+/g, ' ').trim()
+    const digitCount = (candidate.match(/\d/g) || []).length
+    return digitCount >= 6 && digitCount <= 18 && candidate.length <= 50 ? candidate : null
+  }
+
+  // Extract a phone embedded in modal/title HTML or a labeled plain-text fragment.
+  const extractFromText = (value: string) => {
+    if (/tel:/i.test(value) || /<[^>]+>/.test(value)) {
+      const $ = cheerio.load(value)
+      const href = $('a[href^="tel:"]').first().attr('href')
+
+      if (href) {
+        const candidate = normalizeCandidate(decodeURIComponent(href.replace(/^tel:/i, '')))
+
+        if (candidate) {
+          return candidate
+        }
+      }
+
+      const inputValue = $('input[name*="phone" i], input[name*="tel" i], input[name*="mobile" i]').first().attr('value')
+
+      if (inputValue) {
+        const candidate = normalizeCandidate(inputValue)
+
+        if (candidate) {
+          return candidate
+        }
+      }
+    }
+
+    const labelMatch = value.match(/(?:t[ée]l(?:[ée]phone)?|telephone|phone|mobile|gsm)\s*[:=-]\s*([+()0-9][+()0-9 .\/-]{5,40})/i)
+    return labelMatch?.[1] ? normalizeCandidate(labelMatch[1]) : null
+  }
+
+  // Recursively inspect the booking payload, including typed contact objects such as { type: 'mobile', value: '...' }.
+  const walk = (value: unknown, insidePhoneField = false, depth = 0): string | null => {
+    if (value === null || value === undefined || depth > 8) {
+      return null
+    }
+
+    if (typeof value === 'string') {
+      return insidePhoneField ? normalizeCandidate(value) : extractFromText(value)
+    }
+
+    if (typeof value === 'number') {
+      return insidePhoneField ? normalizeCandidate(value) : null
+    }
+
+    if (typeof value !== 'object' || visited.has(value)) {
+      return null
+    }
+
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const match = walk(item, insidePhoneField, depth + 1)
+
+        if (match) {
+          return match
+        }
+      }
+
+      return null
+    }
+
+    const record = value as UnknownRecord
+    const descriptor = ['type', 'kind', 'label', 'name']
+      .map(key => typeof record[key] === 'string' ? String(record[key]) : '')
+      .find(candidate => isPhoneKey(candidate))
+    const typedPhoneRecord = Boolean(descriptor)
+
+    for (const [key, nested] of Object.entries(record)) {
+      const phoneField = isPhoneKey(key) || typedPhoneRecord && ['value', 'number', 'content', 'text'].includes(normalizeKey(key))
+      const match = walk(nested, insidePhoneField || phoneField, depth + 1)
+
+      if (match) {
+        return match
+      }
+    }
+
+    return null
+  }
+
+  return walk(event)
+}
+
+// Extract the reservation email exposed by 4escape under booking.customer.user.
+const extractCustomerEmail = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) {
+    return null
+  }
+
+  const booking = getRecord(event, 'booking')
+  const customer = booking ? getRecord(booking, 'customer') : null
+  const user = customer ? getRecord(customer, 'user') : null
+  const directEmail = user ? getString(user, 'email') : null
+  const fallback = getString(event, 'customerEmail')
+    || (booking ? getString(booking, 'customerEmail') : null)
+
+  const email = (directEmail || fallback || '').trim()
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null
 }
 
 // Extract the player count from known 4escape event shapes.
@@ -906,6 +1127,14 @@ const collectBookedSlotIdsByBooking = (events: UnknownRecord[]) => {
   return bookedSlotIds
 }
 
+// Merge additive reservation metadata found across several 4escape representations of the same cached session.
+const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningItem): PlanningItem => ({
+  ...primary,
+  phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
+  customerEmail: primary.customerEmail || secondary.customerEmail || null,
+  iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])]
+})
+
 // Rank normalized representations by the information that makes one physical session authoritative.
 const getPlanningItemRichness = (item: PlanningItem) => (
   (item.isBooked ? 100 : 0)
@@ -913,6 +1142,9 @@ const getPlanningItemRichness = (item: PlanningItem) => (
   + (item.customerName ? 20 : 0)
   + (item.amountTotal !== null ? 10 : 0)
   + (item.playerCount !== null && item.playerCount > 0 ? 5 : 0)
+  + (item.phoneNumber ? 3 : 0)
+  + (item.customerEmail ? 3 : 0)
+  + ((item.iconUrls?.length ?? 0) * 2)
   + item.gmExternalIds.length
 )
 
@@ -1001,6 +1233,8 @@ export const normalizePlanningSnapshotItems = (
       playerCount: extractPlayerCount(rawEvent),
       teamCount: extractTeamCount(rawEvent),
       customerName: extractCustomerName(rawEvent, isBooked),
+      phoneNumber: extractPhoneNumber(rawEvent, isBooked),
+      customerEmail: extractCustomerEmail(rawEvent, isBooked),
       paymentStatus: extractPaymentStatus(rawEvent, isBooked, remainingDue),
       remainingDue,
       amountPaid,
@@ -1011,12 +1245,18 @@ export const normalizePlanningSnapshotItems = (
       iconUrls: extractIconUrls(rawEvent)
     }
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
+    const existing = items.get(cacheKey)
     const existingScore = itemScores.get(cacheKey)
 
-    if (existingScore === undefined || score > existingScore) {
+    if (!existing || existingScore === undefined) {
       items.set(cacheKey, item)
       itemScores.set(cacheKey, score)
+      continue
     }
+
+    const itemWins = score > existingScore
+    items.set(cacheKey, mergePlanningItemMetadata(itemWins ? item : existing, itemWins ? existing : item))
+    itemScores.set(cacheKey, Math.max(score, existingScore))
   }
 
   const physicalSessions = new Map<string, PlanningItem>()
@@ -1099,9 +1339,13 @@ export const mergeNormalizedPlanningItems = (groups: PlanningItem[][]) => {
     for (const item of group) {
       const existing = itemsByCacheKey.get(item.cacheKey)
 
-      if (!existing || getPlanningItemRichness(item) > getPlanningItemRichness(existing)) {
+      if (!existing) {
         itemsByCacheKey.set(item.cacheKey, item)
+        continue
       }
+
+      const itemWins = getPlanningItemRichness(item) > getPlanningItemRichness(existing)
+      itemsByCacheKey.set(item.cacheKey, mergePlanningItemMetadata(itemWins ? item : existing, itemWins ? existing : item))
     }
   }
 

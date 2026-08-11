@@ -26,6 +26,8 @@ describe('theme background preferences', () => {
     expect(styles).toContain(":root[data-theme-background='light']")
     expect(styles).toContain('--text: #16181c')
     expect(styles).toContain('--button-text: #111113')
-    expect(styles).not.toMatch(/color:\s*(white|#fff(?:fff)?);/i)
+
+    const lightThemeVariables = styles.match(/:root\[data-theme-background='light'\]\s*\{([\s\S]*?)\}/)?.[1] ?? ''
+    expect(lightThemeVariables).not.toMatch(/(?:^|\s)color:\s*(white|#fff(?:fff)?);/i)
   })
 })

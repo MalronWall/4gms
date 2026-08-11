@@ -49,7 +49,7 @@ describe('4escape booked-session canonicalization', () => {
     })
   })
 
-  it('extracts non-avatar Cloudinary icon URLs when present in an event payload', () => {
+  it('extracts every reservation image while ignoring only images carrying the avatar class', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [{
         start: '2026-08-05 00:15:00',
@@ -58,13 +58,55 @@ describe('4escape booked-session canonicalization', () => {
         booking: {
           _id: 'booking-icon',
           game_master: ['gm-icon'],
-          note: '<img src="https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b" alt="" width="16px" height="16px">'
+          note: '<i class="icon icon--photo fas fa-camera-alt"></i><img src="https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z" alt="" width="16px" height="16px"><img src="https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b" alt="" width="16px" height="16px"><img class="avatar avatar--initials text-right" width="16" height="16" src="data:image/png;base64,avatar" alt="Tom CHATELAIN">'
         }
       }]
     }, new Map())
 
     expect(items[0]?.iconUrls).toEqual([
+      'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
       'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'
     ])
   })
+  it('keeps reservation images when another representation of the same booking is otherwise richer', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          id: 'event-images',
+          start: '2026-08-05 18:00:00',
+          roomId: 'room-merge',
+          slotId: 'slot-merge',
+          className: 'booked-event booking-booking-merge gamemaster-gm-merge',
+          slot: { _id: 'slot-merge', game_master: ['gm-merge'] },
+          booking: {
+            _id: 'booking-merge',
+            game_master: ['gm-merge'],
+            note: '<img src="https://res.cloudinary.com/forescape/image/upload/photo-merge" alt="">'
+          }
+        },
+        {
+          id: 'event-details',
+          start: '2026-08-05 18:00:00',
+          roomId: 'room-merge',
+          slotId: 'slot-merge',
+          customerName: 'Client plus riche',
+          nbPlayers: 4,
+          className: 'booked-event booking-booking-merge gamemaster-gm-merge',
+          slot: { _id: 'slot-merge', game_master: ['gm-merge'] },
+          booking: {
+            _id: 'booking-merge',
+            game_master: ['gm-merge']
+          }
+        }
+      ]
+    }, new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      customerName: 'Client plus riche',
+      playerCount: 4,
+      iconUrls: ['https://res.cloudinary.com/forescape/image/upload/photo-merge']
+    })
+  })
+
 })

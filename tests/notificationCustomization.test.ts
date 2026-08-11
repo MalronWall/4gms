@@ -1,0 +1,124 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { createDatabase } from '../src/backend/lib/database.js'
+import {
+  DEFAULT_NOTIFICATION_TEMPLATES,
+  getNotificationTemplates,
+  renderNotificationText,
+  setNotificationTemplates
+} from '../src/backend/services/notificationSettings.js'
+
+describe('administrator notification customization', () => {
+  it('persists editable templates, action behaviors and administrator line breaks', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-customization-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      expect(getNotificationTemplates(database)).toEqual(DEFAULT_NOTIFICATION_TEMPLATES)
+
+      const saved = setNotificationTemplates(database, {
+        planningReservation: {
+          source: '4GMs',
+          title: '{etablissement} · {statut}',
+          body: '{heure} · {salle} · {client}',
+          requireInteraction: false,
+          actions: [
+            { label: '4GMs', target: 'app' },
+            { label: 'Fermer', target: 'close' }
+          ]
+        },
+        gmAlert: {
+          source: '{gm}',
+          title: '{type}',
+          body: '{etablissement} · {salle}\n\n{message}',
+          requireInteraction: true,
+          actions: [{ label: "J'arrive", target: 'arrive' }]
+        },
+        gmArrival: {
+          source: '{gm}',
+          title: "J'arrive",
+          body: '{etablissement} · {salle} · {type}',
+          requireInteraction: false,
+          actions: [{ label: 'Fermer', target: 'close' }]
+        }
+      })
+
+      expect(getNotificationTemplates(database)).toEqual(saved)
+      expect(renderNotificationText('{heure} · {salle} · {client}', {
+        heure: '18:30',
+        salle: 'Salle A',
+        client: ''
+      })).toBe('18:30 · Salle A')
+      expect(renderNotificationText('Ligne 1\n\n{message}', {
+        message: 'Ligne 2'
+      })).toBe('Ligne 1\n\nLigne 2')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps legacy templates compatible and supplies the new arrival template automatically', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-legacy-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const saved = setNotificationTemplates(database, {
+        planningReservation: {
+          ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+          actions: [{ label: 'Ancien planning', target: 'planning' }]
+        },
+        gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert
+      })
+
+      expect(saved.planningReservation.actions).toEqual([{ label: 'Ancien planning', target: 'app' }])
+      expect(saved.gmArrival).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.gmArrival)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects unknown placeholders, recursive arrival replies and more than two notification actions', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-validation-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      expect(() => setNotificationTemplates(database, {
+        planningReservation: {
+          ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+          title: '{unknown}'
+        },
+        gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
+        gmArrival: DEFAULT_NOTIFICATION_TEMPLATES.gmArrival
+      })).toThrow('Variable de notification inconnue')
+
+      expect(() => setNotificationTemplates(database, {
+        planningReservation: {
+          ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+          actions: [
+            { label: 'A', target: 'app' },
+            { label: 'B', target: 'close' },
+            { label: 'C', target: 'app' }
+          ]
+        },
+        gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
+        gmArrival: DEFAULT_NOTIFICATION_TEMPLATES.gmArrival
+      })).toThrow('Contenu de notification invalide')
+
+      expect(() => setNotificationTemplates(database, {
+        planningReservation: {
+          ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+          actions: [{ label: "J'arrive", target: 'arrive' }]
+        },
+        gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
+        gmArrival: DEFAULT_NOTIFICATION_TEMPLATES.gmArrival
+      })).toThrow('Action de notification invalide')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})

@@ -277,12 +277,12 @@ const saveCompensation = async () => {
   }
 }
 
-// Return the personal 4escape launcher URL for one historical reservation.
+// Return the personal 4escape launcher URL for the calendar date of one historical reservation.
 const getBookingUrl = (item: StatsItem) => selectedLocationId.value && item.bookingId
   ? `/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}`
   : '#'
 
-// Prevent reservation opening until personal credentials have explicitly been saved.
+// Prevent 4escape planning opening until personal credentials have explicitly been saved.
 const handleBookingClick = (item: StatsItem, event: MouseEvent) => {
   if (!item.bookingId || selectedLocation.value?.hasStoredCredentials) {
     bookingAccessMessage.value = ''
@@ -290,12 +290,12 @@ const handleBookingClick = (item: StatsItem, event: MouseEvent) => {
   }
 
   event.preventDefault()
-  bookingAccessMessage.value = 'Impossible d’ouvrir cette réservation tant que tes identifiants personnels 4escape ne sont pas enregistrés. Va dans Paramètres → Établissements → Accès personnel 4escape.'
+  bookingAccessMessage.value = 'Impossible d’ouvrir le planning 4escape tant que tes identifiants personnels ne sont pas enregistrés. Va dans Paramètres → Établissements → Accès personnel 4escape.'
 }
 
 // Provide the same guidance as a hover tooltip on desktop.
 const getBookingTitle = () => selectedLocation.value?.hasStoredCredentials
-  ? 'Ouvrir cette réservation dans 4escape avec ton compte personnel'
+  ? 'Ouvrir le planning 4escape à la date de cette réservation avec ton compte personnel'
   : 'Indisponible : enregistre tes identifiants dans Paramètres → Établissements → Accès personnel 4escape.'
 
 // Load available escapes without contacting 4escape and restore the shared last selection.

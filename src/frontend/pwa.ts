@@ -1,8 +1,66 @@
+interface DeferredPwaInstallPrompt extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{
+    outcome: 'accepted' | 'dismissed'
+    platform: string
+  }>
+}
+
+export type PwaInstallState = 'installed' | 'prompt' | 'ios' | 'manual'
+
 let registration: ServiceWorkerRegistration | null = null
+let deferredInstallPrompt: DeferredPwaInstallPrompt | null = null
 let reloadingForUpdate = false
 
 const notifyUpdateAvailable = () => {
   window.dispatchEvent(new CustomEvent('4gms-pwa-update-available'))
+}
+
+// Notify the login screen whenever the browser install capability changes.
+const notifyInstallStateChanged = () => {
+  window.dispatchEvent(new CustomEvent('4gms-pwa-install-state-changed'))
+}
+
+// Detect whether 4GMs is already running as an installed standalone application.
+export const isPwaInstalled = () => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return false
+  }
+
+  const iosNavigator = navigator as Navigator & { standalone?: boolean }
+  return window.matchMedia('(display-mode: standalone)').matches || iosNavigator.standalone === true
+}
+
+// Expose the best installation experience supported by the current browser.
+export const getPwaInstallState = (): PwaInstallState => {
+  if (isPwaInstalled()) {
+    return 'installed'
+  }
+
+  if (deferredInstallPrompt) {
+    return 'prompt'
+  }
+
+  if (typeof navigator !== 'undefined' && /iPad|iPhone|iPod/i.test(navigator.userAgent)) {
+    return 'ios'
+  }
+
+  return 'manual'
+}
+
+// Trigger the browser-native PWA installation dialog after a user gesture.
+export const promptPwaInstall = async () => {
+  if (!deferredInstallPrompt) {
+    return false
+  }
+
+  const prompt = deferredInstallPrompt
+  await prompt.prompt()
+  const choice = await prompt.userChoice
+  deferredInstallPrompt = null
+  notifyInstallStateChanged()
+
+  return choice.outcome === 'accepted'
 }
 
 const inspectRegistration = (current: ServiceWorkerRegistration) => {
@@ -22,6 +80,21 @@ const inspectRegistration = (current: ServiceWorkerRegistration) => {
         notifyUpdateAvailable()
       }
     })
+  })
+}
+
+if (typeof window !== 'undefined') {
+  // Save Chromium's one-shot install event so the login screen can offer an explicit install button.
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault()
+    deferredInstallPrompt = event as DeferredPwaInstallPrompt
+    notifyInstallStateChanged()
+  })
+
+  // Hide the installation proposal immediately after the browser confirms installation.
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null
+    notifyInstallStateChanged()
   })
 }
 

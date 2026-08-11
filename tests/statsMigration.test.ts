@@ -17,7 +17,7 @@ describe('Stats cache migrations', () => {
   it('records the latest Stats parser refresh migration', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-migration-'))
     const database = createDatabase(directory)
-    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v5'").get() as { value: string } | undefined
+    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v6'").get() as { value: string } | undefined
 
     expect(migration?.value).toBe('done')
     database.close()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, X } from 'lucide-vue-next'
+import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
 import { ApiError, apiRequest } from './api'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
 import { getDefaultAppTab, type AppTab } from './navigation'
@@ -15,6 +15,7 @@ import PlanningView from './views/PlanningView.vue'
 import StatsView from './views/StatsView.vue'
 import SettingsView from './views/SettingsView.vue'
 import AdminView from './views/AdminView.vue'
+import FeedbackView from './views/FeedbackView.vue'
 
 type AuthScreen = 'login' | 'register'
 const booting = ref(true)
@@ -45,6 +46,21 @@ const alertOptions = [
   }
 ] as const
 
+// Resolve a notification deep-link tab without ever exposing the administrator view to a regular account.
+const getRequestedAppTab = (authenticatedUser: User): AppTab => {
+  const requested = new URLSearchParams(window.location.search).get('tab')
+
+  if (requested === 'stats' || requested === 'settings' || requested === 'feedback' && !authenticatedUser.isAdmin) {
+    return requested
+  }
+
+  if (requested === 'admin' && authenticatedUser.isAdmin) {
+    return 'admin'
+  }
+
+  return 'planning'
+}
+
 // Choose the first application tab according to the authenticated role.
 const syncThemeFromServer = async () => {
   try {
@@ -60,7 +76,7 @@ const syncThemeFromServer = async () => {
 const setAuthenticatedUser = (authenticatedUser: User) => {
   user.value = authenticatedUser
   needsSetup.value = false
-  activeTab.value = getDefaultAppTab()
+  activeTab.value = getRequestedAppTab(authenticatedUser)
   void syncThemeFromServer()
   startRealtimeUpdates()
 }
@@ -94,7 +110,7 @@ const bootstrap = async () => {
 const refreshAuthenticatedUser = async () => {
   const response = await apiRequest<{ user: User }>('/api/auth/me')
   user.value = response.user
-  activeTab.value = getDefaultAppTab()
+  activeTab.value = getRequestedAppTab(response.user)
   void syncThemeFromServer()
 }
 
@@ -292,6 +308,16 @@ onUnmounted(() => {
             <span>Paramètres</span>
           </button>
           <button
+            v-if="!user.isAdmin"
+            class="nav-item"
+            :class="{ 'nav-item-active': activeTab === 'feedback' }"
+            type="button"
+            @click="activeTab = 'feedback'"
+          >
+            <Vote class="nav-icon-svg" :size="18" />
+            <span>Retours</span>
+          </button>
+          <button
             v-if="user.isAdmin"
             class="nav-item"
             :class="{ 'nav-item-active': activeTab === 'admin' }"
@@ -304,6 +330,9 @@ onUnmounted(() => {
         </nav>
 
         <div class="topbar-account">
+          <span v-if="user.isAdmin" class="status-pill status-admin topbar-admin-pill" aria-label="Administrateur" title="Administrateur">
+            <ShieldCheck :size="15" />
+          </span>
           <span class="account-email">{{ user.email }}</span>
           <button class="button button-ghost button-small logout-button" type="button" @click="logout">
             <LogOut :size="16" />
@@ -321,6 +350,7 @@ onUnmounted(() => {
       <PlanningView v-show="activeTab === 'planning'" :is-admin="user.isAdmin" />
       <StatsView v-show="activeTab === 'stats'" :is-admin="user.isAdmin" />
       <SettingsView v-show="activeTab === 'settings'" :is-admin="user.isAdmin" />
+      <FeedbackView v-if="!user.isAdmin" v-show="activeTab === 'feedback'" />
       <AdminView v-if="user.isAdmin" v-show="activeTab === 'admin'" />
     </main>
 
@@ -351,6 +381,16 @@ onUnmounted(() => {
       >
         <SettingsIcon class="nav-icon-svg" :size="20" />
         <span>Paramètres</span>
+      </button>
+      <button
+        v-if="!user.isAdmin"
+        class="nav-item"
+        :class="{ 'nav-item-active': activeTab === 'feedback' }"
+        type="button"
+        @click="activeTab = 'feedback'"
+      >
+        <Vote class="nav-icon-svg" :size="20" />
+        <span>Retours</span>
       </button>
       <button
         v-if="user.isAdmin"

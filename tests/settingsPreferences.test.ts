@@ -13,6 +13,8 @@ import {
   setUserNotificationOptions,
   setUserNotificationPreference,
   setUserPlanningPreferences,
+  setUserLocationOrder,
+  sortLocationsForUser,
   setUserPrimaryColor,
   setUserThemeBackground
 } from '../src/backend/lib/database.js'
@@ -25,23 +27,30 @@ describe('user planning preferences', () => {
     try {
       const userId = createUser(database, 'gm@example.com', 'hash', false)
       const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+      const secondLocationId = insertLocation(database, { label: 'Second', baseUrl: 'https://second.4escape.io' })
 
       expect(getUserPlanningPreferences(database, userId)).toMatchObject({ view: 'cards', dayStartHour: 6 })
       expect(getUserPrimaryColor(database, userId)).toBe('red')
       expect(getUserThemeBackground(database, userId)).toBe('dark')
       setUserPlanningPreferences(database, userId, {
         view: 'timeline',
-        fields: ['start', 'room', 'status', 'reference', 'bookingLink'],
+        fields: ['status', 'phone', 'email', 'bookingLink'],
         dayStartHour: 0
       })
       setUserNotificationPreference(database, userId, locationId, true)
       setUserPrimaryColor(database, userId, 'blue')
       setUserThemeBackground(database, userId, 'light')
+      setUserLocationOrder(database, userId, [secondLocationId, locationId])
+      expect(sortLocationsForUser(database, userId, [
+        { id: locationId, label: 'Escape' },
+        { id: secondLocationId, label: 'Second' }
+      ]).map(location => location.id)).toEqual([secondLocationId, locationId])
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'timeline',
-        fields: ['start', 'room', 'status', 'reference', 'bookingLink'],
-        dayStartHour: 0
+        fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'bookingLink'],
+        dayStartHour: 0,
+        locationOrder: [secondLocationId, locationId]
       })
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
         enabled: true,

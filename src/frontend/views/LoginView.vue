@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
+import { getPwaInstallState, promptPwaInstall, type PwaInstallState } from '../pwa'
 import type { User } from '../types'
 
 const emit = defineEmits<{
@@ -13,6 +14,38 @@ const email = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
+const pwaInstallState = ref<PwaInstallState>(getPwaInstallState())
+const installingPwa = ref(false)
+const installMessage = ref('')
+
+// Refresh the login installation proposal after browser installability changes.
+const refreshPwaInstallState = () => {
+  pwaInstallState.value = getPwaInstallState()
+
+  if (pwaInstallState.value === 'installed') {
+    installMessage.value = ''
+  }
+}
+
+// Ask the browser to install the PWA when a native install prompt is available.
+const installPwa = async () => {
+  installingPwa.value = true
+  installMessage.value = ''
+
+  try {
+    const installed = await promptPwaInstall()
+    refreshPwaInstallState()
+
+    if (!installed && pwaInstallState.value !== 'installed') {
+      installMessage.value = 'Installation annulée. Le navigateur pourra reproposer l’installation plus tard.'
+    }
+  } catch {
+    installMessage.value = 'Le navigateur n’a pas pu ouvrir l’installation. Utilise son menu pour installer 4GMs.'
+    refreshPwaInstallState()
+  } finally {
+    installingPwa.value = false
+  }
+}
 
 // Authenticate a local 4GMs account.
 const submit = async () => {
@@ -31,6 +64,15 @@ const submit = async () => {
     loading.value = false
   }
 }
+
+onMounted(() => {
+  window.addEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
+  refreshPwaInstallState()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
+})
 </script>
 
 <template>
@@ -41,6 +83,32 @@ const submit = async () => {
       <p class="eyebrow">Planning Game Master</p>
       <h1>Connexion</h1>
       <p class="muted">Retrouve tes créneaux 4escape dans une vue pensée pour mobile.</p>
+
+      <aside v-if="pwaInstallState !== 'installed'" class="pwa-install-proposal" aria-labelledby="pwa-install-title">
+        <div>
+          <strong id="pwa-install-title">Installer l’application 4GMs</strong>
+          <p>Pour bénéficier au mieux de toutes les fonctionnalités, utilise 4GMs comme une application installée sur ton appareil.</p>
+        </div>
+
+        <button
+          v-if="pwaInstallState === 'prompt'"
+          class="button button-primary pwa-install-button"
+          type="button"
+          :disabled="installingPwa"
+          @click="installPwa"
+        >
+          {{ installingPwa ? 'Installation…' : 'Installer 4GMs' }}
+        </button>
+
+        <p v-else-if="pwaInstallState === 'ios'" class="pwa-install-help">
+          Sur iPhone ou iPad : ouvre le menu Partager puis choisis « Sur l’écran d’accueil ».
+        </p>
+        <p v-else class="pwa-install-help">
+          Utilise l’option « Installer l’application » ou « Ajouter à l’écran d’accueil » dans le menu de ton navigateur.
+        </p>
+
+        <p v-if="installMessage" class="pwa-install-message">{{ installMessage }}</p>
+      </aside>
 
       <form class="stack" @submit.prevent="submit">
         <label class="field">

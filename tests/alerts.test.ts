@@ -12,7 +12,7 @@ import {
   setUserNotificationOptions,
   upsertUserGmProfile
 } from '../src/backend/lib/database.js'
-import { getAlertOperationalDayKey, getAlertOperationalWeekday, getCurrentAlertRoomId, isInsideGmAlertShift, sendGmAlert } from '../src/backend/services/alertService.js'
+import { getAlertOperationalDayKey, getAlertOperationalWeekday, getCurrentAlertRoomId, isInsideGmAlertShift, sendGmAlert, sendGmArrivalAlert } from '../src/backend/services/alertService.js'
 import type { LogService } from '../src/backend/services/logService.js'
 import type { NotificationService } from '../src/backend/services/notificationService.js'
 import type { PlanningItem } from '../src/backend/types.js'
@@ -164,6 +164,16 @@ describe('GM alert operational windows', () => {
 
       const deliveredTo: number[] = []
       const notificationService = {
+        buildTemplatePayload: vi.fn((
+          _kind: 'gmAlert' | 'gmArrival',
+          variables: Record<string, string>,
+          options: { tag: string; url?: string; alertContext?: { locationId: number; roomId: string; alertType: string } }
+        ) => ({
+          title: variables.type,
+          body: variables.message,
+          tag: options.tag,
+          url: options.url
+        })),
         sendToUser: async (userId: number) => {
           deliveredTo.push(userId)
           return 1
@@ -184,6 +194,52 @@ describe('GM alert operational windows', () => {
 
       expect(result).toEqual({ recipients: 2, sent: 2 })
       expect(deliveredTo.sort((a, b) => a - b)).toEqual([onShiftAndSupportId, supportOnlyId].sort((a, b) => a - b))
+      expect(notificationService.buildTemplatePayload).toHaveBeenCalledTimes(2)
+      expect(notificationService.buildTemplatePayload).toHaveBeenCalledWith(
+        'gmAlert',
+        expect.objectContaining({
+          etablissement: 'The Hostel',
+          type: 'Joueurs compliqués',
+          salle: 'Salle test',
+          gm: 'GM Sender'
+        }),
+        expect.objectContaining({
+          url: '/',
+          alertContext: {
+            locationId,
+            roomId: 'room-1',
+            alertType: 'difficult_players'
+          }
+        })
+      )
+
+      deliveredTo.splice(0)
+      vi.mocked(notificationService.buildTemplatePayload).mockClear()
+
+      const arrivalResult = await sendGmArrivalAlert(
+        database,
+        notificationService,
+        logService,
+        'Europe/Paris',
+        senderId,
+        locationId,
+        'room-1',
+        'difficult_players'
+      )
+
+      expect(arrivalResult).toEqual({ recipients: 2, sent: 2 })
+      expect(deliveredTo.sort((a, b) => a - b)).toEqual([onShiftAndSupportId, supportOnlyId].sort((a, b) => a - b))
+      expect(notificationService.buildTemplatePayload).toHaveBeenCalledWith(
+        'gmArrival',
+        expect.objectContaining({
+          etablissement: 'The Hostel',
+          type: 'Joueurs compliqués',
+          salle: 'Salle test',
+          gm: 'GM Sender',
+          message: "J'arrive"
+        }),
+        expect.objectContaining({ url: '/' })
+      )
     } finally {
       database.close()
     }

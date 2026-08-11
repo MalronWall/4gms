@@ -159,35 +159,13 @@ export const getGmAlertContext = (
   suggestedRoomId: getCurrentAlertRoomId(database, timezone, userId, locationId, now)
 })
 
-// Resolve and notify every unique eligible GM for one manual alert.
-export const sendGmAlert = async (
+// Resolve the exact alert audience used by both a manual alert and its "J'arrive" reply.
+const getEligibleAlertRecipients = (
   database: AppDatabase,
-  notificationService: NotificationService,
-  logService: LogService,
   timezone: string,
   senderUserId: number,
-  locationId: number,
-  roomId: string,
-  alertType: GmAlertType
+  locationId: number
 ) => {
-  const location = findLocationById(database, locationId)
-
-  if (!location) {
-    throw new Error('Établissement introuvable')
-  }
-
-  const alert = ALERT_COPY[alertType]
-
-  if (!alert) {
-    throw new Error('Type d’alerte invalide')
-  }
-
-  const room = listEscapeRooms(database, locationId).find(candidate => candidate.externalId === roomId)
-
-  if (!room) {
-    throw new Error('Salle invalide pour cet escape')
-  }
-
   const members = listGmMembers(database, locationId)
   const profiles = new Map(listUserProfilesForLocation(database, locationId).map(profile => [profile.userId, profile]))
   const preferences = listLocationNotificationPreferences(database, locationId)
@@ -218,22 +196,117 @@ export const sendGmAlert = async (
     }
   }
 
+  return { recipients, members }
+}
+
+// Resolve the display name of the GM account sending an alert or an arrival reply.
+const getSenderGmName = (
+  database: AppDatabase,
+  senderUserId: number,
+  locationId: number,
+  members: ReturnType<typeof listGmMembers>
+) => {
   const senderGmId = getUserGmProfile(database, senderUserId, locationId)
-  const senderName = senderGmId
+  return senderGmId
     ? members.find(member => member.externalId === senderGmId)?.name || 'Un GM'
     : 'Un GM'
+}
+
+// Validate the common location, alert type and room context used by alert notifications.
+const getAlertNotificationContext = (database: AppDatabase, locationId: number, roomId: string, alertType: GmAlertType) => {
+  const location = findLocationById(database, locationId)
+
+  if (!location) {
+    throw new Error('Établissement introuvable')
+  }
+
+  const alert = ALERT_COPY[alertType]
+
+  if (!alert) {
+    throw new Error('Type d’alerte invalide')
+  }
+
+  const room = listEscapeRooms(database, locationId).find(candidate => candidate.externalId === roomId)
+
+  if (!room) {
+    throw new Error('Salle invalide pour cet escape')
+  }
+
+  return { location, alert, room }
+}
+
+// Resolve and notify every unique eligible GM for one manual alert.
+export const sendGmAlert = async (
+  database: AppDatabase,
+  notificationService: NotificationService,
+  logService: LogService,
+  timezone: string,
+  senderUserId: number,
+  locationId: number,
+  roomId: string,
+  alertType: GmAlertType
+) => {
+  const { location, alert, room } = getAlertNotificationContext(database, locationId, roomId, alertType)
+  const { recipients, members } = getEligibleAlertRecipients(database, timezone, senderUserId, locationId)
+  const senderName = getSenderGmName(database, senderUserId, locationId, members)
   let sent = 0
 
   for (const userId of recipients) {
-    sent += await notificationService.sendToUser(userId, {
-      title: `${location.label} · ${alert.label}`,
-      body: `${room.name} · ${senderName} : ${alert.description}`,
+    sent += await notificationService.sendToUser(userId, notificationService.buildTemplatePayload('gmAlert', {
+      etablissement: location.label,
+      type: alert.label,
+      salle: room.name,
+      gm: senderName,
+      message: alert.description
+    }, {
+      tag: `gm-alert-${locationId}-${alertType}-${Date.now()}`,
       url: '/',
-      tag: `gm-alert-${locationId}-${alertType}-${Date.now()}`
-    })
+      alertContext: { locationId, roomId, alertType }
+    }))
   }
 
   logService.write('ok', 'alerts', 'Alerte GM envoyée', {
+    senderUserId,
+    locationId,
+    alertType,
+    roomId,
+    recipientCount: recipients.size,
+    notificationCount: sent
+  })
+
+  return { recipients: recipients.size, sent }
+}
+
+// Notify the same eligible alert audience that one GM is coming to help after using the push action.
+export const sendGmArrivalAlert = async (
+  database: AppDatabase,
+  notificationService: NotificationService,
+  logService: LogService,
+  timezone: string,
+  senderUserId: number,
+  locationId: number,
+  roomId: string,
+  alertType: GmAlertType
+) => {
+  const { location, alert, room } = getAlertNotificationContext(database, locationId, roomId, alertType)
+  const { recipients, members } = getEligibleAlertRecipients(database, timezone, senderUserId, locationId)
+  const senderName = getSenderGmName(database, senderUserId, locationId, members)
+  let sent = 0
+
+  for (const userId of recipients) {
+    sent += await notificationService.sendToUser(userId, notificationService.buildTemplatePayload('gmArrival', {
+      etablissement: location.label,
+      type: alert.label,
+      salle: room.name,
+      gm: senderName,
+      message: "J'arrive"
+    }, {
+      tag: `gm-arrival-${locationId}-${alertType}-${Date.now()}`,
+      url: '/'
+    }))
+  }
+
+  logService.write('ok', 'alerts', 'Réponse J’arrive envoyée', {
     senderUserId,
     locationId,
     alertType,

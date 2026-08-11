@@ -45,7 +45,7 @@ const parseLocationId = (value: string) => {
 
 // Keep normal accounts inside the escapes they explicitly unlocked by code.
 const userCanAccessLocation = (database: AppDatabase, user: { id: number; isAdmin: boolean; isFreshPreview?: boolean }, locationId: number) =>
-  !user.isFreshPreview && (user.isAdmin || hasUserLocationAffiliation(database, user.id, locationId))
+  user.isAdmin || user.isFreshPreview === true || hasUserLocationAffiliation(database, user.id, locationId)
 
 // Return a sortable local timestamp for current-month filtering without moving 4escape local times through UTC.
 const getLocalTimestamp = (now: Date, timezone: string) => {

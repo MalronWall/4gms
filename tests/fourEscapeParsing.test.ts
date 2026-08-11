@@ -227,6 +227,11 @@ describe('4escape parsing', () => {
             start: '2026-08-14T12:00:00.000Z',
             game_master: ['gm-123456'],
             teams: 1,
+            customer: {
+              user: {
+                phone: '+33 6 12 34 56 78'
+              }
+            },
             order: {
               aggregate_amount_due: 2500,
               reference: '2026-P5502',
@@ -256,6 +261,7 @@ describe('4escape parsing', () => {
       isBooked: true,
       playerCount: 5,
       customerName: 'Jean Dupont',
+      phoneNumber: '+33 6 12 34 56 78',
       paymentStatus: 'unpaid',
       remainingDue: 25,
       amountPaid: null,
@@ -264,6 +270,104 @@ describe('4escape parsing', () => {
       bookingReference: '2026-P5502',
       bookingSource: 'public'
     })
+  })
+
+  it('extracts phones from typed contact records and reservation images from structured planning metadata', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        id: 'event-rich-metadata',
+        start: '2026-08-14 18:00:00',
+        roomId: 'room-rich',
+        className: 'booked-event booking-booking-rich gamemaster-gm-rich',
+        slot: { _id: 'slot-rich', game_master: ['gm-rich'] },
+        photos: [
+          { url: 'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/reservation-photo-1' },
+          { imageUrl: 'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/reservation-photo-2' }
+        ],
+        room: {
+          picture: { url: 'https://res.cloudinary.com/forescape/image/upload/room-artwork' }
+        },
+        booking: {
+          _id: 'booking-rich',
+          game_master: ['gm-rich'],
+          customer: {
+            contacts: [{ type: 'mobile', value: '+33 6 98 76 54 32' }]
+          },
+          members: [{
+            avatar: { url: 'https://res.cloudinary.com/forescape/image/upload/gm-avatar' }
+          }]
+        }
+      }]
+    }, new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      phoneNumber: '+33 6 98 76 54 32',
+      iconUrls: [
+        'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/reservation-photo-1',
+        'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/reservation-photo-2'
+      ]
+    })
+  })
+
+  it('reads 4escape bookingIcons public IDs plus customer phone and email from the planning JSON payload', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        title: 'Gulian GRELLARD\n3p\nICONS',
+        resourceId: 'room-json',
+        roomId: 'room-json',
+        start: '2026-08-08 18:00:00',
+        end: '2026-08-08 19:00:00',
+        className: 'booked-event booking-booking-json gamemaster-gm-json',
+        nbPlayers: 3,
+        bookingIcons: [
+          'ICON_PHOTO',
+          'ccnisfykt3vic5iokx6z',
+          'oz0fujeei1ieeqloak0b',
+          'VOUCHER_USED',
+          'AVATAR'
+        ],
+        booking: {
+          _id: 'booking-json',
+          game_master: ['gm-json'],
+          customer: {
+            user: {
+              name: { full: 'Gulian GRELLARD' },
+              email: 'gulian@example.com',
+              phone_mobile: '+33 6 38 24 38 21'
+            }
+          }
+        }
+      }]
+    }, new Map([['room-json', 'Salle JSON']]))
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      customerName: 'Gulian GRELLARD',
+      phoneNumber: '+33 6 38 24 38 21',
+      customerEmail: 'gulian@example.com',
+      iconUrls: [
+        'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
+        'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'
+      ]
+    })
+  })
+
+  it('extracts a reservation phone from a tel link embedded in planning HTML metadata', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        start: '2026-08-14 19:00:00',
+        roomId: 'room-phone-html',
+        className: 'booked-event booking-booking-phone-html gamemaster-gm-phone-html',
+        booking: {
+          _id: 'booking-phone-html',
+          game_master: ['gm-phone-html'],
+          html: '<div><a href="tel:+33611223344">Appeler le client</a></div>'
+        }
+      }]
+    }, new Map())
+
+    expect(items[0]?.phoneNumber).toBe('+33611223344')
   })
 
   it('finds assigned slots recursively in nested planning payloads and keeps unbooked sessions', () => {

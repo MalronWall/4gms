@@ -10,10 +10,12 @@ const props = withDefaults(defineProps<{
   hint?: string
   required?: boolean
   copyable?: boolean
+  readonly?: boolean
 }>(), {
   hint: '',
   required: false,
-  copyable: false
+  copyable: false,
+  readonly: false
 })
 
 const emit = defineEmits<{
@@ -26,6 +28,8 @@ const copied = ref(false)
 
 // Normalize any typed value and keep the canonical XXXX-XXXX representation in the model.
 const handleInput = () => {
+  if (props.readonly) return
+
   const formatted = formatRegistrationCode(displayValue.value)
   displayValue.value = formatted
   emit('update:modelValue', formatted)
@@ -33,6 +37,11 @@ const handleInput = () => {
 
 // Accept pasted registration codes with or without the separator and restore the formatted representation.
 const handlePaste = (event: ClipboardEvent) => {
+  if (props.readonly) {
+    event.preventDefault()
+    return
+  }
+
   const pastedValue = event.clipboardData?.getData('text') ?? ''
   const normalized = normalizeRegistrationCodeCharacters(pastedValue)
 
@@ -108,6 +117,7 @@ watch(
         maxlength="9"
         placeholder="XXXX-XXXX"
         :required="required"
+        :readonly="readonly"
         @input="handleInput"
         @paste="handlePaste"
         @focus="handleFocus"

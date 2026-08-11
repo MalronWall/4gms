@@ -38,6 +38,10 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain('const message = event.data')
     expect(serviceWorker).toContain("message.type === 'SKIP_WAITING'")
     expect(serviceWorker).toContain('renotify: true')
+    expect(serviceWorker).toContain('actionHandlers: Object.fromEntries(')
+    expect(serviceWorker).toContain("actionHandler?.behavior === 'close'")
+    expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
+    expect(serviceWorker).toContain("credentials: 'include'")
     expect(serviceWorker).toContain("'/logo-light.svg'")
   })
   it('generates a distinct tag for every test notification', () => {
@@ -51,6 +55,20 @@ describe('PWA branding assets', () => {
 
     expect(pwaSource).toContain('void registration.update()')
     expect(pwaSource).toContain('4gms-pwa-update-available')
+  })
+
+  it('offers explicit PWA installation from the login screen with browser and iOS fallbacks', () => {
+    const pwaSource = readAsset('src/frontend/pwa.ts')
+    const login = readAsset('src/frontend/views/LoginView.vue')
+
+    expect(pwaSource).toContain("addEventListener('beforeinstallprompt'")
+    expect(pwaSource).toContain("addEventListener('appinstalled'")
+    expect(pwaSource).toContain('export const promptPwaInstall')
+    expect(pwaSource).toContain("window.matchMedia('(display-mode: standalone)').matches")
+    expect(login).toContain('Installer l’application 4GMs')
+    expect(login).toContain('Pour bénéficier au mieux de toutes les fonctionnalités')
+    expect(login).toContain("pwaInstallState === 'prompt'")
+    expect(login).toContain('Sur iPhone ou iPad')
   })
 
 })

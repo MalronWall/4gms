@@ -1,4 +1,4 @@
-const CACHE_NAME = '4gms-shell-v0.11.0'
+const CACHE_NAME = '4gms-shell-v1.0.0'
 const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg']
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.
@@ -77,20 +77,64 @@ self.addEventListener('push', event => {
     // Keep the safe fallback payload when a provider sends malformed data.
   }
 
+  const actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 2) : []
+
   event.waitUntil(self.registration.showNotification(payload.title, {
     body: payload.body,
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
     tag: payload.tag,
     renotify: true,
-    data: { url: payload.url || '/' }
+    requireInteraction: payload.requireInteraction === true,
+    actions: actions.map(action => ({ action: action.action, title: action.title })),
+    data: {
+      url: payload.url || '/',
+      clickHandler: payload.clickHandler || { behavior: 'navigate', url: payload.url || '/' },
+      actionHandlers: Object.fromEntries(
+        actions
+          .filter(action => action && typeof action.action === 'string' && typeof action.behavior === 'string')
+          .map(action => [action.action, action])
+      )
+    }
   }))
 })
 
-// Focus an existing 4GMs window or open one when the user taps a notification.
+// Execute an action that replies to a GM alert without opening the application.
+const sendArrivalReply = handler => {
+  const request = handler?.request
+
+  if (!request || typeof request.url !== 'string' || !request.body || typeof request.body !== 'object') {
+    return Promise.resolve()
+  }
+
+  return fetch(request.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(request.body)
+  }).then(() => undefined).catch(() => undefined)
+}
+
+// Focus an existing 4GMs window or open one when the user taps a navigation action or the notification itself.
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  const targetUrl = new URL(event.notification.data?.url || '/', self.location.origin).href
+  const actionHandler = event.action
+    ? event.notification.data?.actionHandlers?.[event.action]
+    : event.notification.data?.clickHandler
+
+  if (actionHandler?.behavior === 'close') {
+    return
+  }
+
+  if (actionHandler?.behavior === 'arrive') {
+    event.waitUntil(sendArrivalReply(actionHandler))
+    return
+  }
+
+  const actionUrl = actionHandler?.behavior === 'navigate' && typeof actionHandler.url === 'string'
+    ? actionHandler.url
+    : null
+  const targetUrl = new URL(actionUrl || event.notification.data?.url || '/', self.location.origin).href
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {

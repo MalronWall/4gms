@@ -2,6 +2,7 @@ import type { AppDatabase } from '../lib/database.js'
 import {
   findLocationById,
   getEncryptedCredentials,
+  getEncryptedLocationRegistrationCode,
   hasLocationRegistrationCode,
   insertLocation,
   listGmMembers,
@@ -277,13 +278,22 @@ export const getAdminLocationView = (
   }
 
   const credentials = readLocationCredentials(database, encryptionKey, locationId)
+  const encryptedRegistrationCode = getEncryptedLocationRegistrationCode(database, locationId)
+  const registrationCode = encryptedRegistrationCode?.ciphertext && encryptedRegistrationCode.iv && encryptedRegistrationCode.tag
+    ? decryptValue({
+      ciphertext: encryptedRegistrationCode.ciphertext,
+      iv: encryptedRegistrationCode.iv,
+      tag: encryptedRegistrationCode.tag
+    }, encryptionKey)
+    : null
 
   return {
     ...location,
     usernameHint: maskUsername(credentials.username),
     premiseCount: location.premises.length,
     gmCount: listGmMembers(database, locationId).length,
-    hasRegistrationCode: hasLocationRegistrationCode(database, locationId)
+    hasRegistrationCode: hasLocationRegistrationCode(database, locationId),
+    registrationCode
   }
 }
 

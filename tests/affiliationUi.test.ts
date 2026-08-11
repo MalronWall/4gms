@@ -45,12 +45,13 @@ describe('escape affiliations and alerts UI', () => {
     expect(stats).toContain('stats-money-button-corner')
     expect(styles).toContain('.compact-month-field {\n  display: flex;')
   })
-  it('keeps per-escape registration code bindings string-safe under strict indexed access', () => {
+  it('keeps per-escape active registration codes string-safe and read-only before regeneration', () => {
     const admin = read('src/frontend/views/AdminView.vue')
 
     expect(admin).toContain("const getRegistrationCode = (locationId: number) => registrationCodes[String(locationId)] ?? ''")
     expect(admin).toContain(':model-value="getRegistrationCode(location.id)"')
-    expect(admin).toContain('@update:model-value="setRegistrationCode(location.id, $event)"')
+    expect(admin).toContain('readonly')
+    expect(admin).toContain('@click="regenerateRegistrationCode(location)"')
     expect(admin).not.toContain('v-model="registrationCodes[String(location.id)]"')
   })
 

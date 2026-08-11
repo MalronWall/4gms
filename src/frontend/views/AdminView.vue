@@ -1,11 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { RefreshCw, RotateCcw } from 'lucide-vue-next'
+import { Eye, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
 import { apiRequest } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
-import type { AdminLocation, AdminUser, AdminUserLocation, AppLogEntry, AppLogLevel, AppSettingsResponse, LogRetentionUnit, Premise } from '../types'
+import type {
+  AdminLocation,
+  AdminUser,
+  AdminUserLocation,
+  AppLogEntry,
+  AppLogLevel,
+  AppSettingsResponse,
+  LogRetentionUnit,
+  NotificationActionTarget,
+  NotificationTemplate,
+  NotificationTemplates,
+  Premise,
+  FeedbackEntry,
+  FeedbackStatus
+} from '../types'
 
 interface ConnectionTestResponse {
   premises: Premise[]
@@ -15,10 +29,11 @@ interface ConnectionTestResponse {
 
 interface UserDraft {
   isAdmin: boolean
+  affiliations: Record<string, boolean>
   profiles: Record<string, string>
 }
 
-type AdminTab = 'locations' | 'accounts' | 'registration' | 'sync' | 'logs'
+type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'logs'
 
 const FOUR_ESCAPE_SUFFIX = '.4escape.io'
 
@@ -39,8 +54,9 @@ const userLocations = ref<AdminUserLocation[]>([])
 const loadingUsers = ref(false)
 const savingUserId = ref<number | null>(null)
 const deletingUserId = ref<number | null>(null)
+const editingUserId = ref<number | null>(null)
 const impersonating = ref(false)
-const impersonationTarget = ref('new')
+const impersonationTarget = ref('')
 const accountSearch = ref('')
 const accountRoleFilter = ref<'all' | 'admin' | 'user'>('all')
 const accountNotificationFilter = ref<'all' | 'enabled' | 'disabled'>('all')
@@ -55,9 +71,40 @@ const logRetentionUnit = ref<LogRetentionUnit>('hours')
 const loadingSyncSettings = ref(false)
 const savingPlanningSync = ref(false)
 const savingStatsSync = ref(false)
-const planningSyncIntervalMinutes = ref(30)
-const statsSyncIntervalMinutes = ref(30)
+const planningSyncIntervalMinutes = ref<number | string>(30)
+const statsSyncIntervalMinutes = ref<number | string>(30)
 const syncIntervalSuggestions = ref([5, 10, 15, 30, 45, 60, 75, 90])
+const savingNotificationTemplates = ref(false)
+const feedbackEntries = ref<FeedbackEntry[]>([])
+const loadingFeedback = ref(false)
+const feedbackModalId = ref<number | null>(null)
+const updatingFeedbackId = ref<number | null>(null)
+const notificationTemplates = ref<NotificationTemplates | null>(null)
+const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
+  { value: 'app', label: 'Ouvrir 4GMs' },
+  { value: 'close', label: 'Fermer la notification' }
+]
+const gmAlertArrivalAction: { value: NotificationActionTarget; label: string } = { value: 'arrive', label: "Envoyer « J'arrive » à ceux sur place" }
+const notificationTemplateMeta = [
+  {
+    key: 'planningReservation' as const,
+    title: 'Nouvelle réservation',
+    description: 'Notification envoyée lorsqu’un créneau attribué au GM devient réservé.',
+    variables: ['{etablissement}', '{statut}', '{heure}', '{salle}', '{client}']
+  },
+  {
+    key: 'gmAlert' as const,
+    title: 'Alerte GM',
+    description: 'Notification envoyée aux autres GMs éligibles depuis le bouton Alertes.',
+    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}']
+  },
+  {
+    key: 'gmArrival' as const,
+    title: 'Réponse « J’arrive »',
+    description: 'Notification envoyée aux GMs éligibles lorsqu’un GM utilise le bouton « J’arrive » depuis une alerte.',
+    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}']
+  }
+]
 const logLevels: AppLogLevel[] = ['info', 'ok', 'warning', 'error']
 const logFilters = reactive<Record<AppLogLevel, boolean>>({
   info: true,
@@ -132,11 +179,6 @@ const setRegistrationCode = (locationId: number, value: string) => {
   registrationCodes[String(locationId)] = value
 }
 
-// Generate a readable eight-character registration code using browser cryptography.
-const generateRegistrationCode = (locationId: number) => {
-  setRegistrationCode(locationId, createRegistrationCode())
-}
-
 // Reset the 4escape platform editor to creation mode.
 const resetForm = () => {
   editingId.value = null
@@ -160,9 +202,7 @@ const loadLocations = async () => {
     locations.value = response.locations
 
     for (const location of response.locations) {
-      if (!registrationCodes[String(location.id)]) {
-        generateRegistrationCode(location.id)
-      }
+      setRegistrationCode(location.id, location.registrationCode || '')
     }
   } catch (caughtError) {
     error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les établissements'
@@ -378,9 +418,9 @@ const paginatedUsers = computed(() => {
   return filteredUsers.value.slice(start, start + accountPageSize.value)
 })
 
-// Enter administrator impersonation mode for a selected account or for the special fresh-user preview.
+// Enter administrator impersonation mode immediately after selecting an account or the fresh-user preview.
 const startImpersonation = async () => {
-  if (impersonating.value) return
+  if (impersonating.value || !impersonationTarget.value) return
 
   impersonating.value = true
   error.value = ''
@@ -396,9 +436,27 @@ const startImpersonation = async () => {
     })
     window.dispatchEvent(new CustomEvent('4gms-auth-user-changed'))
   } catch (caughtError) {
+    impersonationTarget.value = ''
     error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’activer « Voir en tant que »'
   } finally {
     impersonating.value = false
+  }
+}
+
+// Build one editable account draft from the safe administrator payload.
+const buildUserDraft = (user: AdminUser): UserDraft => {
+  const affiliations: Record<string, boolean> = {}
+  const profiles: Record<string, string> = {}
+
+  for (const location of userLocations.value) {
+    affiliations[String(location.id)] = user.affiliationLocationIds.includes(location.id)
+    profiles[String(location.id)] = user.profiles.find(profile => profile.locationId === location.id)?.gmExternalId || ''
+  }
+
+  return {
+    isAdmin: user.isAdmin,
+    affiliations,
+    profiles
   }
 }
 
@@ -409,26 +467,42 @@ const rebuildUserDrafts = () => {
   }
 
   for (const user of users.value) {
-    const profiles: Record<string, string> = {}
-
-    for (const location of userLocations.value) {
-      profiles[String(location.id)] = user.profiles.find(profile => profile.locationId === location.id)?.gmExternalId || ''
-    }
-
-    userDrafts[String(user.id)] = {
-      isAdmin: user.isAdmin,
-      profiles
-    }
+    userDrafts[String(user.id)] = buildUserDraft(user)
   }
 }
 
-// Return the already-initialized editable draft for a user card.
+// Return the already-initialized editable draft for one account.
 const getUserDraft = (userId: number) => userDrafts[String(userId)] as UserDraft
+
+// Open the compact account editor and reset any previously cancelled draft first.
+const openUserEditor = (user: AdminUser) => {
+  userDrafts[String(user.id)] = buildUserDraft(user)
+  editingUserId.value = user.id
+}
+
+// Close the account editor and discard unsaved changes.
+const closeUserEditor = () => {
+  const user = users.value.find(candidate => candidate.id === editingUserId.value)
+
+  if (user) {
+    userDrafts[String(user.id)] = buildUserDraft(user)
+  }
+
+  editingUserId.value = null
+}
+
+const editingUser = computed(() => users.value.find(user => user.id === editingUserId.value) || null)
 
 // Update an administrator-role draft from a native checkbox event.
 const updateUserAdminDraft = (userId: number, event: Event) => {
   const input = event.target as HTMLInputElement
   getUserDraft(userId).isAdmin = input.checked
+}
+
+// Update one affiliation draft from a native checkbox event.
+const updateUserAffiliationDraft = (userId: number, locationId: number, event: Event) => {
+  const input = event.target as HTMLInputElement
+  getUserDraft(userId).affiliations[String(locationId)] = input.checked
 }
 
 // Update one Game Master profile draft from a native select event.
@@ -475,12 +549,16 @@ const saveUser = async (user: AdminUser) => {
       method: 'PUT',
       body: JSON.stringify({
         isAdmin: draft.isAdmin,
+        affiliationLocationIds: userLocations.value
+          .filter(location => draft.affiliations[String(location.id)])
+          .map(location => location.id),
         profiles: userLocations.value.map(location => ({
           locationId: location.id,
           gmExternalId: draft.profiles[String(location.id)] || ''
         }))
       })
     })
+    editingUserId.value = null
     await loadUsers()
     message.value = `Paramètres de ${user.email} enregistrés.`
   } catch (caughtError) {
@@ -502,6 +580,7 @@ const removeUser = async (user: AdminUser) => {
 
   try {
     await apiRequest(`/api/admin/users/${user.id}`, { method: 'DELETE' })
+    if (editingUserId.value === user.id) editingUserId.value = null
     await loadUsers()
     message.value = `${user.email} supprimé.`
   } catch (caughtError) {
@@ -517,6 +596,46 @@ const getSelectedLogLevels = () => (Object.entries(logFilters) as Array<[AppLogL
   .map(([level]) => level)
 
 // Load retained application logs using the active level filters.
+const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? null)
+const pendingFeedbackCount = computed(() => feedbackEntries.value.filter(entry => entry.status !== 'done').length)
+
+// Load all user feedback for administrator triage.
+const loadFeedback = async () => {
+  loadingFeedback.value = true
+  try {
+    const response = await apiRequest<{ feedback: FeedbackEntry[] }>('/api/admin/feedback')
+    feedbackEntries.value = response.feedback
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les retours'
+  } finally {
+    loadingFeedback.value = false
+  }
+}
+
+// Update one feedback status or remove it permanently.
+const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'delete') => {
+  updatingFeedbackId.value = entry.id
+  try {
+    if (action === 'delete') {
+      await apiRequest(`/api/admin/feedback/${entry.id}`, { method: 'DELETE' })
+      feedbackEntries.value = feedbackEntries.value.filter(candidate => candidate.id !== entry.id)
+      feedbackModalId.value = null
+    } else {
+      const response = await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ status: action })
+      })
+      const index = feedbackEntries.value.findIndex(candidate => candidate.id === entry.id)
+      if (index >= 0) feedbackEntries.value[index] = response.feedback
+      feedbackModalId.value = null
+    }
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier ce retour'
+  } finally {
+    updatingFeedbackId.value = null
+  }
+}
+
 const loadLogs = async () => {
   loadingLogs.value = true
   error.value = ''
@@ -591,8 +710,78 @@ const formatLogDetails = (details: AppLogEntry['details']) => details
   ? Object.entries(details).map(([key, value]) => `${key}: ${String(value)}`).join(' · ')
   : ''
 
-// Load the two independent automatic synchronization intervals from the administrator settings payload.
-const loadSyncSettings = async () => {
+// Clear one interval before focus so the native datalist immediately exposes every suggestion.
+const clearSyncIntervalInput = (kind: 'planning' | 'stats', event: Event) => {
+  const input = event.currentTarget as HTMLInputElement
+  input.value = ''
+
+  if (kind === 'planning') {
+    planningSyncIntervalMinutes.value = ''
+  } else {
+    statsSyncIntervalMinutes.value = ''
+  }
+}
+
+// Parse a numeric interval from either a typed value or a native datalist label such as "30 minutes".
+const parseSyncIntervalMinutes = (value: number | string) => Number.parseInt(String(value), 10)
+
+// Clone notification templates before editing so a cancelled API request never mutates a shared response object.
+const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
+
+// Return one editable notification template after administrator settings have loaded.
+const getNotificationTemplate = (key: keyof NotificationTemplates) => notificationTemplates.value?.[key] ?? null
+
+// Return the actions supported by one notification kind without allowing recursive arrival replies.
+const getNotificationActionTargets = (key: keyof NotificationTemplates) => key === 'gmAlert'
+  ? [...notificationActionTargets, gmAlertArrivalAction]
+  : notificationActionTargets
+
+// Resize one template action list while preserving existing button configuration.
+const setNotificationActionCount = (key: keyof NotificationTemplates, rawCount: string | number) => {
+  const template = getNotificationTemplate(key)
+  const count = Math.max(0, Math.min(2, Number(rawCount) || 0))
+
+  if (!template) return
+
+  while (template.actions.length < count) {
+    template.actions.push({ label: '4GMs', target: 'app' })
+  }
+
+  if (template.actions.length > count) {
+    template.actions.splice(count)
+  }
+}
+
+// Render a compact browser-like preview from the editable placeholders.
+const renderNotificationPreview = (template: NotificationTemplate, field: 'source' | 'title' | 'body') => {
+  const sampleValues: Record<string, string> = {
+    etablissement: 'The Hostel',
+    statut: 'Réservé',
+    heure: '18:30',
+    salle: 'La Chambre',
+    client: 'Jean DUPONT',
+    type: 'Joueurs compliqués',
+    gm: 'Alice GM',
+    message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide'
+  }
+
+  return template[field]
+    .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => sampleValues[variable] ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line
+      .replace(/[\t ]+/g, ' ')
+      .replace(/(?:\s*·\s*){2,}/g, ' · ')
+      .replace(/^\s*[·:–-]+\s*/, '')
+      .replace(/\s*[·:–-]+\s*$/, '')
+      .replace(/\s+([,:;.])/g, '$1')
+      .trim())
+    .join('\n')
+    .replace(/^\n+|\n+$/g, '')
+}
+
+// Load synchronization and notification customization from the administrator settings payload.
+const loadPersonalizationSettings = async () => {
   loadingSyncSettings.value = true
   error.value = ''
 
@@ -603,11 +792,34 @@ const loadSyncSettings = async () => {
       planningSyncIntervalMinutes.value = response.admin.planningSyncIntervalMinutes
       statsSyncIntervalMinutes.value = response.admin.statsSyncIntervalMinutes
       syncIntervalSuggestions.value = [...response.admin.syncIntervalSuggestions]
+      notificationTemplates.value = cloneNotificationTemplates(response.admin.notificationTemplates)
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les paramètres de synchronisation'
+    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les paramètres de personnalisation'
   } finally {
     loadingSyncSettings.value = false
+  }
+}
+
+// Persist all editable notification templates in one atomic administrator request.
+const saveNotificationTemplates = async () => {
+  if (!notificationTemplates.value) return
+
+  savingNotificationTemplates.value = true
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ notificationTemplates: NotificationTemplates }>('/api/admin/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify(notificationTemplates.value)
+    })
+    notificationTemplates.value = cloneNotificationTemplates(response.notificationTemplates)
+    message.value = 'Personnalisation des notifications enregistrée.'
+  } catch (caughtError) {
+    error.value = caughtError instanceof Error ? caughtError.message : 'Personnalisation des notifications invalide'
+  } finally {
+    savingNotificationTemplates.value = false
   }
 }
 
@@ -620,7 +832,7 @@ const savePlanningSyncInterval = async () => {
   try {
     const response = await apiRequest<{ intervalMinutes: number }>('/api/admin/settings/planning-sync', {
       method: 'PUT',
-      body: JSON.stringify({ intervalMinutes: planningSyncIntervalMinutes.value })
+      body: JSON.stringify({ intervalMinutes: parseSyncIntervalMinutes(planningSyncIntervalMinutes.value) })
     })
     planningSyncIntervalMinutes.value = response.intervalMinutes
     message.value = 'Intervalle de synchronisation des plannings enregistré.'
@@ -640,7 +852,7 @@ const saveStatsSyncInterval = async () => {
   try {
     const response = await apiRequest<{ intervalMinutes: number }>('/api/admin/settings/stats-sync', {
       method: 'PUT',
-      body: JSON.stringify({ intervalMinutes: statsSyncIntervalMinutes.value })
+      body: JSON.stringify({ intervalMinutes: parseSyncIntervalMinutes(statsSyncIntervalMinutes.value) })
     })
     statsSyncIntervalMinutes.value = response.intervalMinutes
     message.value = 'Intervalle de synchronisation des Stats enregistré.'
@@ -659,28 +871,37 @@ const selectAdminTab = async (tab: AdminTab) => {
 
   if (tab === 'accounts') {
     await loadUsers()
-  } else if (tab === 'sync') {
-    await loadSyncSettings()
+  } else if (tab === 'personalization') {
+    await loadPersonalizationSettings()
+  } else if (tab === 'feedback') {
+    await loadFeedback()
   } else if (tab === 'logs') {
     await loadLogs()
   }
 }
 
-// Replace one escape-specific registration code without ever reading its current value back.
-const updateRegistrationCode = async (location: AdminLocation) => {
+// Regenerate the single active registration code and persist it immediately.
+const regenerateRegistrationCode = async (location: AdminLocation) => {
+  if (updatingRegistrationLocationId.value === location.id) return
+
+  const previousCode = getRegistrationCode(location.id)
+  const nextCode = createRegistrationCode()
   error.value = ''
   message.value = ''
   updatingRegistrationLocationId.value = location.id
+  setRegistrationCode(location.id, nextCode)
 
   try {
     await apiRequest(`/api/admin/locations/${location.id}/registration-code`, {
       method: 'PUT',
-      body: JSON.stringify({ registrationCode: registrationCodes[String(location.id)] })
+      body: JSON.stringify({ registrationCode: nextCode })
     })
     location.hasRegistrationCode = true
-    message.value = `Code d’inscription de ${location.label} enregistré.`
+    location.registrationCode = nextCode
+    message.value = `Code d’inscription de ${location.label} régénéré.`
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Modification impossible'
+    setRegistrationCode(location.id, previousCode)
+    error.value = caughtError instanceof Error ? caughtError.message : 'Régénération impossible'
   } finally {
     updatingRegistrationLocationId.value = null
   }
@@ -690,6 +911,15 @@ const updateRegistrationCode = async (location: AdminLocation) => {
 const formatDateTime = (value: string | null) => value
   ? new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
   : 'Jamais'
+
+// Format feedback timestamps on one compact dd/mm/yy hh:mm line.
+const formatFeedbackDate = (value: string) => new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: '2-digit',
+  year: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit'
+}).format(new Date(value))
 
 // Format all premises attached to a platform without hiding any detected location.
 const formatPremises = (premises: Premise[]) => premises.length
@@ -702,6 +932,7 @@ const getUserNotificationLocationLabel = (locationId: number) => userLocations.v
 
 onMounted(() => {
   void loadLocations()
+  void loadFeedback()
 })
 </script>
 
@@ -712,7 +943,6 @@ onMounted(() => {
         <p class="eyebrow">Administration</p>
         <h1>Administration</h1>
       </div>
-      <span class="status-pill status-admin">Admin</span>
     </header>
 
     <nav class="admin-tabs" aria-label="Sections d’administration">
@@ -722,7 +952,7 @@ onMounted(() => {
         type="button"
         @click="selectAdminTab('locations')"
       >
-        Établissements
+        Établissement
       </button>
       <button
         class="admin-tab"
@@ -734,19 +964,19 @@ onMounted(() => {
       </button>
       <button
         class="admin-tab"
-        :class="{ 'admin-tab-active': activeAdminTab === 'registration' }"
+        :class="{ 'admin-tab-active': activeAdminTab === 'personalization' }"
         type="button"
-        @click="selectAdminTab('registration')"
+        @click="selectAdminTab('personalization')"
       >
-        Inscriptions
+        Personnalisation
       </button>
       <button
-        class="admin-tab"
-        :class="{ 'admin-tab-active': activeAdminTab === 'sync' }"
+        class="admin-tab admin-tab-feedback"
+        :class="{ 'admin-tab-active': activeAdminTab === 'feedback' }"
         type="button"
-        @click="selectAdminTab('sync')"
+        @click="selectAdminTab('feedback')"
       >
-        Synchronisation
+        Retours <span v-if="pendingFeedbackCount" class="admin-tab-count">{{ pendingFeedbackCount }}</span>
       </button>
       <button
         class="admin-tab"
@@ -874,6 +1104,41 @@ onMounted(() => {
               {{ location.lastMembersSyncError }}
             </p>
 
+            <section class="admin-location-registration">
+              <div class="card-title-row">
+                <div>
+                  <strong>Code d’inscription</strong>
+                  <p class="muted compact">Un seul code actif pour cet établissement.</p>
+                </div>
+                <span class="status-pill" :class="getRegistrationCode(location.id) ? 'status-ok' : 'status-warning'">
+                  {{ getRegistrationCode(location.id) ? 'Code actif' : 'À régénérer' }}
+                </span>
+              </div>
+              <RegistrationCodeField
+                :id="`registration-code-${location.id}`"
+                :model-value="getRegistrationCode(location.id)"
+                label="Code actif"
+                copyable
+                readonly
+                :hint="getRegistrationCode(location.id)
+                  ? '8 caractères, lettres majuscules et chiffres.'
+                  : location.hasRegistrationCode
+                    ? 'Le code actuel provient d’une ancienne version : régénère-le une fois pour pouvoir le réafficher.'
+                    : 'Régénère le code pour créer le premier code actif.'"
+              />
+              <div class="button-row">
+                <button
+                  class="button button-secondary button-small"
+                  type="button"
+                  :disabled="updatingRegistrationLocationId === location.id"
+                  @click="regenerateRegistrationCode(location)"
+                >
+                  <RotateCcw :size="16" />
+                  {{ updatingRegistrationLocationId === location.id ? 'Régénération…' : 'Régénérer' }}
+                </button>
+              </div>
+            </section>
+
             <div class="button-grid">
               <button class="button button-secondary button-small" type="button" @click="edit(location)">Modifier</button>
               <button class="button button-secondary button-small" type="button" @click="testSavedLocation(location)">Tester</button>
@@ -898,18 +1163,17 @@ onMounted(() => {
         </div>
 
         <div class="admin-impersonation-toolbar">
-          <label class="field">
-            <span>Compte à prévisualiser</span>
-            <select v-model="impersonationTarget">
-              <option value="new">Nouveau — aperçu utilisateur avec mes informations</option>
-              <option v-for="candidate in users.filter(candidate => !candidate.isCurrent)" :key="candidate.id" :value="String(candidate.id)">
+          <label class="field admin-impersonation-field">
+            <span>Voir en tant que</span>
+            <select v-model="impersonationTarget" :disabled="impersonating" @change="startImpersonation">
+              <option value="">-- Choisir --</option>
+              <option value="new">Nouveau</option>
+              <option v-for="candidate in users" :key="candidate.id" :value="String(candidate.id)">
                 {{ candidate.email }}
               </option>
             </select>
+            <small>Nouveau reprend tes données et préférences avec les droits d’un utilisateur classique.</small>
           </label>
-          <button class="button button-primary" type="button" :disabled="impersonating" @click="startImpersonation">
-            {{ impersonating ? 'Ouverture…' : 'Voir en tant que' }}
-          </button>
         </div>
 
         <div class="admin-account-filters">
@@ -954,33 +1218,20 @@ onMounted(() => {
                 <th>Compte</th>
                 <th>Rôle</th>
                 <th>Affiliations</th>
-                <th>Identités 4escape</th>
-                <th>Notifications</th>
-                <th>Appareils</th>
-                <th>Inscription</th>
-                <th>Dernière connexion</th>
-                <th>Actions</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="account in paginatedUsers" :key="account.id">
                 <td>
-                  <strong>{{ account.email }}</strong>
-                  <span v-if="account.isCurrent" class="status-pill status-admin">Toi</span>
+                  <strong class="admin-account-email" :title="account.email">{{ account.email }}</strong>
+                  <span v-if="account.isCurrent" class="status-pill status-admin admin-account-self-pill">Toi</span>
                 </td>
                 <td>
-                  <label class="compact-checkbox">
-                    <input
-                      :checked="getUserDraft(account.id).isAdmin"
-                      type="checkbox"
-                      :disabled="account.isCurrent"
-                      @change="updateUserAdminDraft(account.id, $event)"
-                    >
-                    <span>{{ getUserDraft(account.id).isAdmin ? 'Admin' : 'Utilisateur' }}</span>
-                  </label>
+                  <span class="admin-account-role">{{ account.isAdmin ? 'Admin' : 'Utilisateur' }}</span>
                 </td>
                 <td>
-                  <div v-if="account.affiliationLocationIds.length" class="compact-chip-list">
+                  <div v-if="account.affiliationLocationIds.length" class="compact-chip-list admin-account-affiliation-list">
                     <span v-for="locationId in account.affiliationLocationIds" :key="locationId" class="compact-chip">
                       {{ getAdminLocationLabel(locationId) }}
                     </span>
@@ -988,49 +1239,7 @@ onMounted(() => {
                   <span v-else class="muted compact">Aucune</span>
                 </td>
                 <td>
-                  <div v-if="userLocations.length" class="admin-account-profile-stack">
-                    <label v-for="location in userLocations" :key="location.id" class="field compact-field">
-                      <span>{{ location.label }}</span>
-                      <select
-                        :value="getUserDraft(account.id).profiles[String(location.id)]"
-                        @change="updateUserProfileDraft(account.id, location.id, $event)"
-                      >
-                        <option value="">Aucune</option>
-                        <option v-for="gm in location.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
-                      </select>
-                    </label>
-                  </div>
-                </td>
-                <td class="admin-account-notifications">{{ getUserNotificationSummary(account) }}</td>
-                <td>
-                  <div v-if="account.pushDevices.length" class="compact-chip-list">
-                    <span v-for="device in account.pushDevices" :key="`${device.label}-${device.updatedAt}`" class="compact-chip" :title="formatDateTime(device.updatedAt)">
-                      {{ device.label }}
-                    </span>
-                  </div>
-                  <span v-else class="muted compact">Aucun</span>
-                </td>
-                <td>{{ formatDateTime(account.createdAt) }}</td>
-                <td>{{ formatDateTime(account.lastLoginAt) }}</td>
-                <td>
-                  <div class="admin-account-row-actions">
-                    <button
-                      class="button button-primary button-small"
-                      type="button"
-                      :disabled="savingUserId === account.id"
-                      @click="saveUser(account)"
-                    >
-                      {{ savingUserId === account.id ? 'Enregistrement…' : 'Enregistrer' }}
-                    </button>
-                    <button
-                      class="button button-danger button-small"
-                      type="button"
-                      :disabled="account.isCurrent || deletingUserId === account.id"
-                      @click="removeUser(account)"
-                    >
-                      {{ deletingUserId === account.id ? 'Suppression…' : 'Supprimer' }}
-                    </button>
-                  </div>
+                  <button class="button button-secondary button-small admin-account-manage-button" type="button" @click="openUserEditor(account)">Gérer</button>
                 </td>
               </tr>
             </tbody>
@@ -1045,16 +1254,120 @@ onMounted(() => {
           </div>
         </div>
       </article>
+
+      <div v-if="editingUser" class="modal-backdrop" @click.self="closeUserEditor">
+        <section class="modal-card admin-account-modal" role="dialog" aria-modal="true" aria-labelledby="admin-account-modal-title">
+          <div class="modal-heading">
+            <div class="admin-account-modal-heading">
+              <p class="eyebrow">Compte</p>
+              <h2 id="admin-account-modal-title">{{ editingUser.email }}</h2>
+            </div>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="closeUserEditor"><X :size="20" /></button>
+          </div>
+
+          <div class="admin-account-modal-grid">
+            <section class="admin-account-modal-section">
+              <h3>Rôle</h3>
+              <label class="toggle-row admin-account-role-editor">
+                <span>
+                  <strong>Administrateur</strong>
+                  <small>Donne accès aux paramètres et actions d’administration.</small>
+                </span>
+                <input
+                  :checked="getUserDraft(editingUser.id).isAdmin"
+                  type="checkbox"
+                  :disabled="editingUser.isCurrent"
+                  @change="updateUserAdminDraft(editingUser.id, $event)"
+                >
+              </label>
+            </section>
+
+            <section class="admin-account-modal-section">
+              <h3>Affiliations</h3>
+              <div v-if="userLocations.length" class="admin-account-affiliation-editor">
+                <label v-for="location in userLocations" :key="location.id" class="compact-checkbox admin-account-affiliation-choice">
+                  <input
+                    :checked="getUserDraft(editingUser.id).affiliations[String(location.id)]"
+                    type="checkbox"
+                    @change="updateUserAffiliationDraft(editingUser.id, location.id, $event)"
+                  >
+                  <span>{{ location.label }}</span>
+                </label>
+              </div>
+              <p v-else class="muted compact">Aucun établissement disponible.</p>
+            </section>
+
+            <section class="admin-account-modal-section admin-account-modal-wide">
+              <h3>Identités 4escape</h3>
+              <div v-if="userLocations.length" class="admin-account-profile-editor">
+                <label v-for="location in userLocations" :key="location.id" class="field compact-field">
+                  <span>{{ location.label }}</span>
+                  <select
+                    :value="getUserDraft(editingUser.id).profiles[String(location.id)]"
+                    @change="updateUserProfileDraft(editingUser.id, location.id, $event)"
+                  >
+                    <option value="">Aucune</option>
+                    <option v-for="gm in location.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+
+            <section class="admin-account-modal-section admin-account-modal-wide">
+              <h3>Informations</h3>
+              <dl class="admin-account-details">
+                <div>
+                  <dt>Notifications</dt>
+                  <dd>{{ getUserNotificationSummary(editingUser) }}</dd>
+                </div>
+                <div>
+                  <dt>Appareils</dt>
+                  <dd>
+                    <span v-if="editingUser.pushDevices.length" class="compact-chip-list">
+                      <span v-for="device in editingUser.pushDevices" :key="`${device.label}-${device.updatedAt}`" class="compact-chip" :title="formatDateTime(device.updatedAt)">{{ device.label }}</span>
+                    </span>
+                    <span v-else>Aucun</span>
+                  </dd>
+                </div>
+                <div><dt>Inscription</dt><dd>{{ formatDateTime(editingUser.createdAt) }}</dd></div>
+                <div><dt>Dernière connexion</dt><dd>{{ formatDateTime(editingUser.lastLoginAt) }}</dd></div>
+              </dl>
+            </section>
+          </div>
+
+          <div class="admin-account-modal-actions">
+            <button
+              class="button button-danger"
+              type="button"
+              :disabled="editingUser.isCurrent || deletingUserId === editingUser.id"
+              @click="removeUser(editingUser)"
+            >
+              {{ deletingUserId === editingUser.id ? 'Suppression…' : 'Supprimer le compte' }}
+            </button>
+            <div class="button-row compact-button-row">
+              <button class="button button-secondary" type="button" @click="closeUserEditor">Annuler</button>
+              <button
+                class="button button-primary"
+                type="button"
+                :disabled="savingUserId === editingUser.id"
+                @click="saveUser(editingUser)"
+              >
+                {{ savingUserId === editingUser.id ? 'Enregistrement…' : 'Enregistrer' }}
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
     </template>
 
-    <template v-else-if="activeAdminTab === 'sync'">
+    <template v-else-if="activeAdminTab === 'personalization'">
       <article class="panel">
         <div class="panel-heading">
           <div>
             <h2>Synchronisation automatique</h2>
             <p class="muted">Les vérifications sont déclenchées sur des minutes se terminant par 0 ou 5. Le cache existant reste visible pendant chaque mise à jour.</p>
           </div>
-          <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadSyncSettings">
+          <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadPersonalizationSettings">
             <RefreshCw :size="16" :class="{ spinning: loadingSyncSettings }" />
             Actualiser
           </button>
@@ -1066,7 +1379,15 @@ onMounted(() => {
             <p class="muted compact">Actualise les 2/3 semaines de planning mises en cache pour tous les GMs de chaque établissement.</p>
             <label class="field">
               <span>Intervalle en minutes</span>
-              <input v-model.number="planningSyncIntervalMinutes" type="number" min="5" max="1440" list="admin-sync-suggestions">
+              <input
+                v-model.number="planningSyncIntervalMinutes"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                list="admin-sync-suggestions"
+                @pointerdown="clearSyncIntervalInput('planning', $event)"
+                @focus="clearSyncIntervalInput('planning', $event)"
+              >
             </label>
             <button class="button button-primary" type="button" :disabled="savingPlanningSync" @click="savePlanningSyncInterval">
               {{ savingPlanningSync ? 'Enregistrement…' : 'Enregistrer' }}
@@ -1075,10 +1396,18 @@ onMounted(() => {
 
           <section class="admin-sync-card">
             <h3>Stats</h3>
-            <p class="muted compact">Par défaut 30 min. Après le premier remplissage mensuel, seuls la journée civile en cours et les éventuels jours non finalisés sont resynchronisés.</p>
+            <p class="muted compact">Après le premier remplissage mensuel, seuls la journée civile en cours et les éventuels jours non finalisés sont resynchronisés.</p>
             <label class="field">
               <span>Intervalle en minutes</span>
-              <input v-model.number="statsSyncIntervalMinutes" type="number" min="5" max="1440" list="admin-sync-suggestions">
+              <input
+                v-model.number="statsSyncIntervalMinutes"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                list="admin-sync-suggestions"
+                @pointerdown="clearSyncIntervalInput('stats', $event)"
+                @focus="clearSyncIntervalInput('stats', $event)"
+              >
             </label>
             <button class="button button-primary" type="button" :disabled="savingStatsSync" @click="saveStatsSyncInterval">
               {{ savingStatsSync ? 'Enregistrement…' : 'Enregistrer' }}
@@ -1087,10 +1416,157 @@ onMounted(() => {
         </div>
 
         <datalist id="admin-sync-suggestions">
-          <option v-for="value in syncIntervalSuggestions" :key="value" :value="value"></option>
+          <option v-for="value in syncIntervalSuggestions" :key="value" :value="`${value} minutes`"></option>
         </datalist>
-        <p class="muted compact">Suggestions : {{ syncIntervalSuggestions.join(' / ') }} minutes. Les champs restent éditables pour utiliser une autre valeur.</p>
       </article>
+
+      <article class="panel admin-notification-customization">
+        <div class="panel-heading">
+          <div>
+            <h2>Notifications</h2>
+            <p class="muted">Personnalise le contenu global des notifications Push. Les variables entre accolades sont remplacées au moment de l’envoi.</p>
+          </div>
+        </div>
+
+        <p v-if="!notificationTemplates" class="muted">Chargement de la personnalisation…</p>
+
+        <div v-else class="admin-notification-template-list">
+          <section v-for="meta in notificationTemplateMeta" :key="meta.key" class="admin-notification-template-card">
+            <div class="admin-notification-template-heading">
+              <div>
+                <h3>{{ meta.title }}</h3>
+                <p class="muted compact">{{ meta.description }}</p>
+              </div>
+            </div>
+
+            <div class="notification-variable-list" aria-label="Variables disponibles">
+              <span class="muted compact">Variables :</span>
+              <code v-for="variable in meta.variables" :key="variable">{{ variable }}</code>
+            </div>
+
+            <div class="admin-notification-fields">
+              <label class="field">
+                <span>Provenance optionnelle</span>
+                <input v-model="notificationTemplates[meta.key].source" type="text" maxlength="80" placeholder="Ex. {gm}">
+                <small>Ajoutée au début du titre. Le nom de l’application affiché par le téléphone reste 4GMs.</small>
+              </label>
+
+              <label class="field">
+                <span>Titre</span>
+                <input v-model="notificationTemplates[meta.key].title" type="text" maxlength="140" required>
+              </label>
+
+              <label class="field admin-notification-body-field">
+                <span>Contenu</span>
+                <textarea v-model="notificationTemplates[meta.key].body" rows="3" maxlength="300" required></textarea>
+              </label>
+            </div>
+
+            <label class="toggle-row admin-notification-persistent-toggle">
+              <span>
+                <strong>Garder la notification affichée</strong>
+                <small>Demande au navigateur de la conserver jusqu’à une action de l’utilisateur, lorsque le système le permet.</small>
+              </span>
+              <input v-model="notificationTemplates[meta.key].requireInteraction" type="checkbox">
+            </label>
+
+            <label class="field admin-notification-click-action">
+              <span>Action au clic sur la notification</span>
+              <select v-model="notificationTemplates[meta.key].clickTarget">
+                <option v-for="target in getNotificationActionTargets(meta.key)" :key="target.value" :value="target.value">{{ target.label }}</option>
+              </select>
+            </label>
+
+            <div class="admin-notification-actions-editor">
+              <label class="field admin-notification-action-count">
+                <span>Boutons d’action</span>
+                <select :value="notificationTemplates[meta.key].actions.length" @change="setNotificationActionCount(meta.key, ($event.target as HTMLSelectElement).value)">
+                  <option :value="0">Aucun</option>
+                  <option :value="1">1 bouton</option>
+                  <option :value="2">2 boutons</option>
+                </select>
+              </label>
+
+              <div v-if="notificationTemplates[meta.key].actions.length" class="admin-notification-action-list">
+                <div v-for="(action, actionIndex) in notificationTemplates[meta.key].actions" :key="actionIndex" class="admin-notification-action-row">
+                  <label class="field">
+                    <span>Texte du bouton {{ actionIndex + 1 }}</span>
+                    <input v-model="action.label" type="text" maxlength="32" required>
+                  </label>
+                  <label class="field">
+                    <span>Action</span>
+                    <select v-model="action.target">
+                      <option v-for="target in getNotificationActionTargets(meta.key)" :key="target.value" :value="target.value">{{ target.label }}</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-notification-preview" aria-label="Aperçu de la notification">
+              <span class="eyebrow compact">Aperçu</span>
+              <strong>
+                <template v-if="renderNotificationPreview(notificationTemplates[meta.key], 'source')">
+                  {{ renderNotificationPreview(notificationTemplates[meta.key], 'source') }} ·
+                </template>
+                {{ renderNotificationPreview(notificationTemplates[meta.key], 'title') }}
+              </strong>
+              <p>{{ renderNotificationPreview(notificationTemplates[meta.key], 'body') }}</p>
+              <div v-if="notificationTemplates[meta.key].actions.length" class="admin-notification-preview-actions">
+                <span v-for="action in notificationTemplates[meta.key].actions" :key="`${action.label}-${action.target}`">{{ action.label }}</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div v-if="notificationTemplates" class="admin-notification-save-row">
+          <button class="button button-primary" type="button" :disabled="savingNotificationTemplates" @click="saveNotificationTemplates">
+            {{ savingNotificationTemplates ? 'Enregistrement…' : 'Enregistrer les notifications' }}
+          </button>
+        </div>
+      </article>
+    </template>
+
+    <template v-else-if="activeAdminTab === 'feedback'">
+      <article class="panel admin-feedback-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>Retours utilisateurs</h2>
+            <p class="muted">Bugs, idées et conseils envoyés depuis l’application.</p>
+          </div>
+          <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback" @click="loadFeedback">Actualiser</button>
+        </div>
+        <p v-if="loadingFeedback" class="muted">Chargement…</p>
+        <p v-else-if="feedbackEntries.length === 0" class="empty-state compact-empty">Aucun retour pour le moment.</p>
+        <div v-else class="admin-feedback-table-wrap">
+          <table class="admin-feedback-table">
+            <thead><tr><th>Email</th><th>Date</th><th aria-label="Action"></th></tr></thead>
+            <tbody>
+              <tr v-for="entry in feedbackEntries" :key="entry.id" :class="`feedback-status-${entry.status}`">
+                <td>{{ entry.email }}</td>
+                <td>{{ formatFeedbackDate(entry.createdAt) }}</td>
+                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click="feedbackModalId = entry.id"><Eye :size="18" /></button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title" @click.self="feedbackModalId = null">
+        <section class="modal-card admin-feedback-modal">
+          <div class="modal-heading">
+            <div><p class="eyebrow">Retour utilisateur</p><h2 id="feedback-admin-title">{{ selectedFeedback.email }}</h2></div>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackModalId = null"><X :size="20" /></button>
+          </div>
+          <p class="muted compact">{{ formatFeedbackDate(selectedFeedback.createdAt) }}</p>
+          <label class="field"><span>Message</span><textarea :value="selectedFeedback.message" rows="8" readonly></textarea></label>
+          <div class="admin-feedback-modal-actions">
+            <button class="button feedback-todo-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'todo')">À traiter</button>
+            <button class="button button-danger" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'delete')">Supprimer</button>
+            <button class="button feedback-done-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'done')">Traité</button>
+          </div>
+        </section>
+      </div>
     </template>
 
     <template v-else-if="activeAdminTab === 'logs'">
@@ -1158,42 +1634,5 @@ onMounted(() => {
       </article>
     </template>
 
-    <template v-else>
-      <article class="panel">
-        <h2>Codes d’inscription par escape</h2>
-        <p class="muted">Chaque code donne accès uniquement à l’escape correspondant. Le compte devra ensuite vérifier son affiliation avec ses propres identifiants 4escape.</p>
-        <div v-if="locations.length" class="registration-location-list">
-          <form
-            v-for="location in locations"
-            :key="location.id"
-            class="registration-location-card"
-            @submit.prevent="updateRegistrationCode(location)"
-          >
-            <div class="card-title-row">
-              <strong>{{ location.label }}</strong>
-              <span class="status-pill" :class="location.hasRegistrationCode ? 'status-ok' : 'status-warning'">
-                {{ location.hasRegistrationCode ? 'Code configuré' : 'À configurer' }}
-              </span>
-            </div>
-            <RegistrationCodeField
-              :id="`registration-code-${location.id}`"
-              :model-value="getRegistrationCode(location.id)"
-              label="Nouveau code"
-              copyable
-              @update:model-value="setRegistrationCode(location.id, $event)"
-              hint="8 caractères, lettres majuscules et chiffres."
-              required
-            />
-            <div class="button-row">
-              <button class="button button-secondary" type="button" @click="generateRegistrationCode(location.id)"><RotateCcw :size="16" /> Régénérer</button>
-              <button class="button button-primary" :disabled="updatingRegistrationLocationId === location.id">
-                {{ updatingRegistrationLocationId === location.id ? 'Enregistrement…' : 'Enregistrer ce code' }}
-              </button>
-            </div>
-          </form>
-        </div>
-        <p v-else class="empty-state">Ajoute d’abord un établissement.</p>
-      </article>
-    </template>
   </section>
 </template>

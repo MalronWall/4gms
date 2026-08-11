@@ -24,6 +24,8 @@ const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
   playerCount: 3,
   teamCount: 1,
   customerName: 'Client Test',
+  phoneNumber: '+33 6 12 34 56 78',
+  customerEmail: 'client@example.com',
   paymentStatus: 'paid',
   remainingDue: 0,
   amountPaid: 91,

@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -18,6 +19,14 @@ export default defineConfig({
         target: 'http://127.0.0.1:3000',
         changeOrigin: false
       }
+    }
+  },
+  test: {
+    // Keep local checks compact while retaining the details needed to diagnose failed tests.
+    reporters: ['dot'],
+    diff: {
+      expand: false,
+      truncateThreshold: 8
     }
   }
 })

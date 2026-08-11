@@ -8,4 +8,12 @@ describe('Vite development proxy', () => {
     expect(proxy).toHaveProperty('^/api/')
     expect(proxy).not.toHaveProperty('/api')
   })
+
+  it('keeps local test output compact and truncates large assertion diffs', () => {
+    expect(viteConfig.test?.reporters).toEqual(['dot'])
+    expect(viteConfig.test?.diff).toMatchObject({
+      expand: false,
+      truncateThreshold: 8
+    })
+  })
 })

@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 const read = (file: string) => readFileSync(file, 'utf8')
 
-describe('v0.11 UX regressions', () => {
-  it('keeps Alerts after logout in the header and keeps its mobile label visible', () => {
+describe('v1.0 UX regressions', () => {
+  it('centers Alerts in the mobile header while preserving its label', () => {
     const app = read('src/frontend/App.vue')
     const styles = read('src/frontend/styles.css')
     const logoutIndex = app.indexOf('logout-button')
@@ -13,10 +13,10 @@ describe('v0.11 UX regressions', () => {
     expect(logoutIndex).toBeGreaterThan(-1)
     expect(alertsIndex).toBeGreaterThan(logoutIndex)
     expect(app).toContain('<span>Alertes</span>')
-    expect(styles).toMatch(/@media \(max-width: 979px\)[\s\S]*\.topbar-alert-button span \{\s*display: inline;/)
+    expect(styles).toMatch(/@media \(max-width: 979px\)[\s\S]*?\.topbar-alert-button \{[\s\S]*?position: absolute;[\s\S]*?left: 50%;[\s\S]*?top: 50%;[\s\S]*?transform: translate\(-50%, -50%\);/)
   })
 
-  it('keeps reservation notifications first and explains insecure mobile push contexts', () => {
+  it('keeps reservation notifications first without the removed establishment status chip or operational-day wording', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const reservationIndex = settings.indexOf('Réservations de mes créneaux')
     const shiftAlertsIndex = settings.indexOf('Notification des alertes de la part d’autres GMs')
@@ -26,33 +26,110 @@ describe('v0.11 UX regressions', () => {
     expect(settings).toContain('location.notificationsEnabled')
     expect(settings).toContain('pushSecureContext')
     expect(settings).toContain('Les notifications Web Push sont bloquées par le navigateur sur une adresse réseau en HTTP')
+    expect(settings).not.toContain("Notifications {{ location.notificationsEnabled ? 'ON' : 'OFF' }}")
+    expect(settings).not.toContain('Une journée GM va de 06:00 à 06:00')
+    expect(settings).not.toContain('Chaque jour sélectionné suit la même période 06:00 → 06:00')
+    expect(settings).toContain("(Non obligatoire mais fortement conseillé pour aider) Tu reçois les alertes des autres GMs si tu es sur le planning de cette journée (partie réservée ou non), de 1 h avant ta première game à 1 h après ta dernière. Les trous entre deux games d'une même journée sont aussi concernés.")
   })
 
-  it('links every planning room and exposes the 4escape helper for booked modals', () => {
+  it('opens only the matching 4escape planning day and removes the browser helper UI', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
+    const stats = read('src/frontend/views/StatsView.vue')
     const settings = read('src/frontend/views/SettingsView.vue')
-    const helper = read('public/4gms-4escape-helper.user.js')
+    const planningRoute = read('src/backend/routes/planning.ts')
 
     expect(planning).toContain("return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}`")
-    expect(planning).not.toContain("visibleFieldSet.has('bookingLink') && item.bookingId")
-    expect(settings).toContain('/4gms-4escape-helper.user.js')
-    expect(helper).toContain('MutationObserver')
-    expect(helper).toContain("targetType === 'bookingId' ? `.booking-${targetId}` : `.slot-${targetId}`")
-    expect(helper).toContain("new MouseEvent('click'")
-    expect(helper).toContain('triggerTargetClick(targetElement)')
-    expect(helper).toContain("cleanUrl.searchParams.delete('slotId')")
-    expect(read('src/backend/routes/planning.ts')).toContain('slotId: planningItem.bookingId ? null : planningItem.id')
+    expect(stats).toContain("`/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}`")
+    expect(planningRoute).toContain('const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}`')
+    expect(planningRoute).not.toContain("searchParams.set('bookingId'")
+    expect(planningRoute).not.toContain("searchParams.set('slotId'")
+    expect(settings).not.toContain('Ouverture automatique du panneau 4escape')
+    expect(settings).not.toContain('/4gms-4escape-helper.user.js')
   })
 
-  it('uses one selectable invitation-code field and supports full formatted copy and paste', () => {
+  it('truncates reservation links before they can push status chips off small planning layouts', () => {
+    const styles = read('src/frontend/styles.css')
+
+    expect(styles).toMatch(/\.schedule-room \.booking-link \{[\s\S]*?overflow: hidden;[\s\S]*?text-overflow: ellipsis;[\s\S]*?white-space: nowrap;/)
+    expect(styles).toMatch(/\.timeline-main > \.booking-link \{[\s\S]*?flex: 1 1 auto;[\s\S]*?text-overflow: ellipsis;/)
+    expect(styles).toMatch(/\.schedule-card-top \.status-pill,[\s\S]*?flex: 0 0 auto;/)
+    expect(styles).toMatch(/@media \(max-width: 460px\)[\s\S]*?\.planning-table \.booking-link \{[\s\S]*?max-width: 38vw;[\s\S]*?text-overflow: ellipsis;/)
+  })
+
+  it('styles estimation inputs as unified focusable controls', () => {
+    const styles = read('src/frontend/styles.css')
+
+    expect(styles).toMatch(/\.stats-compensation-modal \.input-suffix \{[\s\S]*?border: 1px solid var\(--border-strong\);[\s\S]*?border-radius: 11px;/)
+    expect(styles).toMatch(/\.stats-compensation-modal \.input-suffix:focus-within \{[\s\S]*?border-color: var\(--primary\);/)
+    expect(styles).toMatch(/\.stats-compensation-modal \.input-suffix > span \{[\s\S]*?border-left: 1px solid var\(--border\);/)
+  })
+
+  it('uses readable subtle active tabs on the white theme', () => {
+    const styles = read('src/frontend/styles.css')
+    const app = read('src/frontend/App.vue')
+
+    expect(styles).toContain(":root[data-theme-background='light'] .settings-tabs button.active")
+    expect(styles).toContain(":root[data-theme-background='light'] .admin-tab-active")
+    expect(styles).toContain(":root[data-theme-background='light'] .view-switcher button.active")
+    expect(styles).toContain('background: color-mix(in srgb, var(--primary) 12%, var(--surface));')
+    expect(styles).toContain('color: var(--primary);')
+    expect(app).toContain('src="/logo-light.svg"')
+  })
+
+  it('keeps one read-only active invitation code that regeneration replaces immediately', () => {
     const field = read('src/frontend/components/RegistrationCodeField.vue')
     const admin = read('src/frontend/views/AdminView.vue')
+    const adminRoute = read('src/backend/routes/admin.ts')
+    const database = read('src/backend/lib/database.ts')
 
     expect(field).toContain('placeholder="XXXX-XXXX"')
-    expect(field).toContain('@paste="handlePaste"')
-    expect(field).toContain('@focus="handleFocus"')
+    expect(field).toContain(':readonly="readonly"')
     expect(field).toContain("document.execCommand('copy')")
-    expect(admin).toContain('copyable')
+    expect(admin).toContain('label="Code actif"')
+    expect(admin).toContain('readonly')
+    expect(admin).toContain("await apiRequest(`/api/admin/locations/${location.id}/registration-code`")
+    expect(admin).not.toContain('Enregistrer ce code')
+    expect(adminRoute).toContain('setLocationRegistrationCode(')
+    expect(database).toContain('code_ciphertext TEXT')
+  })
+
+  it('keeps account filters complete while exposing only four responsive table columns and the editor modal', () => {
+    const admin = read('src/frontend/views/AdminView.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(admin).toContain('<th>Compte</th>')
+    expect(admin).toContain('<th>Rôle</th>')
+    expect(admin).toContain('<th>Affiliations</th>')
+    expect(admin).toContain('<th>Action</th>')
+    expect(admin).toContain('admin-account-modal')
+    expect(admin).toContain('updateUserAffiliationDraft')
+    expect(admin).toContain('...user.profiles.map(profile => profile.gmName || profile.gmExternalId)')
+    expect(admin).toContain('...user.pushDevices.map(device => device.label)')
+    expect(admin).toContain('getUserNotificationSummary(user)')
+    expect(styles).toMatch(/\.admin-accounts-table \{[\s\S]*?min-width: 0;[\s\S]*?table-layout: fixed;/)
+    expect(styles).toMatch(/@media \(max-width: 600px\)[\s\S]*?\.admin-accounts-table th:nth-child\(4\) \{ width: 19%; \}/)
+    expect(styles).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.admin-account-pagination > \.button-row \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
+    expect(styles).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.admin-account-modal-actions > \.button-row \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
+  })
+
+  it('keeps synchronization intervals editable with selectable suggestions and removes obsolete helper text', () => {
+    const admin = read('src/frontend/views/AdminView.vue')
+
+    expect(admin).toContain('list="admin-sync-suggestions"')
+    expect(admin).toContain("@pointerdown=\"clearSyncIntervalInput('planning', $event)\"")
+    expect(admin).toContain("@pointerdown=\"clearSyncIntervalInput('stats', $event)\"")
+    expect(admin).toContain('<datalist id="admin-sync-suggestions">')
+    expect(admin).toContain(':value="`${value} minutes`"')
+    expect(admin).not.toContain('{{ value }} minutes')
+    expect(admin).not.toContain('Suggestions :')
+    expect(admin).not.toContain('Par défaut 30 min.')
+  })
+
+  it('shows the autosave status only while preferences are being saved', () => {
+    const settings = read('src/frontend/views/SettingsView.vue')
+
+    expect(settings).toContain('<p v-if="savingPlanning" class="planning-autosave-status muted">Enregistrement…</p>')
+    expect(settings).not.toContain('Les modifications sont enregistrées.')
   })
 
   it('shows a loader on the API-triggering button including pointer-only mobile activation', () => {
@@ -65,13 +142,17 @@ describe('v0.11 UX regressions', () => {
     expect(styles).toContain('.api-button-loading::before')
   })
 
-  it('provides searchable paginated account administration and safe admin impersonation', () => {
+  it('preserves searchable paginated account administration and safe admin impersonation', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const adminRoute = read('src/backend/routes/admin.ts')
     const authRoute = read('src/backend/routes/auth.ts')
 
     expect(admin).toContain('Voir en tant que')
-    expect(admin).toContain('Nouveau — aperçu utilisateur avec mes informations')
+    expect(admin).toContain('<option value="">-- Choisir --</option>')
+    expect(admin).toContain('<option value="new">Nouveau</option>')
+    expect(admin).toContain('v-for="candidate in users"')
+    expect(admin).toContain('@change="startImpersonation"')
+    expect(admin).not.toContain('Nouveau — aperçu utilisateur avec mes informations')
     expect(admin).toContain('admin-accounts-table')
     expect(admin).toContain('accountSearch')
     expect(admin).toContain('accountRoleFilter')
@@ -81,13 +162,94 @@ describe('v0.11 UX regressions', () => {
     expect(authRoute).toContain("app.post('/api/auth/revert-admin'")
   })
 
-  it('keeps the light theme on semantic surfaces and provides a dedicated light logo', () => {
-    const styles = read('src/frontend/styles.css')
-    const app = read('src/frontend/App.vue')
+  it('merges invitation codes into establishments and exposes personalization instead of separate registration and sync tabs', () => {
+    const admin = read('src/frontend/views/AdminView.vue')
 
-    expect(styles).toContain(":root[data-theme-background='light'] .planning-day-details")
-    expect(styles).toContain("--text: #16181c")
-    expect(styles).toContain("background: var(--surface);")
-    expect(app).toContain('src="/logo-light.svg"')
+    expect(admin).toContain('Établissement')
+    expect(admin).toContain('Personnalisation')
+    expect(admin).toContain('admin-location-registration')
+    expect(admin).toContain('Synchronisation automatique')
+    expect(admin).toContain('Enregistrer les notifications')
+    expect(admin).not.toContain("activeAdminTab === 'registration'")
+    expect(admin).not.toContain("activeAdminTab === 'sync'")
+    expect(admin).not.toContain('Codes d’inscription par escape')
   })
+
+  it('moves the compact administrator chip into the account header and keeps only the shield icon visible', () => {
+    const app = read('src/frontend/App.vue')
+    const admin = read('src/frontend/views/AdminView.vue')
+    const accountIndex = app.indexOf('<div class="topbar-account">')
+    const pillIndex = app.indexOf('topbar-admin-pill', accountIndex)
+    const emailIndex = app.indexOf('account-email', accountIndex)
+
+    expect(accountIndex).toBeGreaterThan(-1)
+    expect(pillIndex).toBeGreaterThan(accountIndex)
+    expect(pillIndex).toBeLessThan(emailIndex)
+    expect(app).toContain('<ShieldCheck :size="15" />')
+    expect(admin).not.toContain('<span class="status-pill status-admin">Admin</span>')
+  })
+
+  it('keeps the empty planning cache wording with the explicit synchronized timestamp prefix', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+
+    expect(planning).toContain('<strong>Aucun créneau pour toi.</strong>')
+    expect(planning).toContain('Dernière synchronisation : le {{ formatLastSyncDetails() }}.')
+    expect(planning).toContain('const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}`')
+  })
+
+  it('supports editable notification content, provenance, persistence and up to two actions', () => {
+    const admin = read('src/frontend/views/AdminView.vue')
+    const serviceWorker = read('public/sw.js')
+    const notificationService = read('src/backend/services/notificationService.ts')
+
+    expect(admin).toContain('Provenance optionnelle')
+    expect(admin).toContain('Boutons d’action')
+    expect(admin).toContain('<option :value="2">2 boutons</option>')
+    expect(admin).toContain('Garder la notification affichée')
+    expect(serviceWorker).toContain('const actions = Array.isArray(payload.actions)')
+    expect(serviceWorker).toContain('event.notification.data?.actionHandlers?.[event.action]')
+    expect(serviceWorker).toContain('event.notification.data?.clickHandler')
+    expect(admin).toContain('Action au clic sur la notification')
+    expect(admin).toContain('Ouvrir 4GMs')
+    expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
+    expect(serviceWorker).toContain("credentials: 'include'")
+    expect(notificationService).toContain("buildTemplatePayload('planningReservation'")
+    expect(admin).toContain("label: 'Fermer la notification'")
+    expect(admin).toContain("label: \"Envoyer « J'arrive » à ceux sur place\"")
+    expect(admin).toContain("key: 'gmArrival' as const")
+  })
+
+  it('keeps mandatory planning identity fields hidden from toggles and supports shared escape ordering', () => {
+    const settings = read('src/frontend/views/SettingsView.vue')
+    const preferences = read('src/frontend/planningPreferences.ts')
+    const database = read('src/backend/lib/database.ts')
+
+    expect(preferences).not.toContain("{ value: 'date', label: 'Date' }")
+    expect(preferences).not.toContain("{ value: 'start', label: 'Heure de début' }")
+    expect(preferences).not.toContain("{ value: 'room', label: 'Salle' }")
+    expect(preferences).not.toContain("value: 'source'")
+    expect(settings).toContain('La date, l’heure de début et la salle sont toujours affichées.')
+    expect(settings).toContain('moveLocation(location.id, -1)')
+    expect(settings).toContain('moveLocation(location.id, 1)')
+    expect(database).toContain('location_order_json')
+    expect(database).toContain('sortLocationsForUser')
+  })
+
+  it('adds user-only feedback navigation and administrator triage with status colors', () => {
+    const app = read('src/frontend/App.vue')
+    const feedback = read('src/frontend/views/FeedbackView.vue')
+    const admin = read('src/frontend/views/AdminView.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(app).toContain('v-if="!user.isAdmin"')
+    expect(app).toContain('<Vote class="nav-icon-svg"')
+    expect(feedback).toContain("await apiRequest('/api/feedback'")
+    expect(admin).toContain("activeAdminTab === 'feedback'")
+    expect(admin).toContain('pendingFeedbackCount')
+    expect(admin).toContain("updateFeedback(selectedFeedback, 'todo')")
+    expect(admin).toContain("updateFeedback(selectedFeedback, 'done')")
+    expect(styles).toContain('.feedback-status-todo')
+    expect(styles).toContain('.feedback-status-done')
+  })
+
 })

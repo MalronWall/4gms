@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
+import type { AuthenticatedUser } from '../types.js'
 import { requireUser } from '../lib/auth.js'
 import { findLocationById, getUserGmProfile, getUserLocationVerifiedAt, hasUserLocationAffiliation, type AppDatabase } from '../lib/database.js'
-import { getGmAlertContext, sendGmAlert, type GmAlertType } from '../services/alertService.js'
+import { getGmAlertContext, sendGmAlert, sendGmArrivalAlert, type GmAlertType } from '../services/alertService.js'
 import { LogService } from '../services/logService.js'
 import { NotificationService } from '../services/notificationService.js'
 
@@ -15,6 +16,28 @@ const parseLocationId = (value: unknown) => {
   }
 
   return locationId
+}
+
+
+// Validate access to one alert action so manual alerts and push replies follow the same security rules.
+const validateAlertAccess = (
+  database: AppDatabase,
+  user: AuthenticatedUser,
+  locationId: number
+) => {
+  if (!findLocationById(database, locationId)) {
+    return { status: 404, message: 'Établissement introuvable' }
+  }
+
+  if (user.isFreshPreview || (!user.isAdmin && !hasUserLocationAffiliation(database, user.id, locationId))) {
+    return { status: 403, message: 'Cet établissement ne fait pas partie de tes affiliations' }
+  }
+
+  if (!user.isAdmin && (!getUserLocationVerifiedAt(database, user.id, locationId) || !getUserGmProfile(database, user.id, locationId))) {
+    return { status: 409, message: 'Vérifie d’abord ton affiliation et ton identité GM pour cet escape' }
+  }
+
+  return null
 }
 
 
@@ -42,7 +65,7 @@ export const registerAlertRoutes = (
         return reply.code(404).send({ message: 'Établissement introuvable' })
       }
 
-      if (user.isFreshPreview || (!user.isAdmin && !hasUserLocationAffiliation(database, user.id, locationId))) {
+      if (!user.isAdmin && !user.isFreshPreview && !hasUserLocationAffiliation(database, user.id, locationId)) {
         return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
       }
 
@@ -74,16 +97,10 @@ export const registerAlertRoutes = (
         throw new Error('Alerte invalide')
       }
 
-      if (!findLocationById(database, locationId)) {
-        return reply.code(404).send({ message: 'Établissement introuvable' })
-      }
+      const accessError = validateAlertAccess(database, user, locationId)
 
-      if (user.isFreshPreview || (!user.isAdmin && !hasUserLocationAffiliation(database, user.id, locationId))) {
-        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
-      }
-
-      if (!user.isAdmin && (!getUserLocationVerifiedAt(database, user.id, locationId) || !getUserGmProfile(database, user.id, locationId))) {
-        return reply.code(409).send({ message: 'Vérifie d’abord ton affiliation et ton identité GM pour cet escape' })
+      if (accessError) {
+        return reply.code(accessError.status).send({ message: accessError.message })
       }
 
       const result = await sendGmAlert(
@@ -100,6 +117,53 @@ export const registerAlertRoutes = (
       return { success: true, ...result }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Impossible d’envoyer l’alerte'
+      return reply.code(400).send({ message })
+    }
+  })
+
+
+  app.post('/api/alerts/arriving', {
+    config: { rateLimit: { max: 12, timeWindow: '5 minutes' } }
+  }, async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const body = request.body as { locationId?: unknown; roomId?: unknown; alertType?: unknown; type?: unknown }
+      const locationId = parseLocationId(body.locationId)
+      const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : ''
+      const rawType = body.alertType ?? body.type
+      const alertType = typeof rawType === 'string' && ALERT_TYPES.has(rawType as GmAlertType)
+        ? rawType as GmAlertType
+        : null
+
+      if (!roomId || !alertType) {
+        throw new Error('Alerte invalide')
+      }
+
+      const accessError = validateAlertAccess(database, user, locationId)
+
+      if (accessError) {
+        return reply.code(accessError.status).send({ message: accessError.message })
+      }
+
+      const result = await sendGmArrivalAlert(
+        database,
+        notificationService,
+        logService,
+        timezone,
+        user.id,
+        locationId,
+        roomId,
+        alertType
+      )
+
+      return { success: true, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossible d’envoyer la réponse J’arrive'
       return reply.code(400).send({ message })
     }
   })

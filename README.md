@@ -2,28 +2,29 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **0.11.0**
+Version actuelle : **1.0.0**
 
-## État de la v0.11.0
+## État de la v1.0.0
 
-La v0.11.0 consolide les alertes, l’administration des comptes, l’accès au planning 4escape et les variantes de thème. Elle fournit notamment :
+La v1.0.0 stabilise la première version de production de 4GMs sans modifier les règles métier sensibles de dates et d'heures. Elle ajoute notamment :
 
-- bouton `Alertes` placé après `Déconnexion` dans le header desktop, avec le libellé également conservé sur mobile
-- modale d’alerte avec sélection obligatoire de la salle et présélection automatique de la salle d’une game réservée assignée au GM entre 10 minutes avant son début et 10 minutes après sa fin
-- restauration en première position de la préférence `Réservations de mes créneaux`, indépendante des préférences d’alertes planning et responsable/soutien
-- message explicite lorsque Web Push est testé depuis une adresse réseau HTTP non sécurisée ; HTTPS reste requis par le navigateur sur mobile hors localhost
-- `Lien vers le planning` appliqué au nom de salle de tous les créneaux visibles ; une réservation connue transmet aussi son `bookingId`
-- helper navigateur optionnel `public/4gms-4escape-helper.user.js` qui attend l’apparition de `.booking-[bookingId]` ou `.slot-[slotId]` sur 4escape puis déclenche le clic après le rendu de leur calendrier
-- code d’invitation saisi dans un champ unique `XXXX-XXXX`, collable avec ou sans tiret, sélectionnable intégralement et copiable avec un bouton dédié dans l’administration
-- loader et désactivation temporaire du bouton à l’origine d’un appel API, y compris sur les navigateurs mobiles qui ne donnent pas systématiquement le focus au bouton touché
-- `Admin > Comptes` transformé en tableau complet avec recherche, filtres rôle/notifications, pagination, affiliations, identités GM, préférences de notifications, appareils et dates d’activité
-- mode administrateur `Voir en tant que` pour ouvrir l’application comme un utilisateur existant ou comme `Nouveau`, avec `Revenir Admin` à la place de `Déconnexion`
-- thème Blanc repris avec des surfaces claires cohérentes, textes sombres, logo dédié, cartes, tableaux, timeline, modales, champs et bordures adaptés
-- tests de régression ajoutés pour les alertes, la salle courante, l’impersonation administrateur, le helper 4escape, les codes d’invitation, les loaders API, les notifications et le thème clair
-- toutes les routes backend restent sous `/api`
-- `npm run dev` exécute toujours `typecheck + tests + build` avant le démarrage des serveurs
+- nouveau texte d'aide pour les alertes entre Game Masters dans `Paramètres > Notifications`
+- champs optionnels `Téléphone de la réservation` et `Adresse mail de la réservation` dans `Paramètres > Vue du planning` ; le backend lit directement `booking.customer.user.phone_mobile` et `booking.customer.user.email` dans `/admin/planning/json`, puis les affiche sous forme de liens `tel:` et `mailto:`
+- extraction et affichage dans `Stats` des photos signalées par `bookingIcons` dans `/admin/planning/json` : les marqueurs entièrement en majuscules (`ICON_PHOTO`, `AVATAR`, `VOUCHER_USED`...) sont ignorés et les autres valeurs deviennent des URLs Cloudinary 4escape
+- onglet `Admin > Personnalisation` regroupant les fréquences de synchronisation et l'édition mobile-first des notifications Push : provenance, titre, contenu avec retours à la ligne conservés, action au clic sur la notification et jusqu'à deux boutons d'action (`Ouvrir 4GMs`, `Fermer la notification`, et `Envoyer « J'arrive » à ceux sur place` pour les alertes GM)
+- ordre personnel des établissements modifiable depuis `Paramètres > Établissements`, partagé avec la vue Plannings ; date, heure de début et salle restent toujours affichées tandis que les champs optionnels sont configurables
+- nouvel onglet utilisateur `Retours` pour envoyer bugs, demandes de fonctionnalités ou conseils, avec triage administrateur `À traiter` / `Traité` / suppression et compteur des retours non traités
+- les photos de réservation affichées dans Stats utilisent un fond rond blanc/gris discret pour rester lisibles quel que soit le thème
+- codes d'inscription déplacés directement dans la carte du bon établissement ; les onglets Admin séparés `Inscriptions` et `Synchronisation` sont supprimés
+- `Admin > Comptes` enrichi d'une ligne `Voir en tant que` : choix direct d'un compte enregistré ou aperçu `Nouveau` avec les mêmes données/préférences que l'administrateur mais sans ses droits d'administration
+- publication automatique d'une image Docker versionnée sur GitHub Container Registry à chaque push sur `master` ou `main`
+- tags Docker publiés pour la version exacte, la version mineure, la version majeure et `latest`
+- CI GitHub alignée sur `npm ci` puis `npm run check`
+- proposition explicite d’installation de la PWA directement sur la page de connexion, avec bouton natif lorsque le navigateur le permet et instructions de repli sur iPhone/iPad ou autres navigateurs ; l’installation est recommandée pour bénéficier au mieux de toutes les fonctionnalités
+- sortie Vitest rendue plus lisible avec le reporter compact `dot` et des diffs volumineux tronqués au lieu d’afficher des fichiers source entiers lors d’un échec
+- version applicative, Service Worker, documentation et tests alignés sur `1.0.0`
 
-Les fonctionnalités précédentes restent incluses : affiliations par code d’escape, vérification d’identité 4escape, cache planning global, synchronisations Plannings/Stats, Stats M/M-1/M-2, rémunération par salle, SSE, Web Push, logs, préférences d’affichage et thèmes personnalisables.
+Les fonctionnalités précédentes restent incluses : affiliations par code d'escape, vérification d'identité 4escape, cache planning global, synchronisations Plannings/Stats, Stats M/M-1/M-2, rémunération par salle, SSE, Web Push, logs, préférences d'affichage et thèmes personnalisables.
 
 ## Architecture
 
@@ -34,7 +35,6 @@ Les fonctionnalités précédentes restent incluses : affiliations par code d’
 │   ├── favicon.svg
 │   ├── logo.svg
 │   ├── logo-light.svg
-│   ├── 4gms-4escape-helper.user.js
 │   ├── manifest.webmanifest
 │   └── sw.js
 ├── src/
@@ -114,6 +114,7 @@ PUT    /api/settings/locations/:id/notifications
 
 GET    /api/alerts/context
 POST   /api/alerts
+POST   /api/alerts/arriving
 
 GET    /api/push/public-key
 POST   /api/push/subscriptions
@@ -136,6 +137,12 @@ DELETE /api/admin/users/:id
 
 PUT    /api/admin/locations/:id/registration-code
 PUT    /api/admin/settings/planning-sync
+PUT    /api/admin/settings/stats-sync
+PUT    /api/admin/settings/notifications
+POST   /api/feedback
+GET    /api/admin/feedback
+PUT    /api/admin/feedback/:id
+DELETE /api/admin/feedback/:id
 
 GET    /api/admin/logs
 GET    /api/admin/logs/settings
@@ -220,7 +227,7 @@ Aucun code d'inscription n'est demandé pour ce premier compte.
 
 Le premier compte devient administrateur.
 
-Les comptes suivants utilisent un code d'inscription propre à un escape, configuré dans `Admin > Inscriptions`. Ce code crée l’affiliation locale à cet escape ; la vérification avec les identifiants personnels 4escape reste nécessaire ensuite.
+Les comptes suivants utilisent un code d'inscription propre à un escape, configuré directement dans la carte correspondante de `Admin > Établissement`. Un seul code est actif par établissement : le bouton `Régénérer` remplace et enregistre immédiatement la valeur précédente. Le code actif est conservé chiffré afin que l’administrateur puisse le réafficher et le copier ; son hash reste utilisé pour la validation. Ce code crée l’affiliation locale à cet escape ; la vérification avec les identifiants personnels 4escape reste nécessaire ensuite.
 
 Le code possède exactement 8 caractères alphanumériques, affichés sous la forme :
 
@@ -270,7 +277,7 @@ Les credentials 4escape administrateur utilisés pour la synchronisation globale
 
 Chaque utilisateur doit également vérifier une première fois son affiliation avec son propre compte 4escape avant de consulter le planning d’une plateforme. Ces identifiants personnels ne sont **pas conservés par défaut**. Si l’utilisateur coche explicitement `Sauvegarder mes identifiants`, ils sont chiffrés en AES-256-GCM et restent récupérables par le backend uniquement pour les actions lancées par cet utilisateur, par exemple reconnecter son navigateur à 4escape et ouvrir le planning à la date d’une réservation. Comme ils doivent pouvoir être déchiffrés pour reconnecter 4escape, ils ne peuvent pas être hashés.
 
-Le DOM 4escape contient des événements FullCalendar identifiables par `.booking-[bookingId]` pour les réservations et `.slot-[slotId]` pour les créneaux. La PWA ne peut pas cliquer directement dans ce DOM après la navigation cross-origin. Le helper optionnel `public/4gms-4escape-helper.user.js` s’exécute donc directement sur `*.4escape.io`, attend le rendu de l’événement demandé, puis déclenche le clic afin d’ouvrir le panneau 4escape correspondant. Le lien d’installation du helper est affiché dans les paramètres lorsque `Lien vers le planning` est activé.
+Lorsque `Lien vers le planning` est activé, 4GMs utilise les identifiants personnels enregistrés par l’utilisateur pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`, calculé depuis la date du créneau ou de la réservation sélectionnée. Aucun helper navigateur et aucun clic automatique sur un événement 4escape ne sont utilisés.
 
 La clé de chiffrement est soit fournie via `APP_ENCRYPTION_KEY`, soit générée dans :
 
@@ -304,6 +311,10 @@ Le parseur utilise notamment les formes réellement observées :
 - `nbPlayers`
 - `nbTeams`
 - `booking.customer.user.name.full`
+- `booking.customer.user.phone_mobile` pour le téléphone de réservation, avec les autres formes de téléphone et liens HTML `tel:` conservés en fallback
+- `booking.customer.user.email` pour l'adresse mail de réservation
+- `bookingIcons` pour les photos de réservation : les tokens entièrement en majuscules sont des marqueurs 4escape et sont ignorés ; les autres IDs sont transformés en `https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/<ID>`
+- fragments HTML et autres métadonnées structurées d'image (`photo`, `image`, `picture`, `attachment`, etc.) conservés en fallback, avec exclusion des avatars et des visuels de salle
 - `booking.order.aggregate_amount_due`
 - `booking.order.reference`
 - `booking.order.source`
@@ -360,7 +371,7 @@ Valeur par défaut :
 30 minutes
 ```
 
-L'administrateur peut la modifier dans `Admin > Synchronisation`.
+L'administrateur peut la modifier dans `Admin > Personnalisation`.
 
 Suggestions proposées :
 
@@ -405,6 +416,8 @@ Les champs configurables sont :
 - état de réservation
 - joueurs
 - nom de réservation
+- téléphone de la réservation, avec appel direct via `tel:` lorsqu'il est disponible
+- adresse mail de la réservation, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - paiement (`payé/total`)
 - lien vers la réservation
 - référence
@@ -431,7 +444,7 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 
 - choisir son identité GM pour chaque établissement
 - activer ou désactiver les notifications pour chaque établissement
-- choisir si les alertes d’autres GMs sont reçues pendant sa journée de travail `06:00 → 06:00`
+- choisir si les alertes d’autres GMs sont reçues pendant sa journée de travail opérationnelle
 - activer un rôle responsable/soutien sur des jours choisis, vendredi et samedi par défaut
 - tester les notifications Push avec réparation automatique de la subscription courante si elle est devenue invalide
 - choisir sa vue de planning
@@ -440,7 +453,7 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 
 Les préférences d’affichage sont enregistrées dès le clic et diffusées immédiatement à la vue Plannings déjà montée, sans rechargement de page.
 
-Les établissements sont repliés par défaut lorsqu’il y en a plusieurs. Leur résumé affiche le nom et l’état `Notifications ON/OFF`. Avant vérification de l’affiliation, un avertissement explique qu’une connexion 4escape est nécessaire pour charger l’identité GM. Le même panneau permet ensuite de vérifier l’accès personnel et, uniquement sur opt-in, de conserver des identifiants chiffrés pour les actions avancées.
+Les établissements sont repliés par défaut lorsqu’il y en a plusieurs. Leur résumé affiche uniquement le nom de l’établissement. Avant vérification de l’affiliation, un avertissement explique qu’une connexion 4escape est nécessaire pour charger l’identité GM. Le même panneau permet ensuite de vérifier l’accès personnel et, uniquement sur opt-in, de conserver des identifiants chiffrés pour les actions avancées.
 
 La section `Préférences` permet aussi de choisir la couleur principale sombre : rouge par défaut, violet, orange, vert ou bleu.
 
@@ -513,11 +526,13 @@ Deux vues sont disponibles :
 - `Par salle` : nombre de parties salle par salle avec la liste des dates et heures
 - `Jour par jour` : chaque journée civile liste les salles et leur nombre de passages
 
+Chaque ligne de réservation affiche aussi les photos associées renvoyées par 4escape. La source prioritaire est `bookingIcons` du JSON Planning : les marqueurs entièrement en majuscules sont ignorés et chaque autre valeur est utilisée comme identifiant public Cloudinary. Les avatars et visuels non liés à la réservation restent volontairement exclus.
+
 Les Stats n’utilisent jamais la limite `06:00` du planning : une journée Stats va toujours de `00:00` à `23:59` et une partie est rattachée à la date de son heure de début.
 
 ### Synchronisation Stats
 
-Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Synchronisation` avec le même champ éditable et les mêmes suggestions.
+Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions.
 
 Lorsqu’un mois n’a jamais été synchronisé :
 
@@ -530,25 +545,46 @@ Un administrateur dispose également d’un bouton `Actualiser` pour forcer la s
 
 ## Administration des comptes
 
-`Admin > Comptes` permet de :
+`Admin > Comptes` affiche un tableau compact à quatre colonnes : `Compte`, `Rôle`, `Affiliations` et `Action`. Le bouton `Gérer` ouvre une modale qui permet de :
 
-- voir les comptes enregistrés
-- voir leur date d'inscription
-- voir leur dernière connexion
-- modifier leur rôle
-- modifier leurs identités GM par établissement
-- supprimer un compte
+- voir les informations détaillées du compte, ses notifications, appareils et dates d’activité
+- modifier son rôle
+- modifier ses affiliations aux établissements
+- modifier ses identités GM par établissement
+- supprimer le compte
+
+La recherche continue de prendre en compte l’email, le rôle, les affiliations, les identités GM, les appareils et les préférences de notifications même lorsque ces informations ne sont pas toutes affichées directement dans le tableau.
+
+La ligne `Voir en tant que` propose `-- Choisir --`, puis `Nouveau`, puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
 
 Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supprimer le dernier administrateur.
 
-## Administration des synchronisations
+## Personnalisation administrateur
 
-`Admin > Synchronisation` regroupe les fréquences automatiques auparavant mélangées aux paramètres utilisateur :
+`Admin > Personnalisation` regroupe les fréquences automatiques :
 
 - Plannings : `30 minutes` par défaut
 - Stats : `30 minutes` par défaut
 
-Les suggestions sont `5 / 10 / 15 / 30 / 45 / 60 / 75 / 90` minutes, mais les champs restent éditables entre 5 et 1440 minutes. Les onglets Admin sont centrés et peuvent revenir automatiquement sur plusieurs lignes lorsque la largeur disponible est insuffisante.
+Les champs restent éditables entre 5 et 1440 minutes et proposent directement `5 / 10 / 15 / 30 / 45 / 60 / 75 / 90` dans leur liste native. Les options sont affichées sous la forme `5 minutes`, `10 minutes`, etc. Au clic ou à la prise de focus, la valeur courante est effacée afin que toutes les propositions soient immédiatement visibles.
+
+Le même onglet permet de personnaliser séparément les notifications de nouvelle réservation, les alertes GM et la réponse `J'arrive`. Pour chaque type, l'administrateur peut modifier :
+
+- une provenance optionnelle ajoutée au début du titre
+- le titre et le contenu avec variables dynamiques ; les retours à la ligne saisis dans le contenu sont conservés dans la notification envoyée
+- le maintien visible de la notification lorsque le navigateur le permet
+- zéro, un ou deux boutons d'action
+- l'action `4GMs`, qui ouvre l'application
+- l'action `Fermer`, qui ferme la notification sans ouvrir l'application
+- uniquement sur une alerte GM, l'action `J'arrive`, qui appelle le backend en arrière-plan sans ouvrir 4GMs puis envoie la notification `J'arrive` à la même audience filtrée que les alertes GM, à l'exception du GM qui vient de répondre
+
+Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Le Service Worker interprète les boutons et exécute soit une navigation, soit une fermeture, soit la réponse `J'arrive`. Cette dernière réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
+
+## Retours utilisateurs
+
+Les utilisateurs non administrateurs disposent d’un onglet `Retours` avec un textarea unique pour transmettre un bug, une demande de fonctionnalité ou un conseil. Chaque message est stocké avec l’utilisateur, sa date et son heure.
+
+`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité`. Un retour peut être marqué `À traiter` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 
@@ -643,6 +679,25 @@ Le conteneur :
 - conserve SQLite, logs et secrets dans `/data`
 - est compatible avec un reverse proxy
 
+### Image GitHub Container Registry / Unraid
+
+À chaque push sur `master` ou `main`, `.github/workflows/publish-image.yml` construit le `Dockerfile` puis publie automatiquement sur GHCR :
+
+```text
+ghcr.io/<propriétaire-github>/<repository>:1.0.0
+ghcr.io/<propriétaire-github>/<repository>:1.0
+ghcr.io/<propriétaire-github>/<repository>:1
+ghcr.io/<propriétaire-github>/<repository>:latest
+```
+
+Pour Unraid, utiliser de préférence le tag exact de version, par exemple :
+
+```text
+ghcr.io/<propriétaire-github>/<repository>:1.0.0
+```
+
+Le package GHCR doit être public pour un pull anonyme depuis Unraid. S'il reste privé, Unraid doit être configuré avec des identifiants GitHub disposant du droit de lecture des packages.
+
 ## Healthcheck
 
 ```text
@@ -655,7 +710,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "0.10.1"
+  "version": "1.0.0"
 }
 ```
 
@@ -683,7 +738,7 @@ Les tests couvrent notamment :
 - gestion des comptes
 - chiffrement / mots de passe
 - multi-locaux
-- parsing 4escape réel
+- parsing 4escape réel de `booking.customer.user.phone_mobile`, `booking.customer.user.email` et `bookingIcons`, avec conversion Cloudinary et exclusion des marqueurs/avatars
 - alias de Game Masters
 - fenêtre de planning
 - cache SQLite du planning
@@ -696,19 +751,31 @@ Les tests couvrent notamment :
 - mise à jour live des plannings, Stats, établissements, affiliations et préférences sans rechargement
 - thèmes sombres et couleur principale utilisateur
 - logs et rétention minutes/heures/jours
-- Web Push répétable, PWA / Service Worker / branding
+- Web Push répétable, personnalisation des retours à la ligne, actions `4GMs` / `Fermer` / `J'arrive`, PWA / Service Worker / branding
 - version applicative
 - obligation du `check` avant `npm run dev`
 
 ## GitHub Actions
 
-Pour le moment, la CI reste volontairement simple.
+Deux workflows sont fournis :
 
-Sur les branches et Pull Requests :
+### CI
+
+Sur les pushes `master` / `main` et les Pull Requests :
 
 ```text
-npm install / npm ci
+npm ci
 npm run check
 ```
 
-Aucune image Docker n'est publiée automatiquement sur GHCR dans ces premières versions.
+### Publication Docker
+
+Sur chaque push `master` / `main` :
+
+1. lecture de la version dans `package.json`
+2. connexion à `ghcr.io` avec `GITHUB_TOKEN`
+3. build multi-stage du `Dockerfile`
+4. exécution indirecte de `npm run check` pendant le build Docker
+5. publication des tags `<version>`, `<major.minor>`, `<major>` et `latest`
+
+Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le workflow utilise la permission `packages: write`.

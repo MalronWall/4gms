@@ -504,18 +504,21 @@ const formatRange = () => {
 }
 
 // Format the latest successful synchronization in local browser time.
-const formatLastSync = () => {
+const formatLastSyncDetails = () => {
   if (!lastSyncAt.value) {
     return 'Jamais synchronisé'
   }
 
-  return `Mis à jour le ${new Intl.DateTimeFormat('fr-FR', {
+  return `${new Intl.DateTimeFormat('fr-FR', {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
     minute: '2-digit'
   }).format(new Date(lastSyncAt.value))} (MAJ toutes les ${planningSyncIntervalMinutes.value} min)`
 }
+
+// Format the latest successful synchronization for the planning toolbar.
+const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}` : formatLastSyncDetails()
 
 // Return the user-facing reservation status requested for planning and push notifications.
 const formatReservationStatus = (item: PlanningItem) => {
@@ -587,7 +590,7 @@ const paymentClass = (item: PlanningItem) => {
   return item.paymentStatus === 'unpaid' ? 'payment-unpaid' : ''
 }
 
-// Build the authenticated 4GMs route that opens the relevant 4escape planning day and reservation when one exists.
+// Build the authenticated 4GMs route that opens the relevant 4escape planning day.
 const getBookingUrl = (item: PlanningItem) => {
   const location = selectedLocation.value
 
@@ -602,13 +605,13 @@ const getBookingUrl = (item: PlanningItem) => {
   return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}`
 }
 
-// Explain or launch one personal 4escape reservation action without ever exposing admin credentials.
+// Explain or launch one personal 4escape planning action without ever exposing admin credentials.
 const handleBookingClick = (item: PlanningItem, event: MouseEvent) => {
   const location = selectedLocation.value
 
   if (!location?.hasStoredCredentials) {
     event.preventDefault()
-    bookingAccessMessage.value = 'Enregistre d’abord tes propres identifiants 4escape dans Paramètres → Établissements → Accès personnel 4escape pour ouvrir une réservation avec ton compte.'
+    bookingAccessMessage.value = 'Enregistre d’abord tes propres identifiants 4escape dans Paramètres → Établissements → Accès personnel 4escape pour ouvrir le planning avec ton compte.'
     return
   }
 
@@ -617,7 +620,7 @@ const handleBookingClick = (item: PlanningItem, event: MouseEvent) => {
 
 // Provide the same guidance as a hover tooltip on desktop when personal credentials are not stored.
 const getBookingTitle = () => selectedLocation.value?.hasStoredCredentials
-  ? 'Ouvrir ce créneau dans le planning 4escape avec ton compte personnel'
+  ? 'Ouvrir le planning 4escape à la date de ce créneau avec ton compte personnel'
   : 'Indisponible : enregistre tes identifiants dans Paramètres → Établissements → Accès personnel 4escape.'
 
 // Summarize booked slots against every assigned slot for one planning day.
@@ -636,10 +639,10 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'status': return formatReservationStatus(item)
     case 'players': return item.isBooked ? String(item.playerCount ?? '—') : '—'
     case 'customer': return item.isBooked ? item.customerName || 'Nom indisponible' : '—'
+    case 'phone': return item.isBooked ? item.phoneNumber || '—' : '—'
+    case 'email': return item.isBooked ? item.customerEmail || '—' : '—'
     case 'payment': return formatPayment(item)
     case 'bookingLink': return item.bookingId ? 'Ouvrir' : '—'
-    case 'reference': return item.bookingReference || '—'
-    case 'source': return item.bookingSource || '—'
   }
 }
 
@@ -652,11 +655,22 @@ const getFieldLabel = (field: PlanningField) => ({
   status: 'État',
   players: 'Joueurs',
   customer: 'Réservation',
+  phone: 'Téléphone',
+  email: 'Email',
   payment: 'Paiement',
   bookingLink: 'Réservation',
   reference: 'Référence',
   source: 'Origine'
 }[field])
+
+// Build a dialable tel URI while keeping the original phone formatting visible to the user.
+const getPhoneHref = (phoneNumber: string) => {
+  const dialable = phoneNumber.trim().replace(/[^\d+*#]/g, '')
+  return `tel:${dialable || phoneNumber.trim()}`
+}
+
+// Build a direct mailto URI for reservation customer emails.
+const getEmailHref = (email: string) => `mailto:${email.trim()}`
 
 // Refresh only the local SQLite-backed schedule while the page stays open so automatic syncs appear without a reload.
 const refreshVisibleCache = () => {
@@ -976,9 +990,9 @@ onUnmounted(() => {
           <div class="skeleton-card"></div>
         </div>
         <div v-else-if="items.length === 0" class="panel empty-state">
-          <strong>Aucun créneau en cache pour ton identité.</strong>
+          <strong>Aucun créneau pour toi.</strong>
           <span v-if="!lastSyncAt"> Le planning n’a pas encore été synchronisé.</span>
-          <span v-else> Dernière synchronisation : {{ formatLastSync() }}.</span>
+          <span v-else> Dernière synchronisation : le {{ formatLastSyncDetails() }}.</span>
         </div>
 
         <div v-else-if="viewMode === 'cards'" class="day-list">
@@ -1019,7 +1033,13 @@ onUnmounted(() => {
                   <div v-for="field in cardDetailFields" :key="field">
                     <dt>{{ getFieldLabel(field) }}</dt>
                     <dd :class="field === 'payment' ? paymentClass(item) : ''">
-                      {{ getFieldValue(item, field) }}
+                      <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">
+                        {{ item.phoneNumber }}
+                      </a>
+                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">
+                        {{ item.customerEmail }}
+                      </a>
+                      <template v-else>{{ getFieldValue(item, field) }}</template>
                     </dd>
                   </div>
                 </dl>
@@ -1063,6 +1083,8 @@ onUnmounted(() => {
                         @click="handleBookingClick(item, $event)"
                         rel="noopener noreferrer"
                       >{{ getFieldValue(item, field) }}</a>
+                      <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
                       <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
                     </td>
                   </tr>
@@ -1106,7 +1128,9 @@ onUnmounted(() => {
                   <div class="timeline-secondary">
                     <span v-for="field in cardDetailFields" :key="field">
                       <b>{{ getFieldLabel(field) }} :</b>
-                      <span :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                      <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                      <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
                     </span>
                   </div>
                 </div>
