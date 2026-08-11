@@ -2,7 +2,11 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.0**
+Version actuelle : **1.0.1**
+
+## État de la v1.0.1
+
+La v1.0.1 simplifie le texte d’information concernant la sauvegarde des identifiants 4escape, sans modifier leur stockage ni leur chiffrement.
 
 ## État de la v1.0.0
 
@@ -684,7 +688,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.0
+ghcr.io/<propriétaire-github>/<repository>:1.0.1
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -716,7 +720,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.0"
+  "version": "1.0.1"
 }
 ```
 

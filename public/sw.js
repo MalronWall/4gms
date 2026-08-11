@@ -1,4 +1,4 @@
-const CACHE_NAME = '4gms-shell-v1.0.0'
+const CACHE_NAME = '4gms-shell-v1.0.1'
 const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg']
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.

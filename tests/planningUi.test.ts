@@ -154,7 +154,9 @@ describe('settings layout refinements', () => {
 
     expect(settingsSource).not.toContain("activeTab === 'fields'")
     expect(settingsSource).not.toContain('Les établissements restent repliés')
-    expect(settingsSource).toContain("Si ça peut vous rassurer, le développeur est déjà administrateur sur la plupart de ces escapes donc il s'en fiche d'avoir les identifiants des gueux, c'est pour vous avant tout ! 😉")
+    expect(settingsSource).toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
+    expect(settingsSource).not.toContain('Une personne ayant accès au serveur et à sa clé de chiffrement')
+    expect(settingsSource).not.toContain('identifiants des gueux')
     expect(styles).toContain('.settings-location-card-open')
     expect(styles).toContain('grid-column: 1 / -1')
     expect(styles).toContain('order: 100')
@@ -185,7 +187,11 @@ describe('v0.9 Stats and settings UX', () => {
 
     expect(settingsView).toContain(': new Set([locationId])')
     expect(settingsView).toContain('La sauvegarde des identifiants sert uniquement')
-    expect(settingsView).toContain('Si ça peut vous rassurer, le développeur')
+    expect(settingsView).toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
+    expect(settingsView).not.toContain('Une personne ayant accès au serveur et à sa clé de chiffrement')
+    const planningView = readFrontendFile('src/frontend/views/PlanningView.vue')
+    expect(planningView).toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
+    expect(planningView).not.toContain('Une personne ayant accès au serveur et à sa clé de chiffrement')
   })
 
   it('adds clickable Stats reservations, room icons and compensation estimation', () => {

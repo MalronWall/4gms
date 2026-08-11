@@ -539,10 +539,8 @@ onUnmounted(() => {
                 </div>
 
                 <div class="credential-disclosure">
-                  <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le planning 4escape directement à la date d’un créneau avec ton propre accès.</p>
-                  <p>Pour pouvoir se reconnecter en ton nom, la valeur originale de ton mot de passe 4escape doit pouvoir être retrouvée « telle quelle » après déchiffrement : elle est chiffrée au repos, mais elle ne peut pas être hashée comme un mot de passe 4GMs. Une personne ayant accès au serveur et à sa clé de chiffrement, notamment le développeur, pourrait donc techniquement la lire.</p>
-                  <p>Si tu préfères, utilise sur 4escape un mot de passe dédié que tu n’emploies nulle part ailleurs.</p>
-                  <p class="credential-humor">Si ça peut vous rassurer, le développeur est déjà administrateur sur la plupart de ces escapes donc il s'en fiche d'avoir les identifiants des gueux, c'est pour vous avant tout ! 😉</p>
+                  <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le détail d’une réservation avec ton propre accès 4escape.</p>
+                  <p>Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.</p>
                 </div>
 
                 <button
