@@ -27,8 +27,8 @@ import {
 } from '../services/userEscapeCredentialService.js'
 import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
 import { getPlanningWindow } from '../services/planningWindow.js'
-import { getPlanningSyncInterval } from '../services/planningSettings.js'
-import { getOtherSyncSchedule } from '../services/maintenanceSettings.js'
+import { getOtherSyncInterval, getOtherSyncSchedule } from '../services/maintenanceSettings.js'
+import { getLatestPlanningSyncAt } from '../services/planningSyncService.js'
 import { realtimeService } from '../services/realtimeService.js'
 
 interface LocationIdParams {
@@ -134,8 +134,8 @@ export const registerPlanningRoutes = (
     }
 
     return {
-      planningSyncIntervalMinutes: getPlanningSyncInterval(database),
-      planningSyncSchedule: getOtherSyncSchedule(database, 'planning'),
+      planningSyncIntervalMinutes: getOtherSyncInterval(database, 'planningToday'),
+      planningSyncSchedule: getOtherSyncSchedule(database, 'planningToday'),
       locations: sortLocationsForUser(database, user.id, listLocations(database)
         .filter(location => userCanAccessLocation(database, user, location.id)))
         .map(location => ({
@@ -147,7 +147,7 @@ export const registerPlanningRoutes = (
         selectedGmId: getUserGmProfile(database, user.id, location.id),
         verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
         hasStoredCredentials: hasUserEscapeCredentials(database, user.id, location.id),
-        lastSyncAt: location.lastPlanningSyncAt,
+        lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
         lastSyncError: location.lastPlanningSyncError
       }))
     }
@@ -333,7 +333,7 @@ export const registerPlanningRoutes = (
           end: location.planningRangeEnd || fallbackRange.end
         },
         items,
-        lastSyncAt: location.lastPlanningSyncAt,
+        lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
         lastSyncError: location.lastPlanningSyncError
       }
     } catch (error) {

@@ -1439,6 +1439,85 @@ export const replacePlanningCache = (
   transaction()
 }
 
+// Replace only one operational planning range while preserving the rest of the multi-week cache.
+export const replacePlanningCacheRange = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string,
+  items: PlanningItem[],
+  syncedAt = new Date().toISOString()
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare(`
+      DELETE FROM planning_cache
+      WHERE location_id = ?
+        AND replace(start_at, ' ', 'T') >= ?
+        AND replace(start_at, ' ', 'T') < ?
+    `).run(locationId, start, end)
+
+    const insert = database.prepare(`
+      INSERT INTO planning_cache (
+        location_id,
+        cache_key,
+        event_id,
+        start_at,
+        end_at,
+        room_id,
+        room_name,
+        gm_external_ids_json,
+        is_booked,
+        player_count,
+        team_count,
+        customer_name,
+        phone_number,
+        customer_email,
+        observations,
+        icon_urls_json,
+        payment_status,
+        remaining_due,
+        amount_paid,
+        amount_total,
+        booking_id,
+        booking_reference,
+        booking_source,
+        synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+
+    for (const item of items) {
+      insert.run(
+        locationId,
+        item.cacheKey,
+        item.id,
+        item.start,
+        item.end,
+        item.roomId,
+        item.roomName,
+        JSON.stringify(item.gmExternalIds),
+        item.isBooked ? 1 : 0,
+        item.playerCount,
+        item.teamCount,
+        item.customerName,
+        item.phoneNumber ?? null,
+        item.customerEmail ?? null,
+        item.observations ?? null,
+        JSON.stringify(item.iconUrls ?? []),
+        item.paymentStatus,
+        item.remainingDue,
+        item.amountPaid,
+        item.amountTotal,
+        item.bookingId,
+        item.bookingReference,
+        item.bookingSource,
+        syncedAt
+      )
+    }
+  })
+
+  transaction()
+}
+
 // Record a planning synchronization failure without discarding the last valid cached snapshot.
 export const setPlanningSyncError = (database: AppDatabase, locationId: number, error: string) => {
   database.prepare(`

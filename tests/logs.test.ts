@@ -77,4 +77,42 @@ describe('application logs', () => {
       rmSync(dataDir, { recursive: true, force: true })
     }
   })
+  it('paginates logs, searches title/message text and exposes existing categories', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-logs-pagination-'))
+    const database = createDatabase(dataDir)
+    const logs = new LogService(dataDir, database)
+
+    try {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-08-14T10:00:00.000Z'))
+      for (let index = 0; index < 25; index += 1) {
+        logs.write('info', index % 2 === 0 ? 'planning-sync' : 'stats-sync', `Entrée ${index}`)
+      }
+
+      const firstPage = logs.query({ page: 1, pageSize: 20 })
+      expect(firstPage.entries).toHaveLength(20)
+      expect(firstPage.total).toBe(25)
+      expect(firstPage.totalPages).toBe(2)
+      expect(firstPage.categories).toEqual(['planning-sync', 'stats-sync'])
+
+      const secondPage = logs.query({ page: 2, pageSize: 20 })
+      expect(secondPage.entries).toHaveLength(5)
+      expect(secondPage.page).toBe(2)
+
+      const filtered = logs.query({ search: 'stats-sync', page: 1, pageSize: 20 })
+      expect(filtered.total).toBe(12)
+      expect(filtered.entries.every(entry => entry.category === 'stats-sync')).toBe(true)
+
+      const messageFiltered = logs.query({ search: 'Entrée 24', page: 1, pageSize: 20 })
+      expect(messageFiltered.total).toBe(1)
+      expect(messageFiltered.entries[0]?.message).toBe('Entrée 24')
+
+      const clamped = logs.query({ page: 99, pageSize: 20 })
+      expect(clamped.page).toBe(2)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
 })

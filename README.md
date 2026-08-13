@@ -6,14 +6,17 @@ La version applicative est lue automatiquement depuis `package.json`.
 
 ## État de la version courante
 
-La version courante affine l'affichage du planning, les réglages par défaut et les Stats :
+La version courante sépare les rafraîchissements du planning et renforce l'observabilité administrateur :
 
-- les vues sont proposées dans l'ordre `Timeline`, `Cartes`, `Tableau`
-- `Tableau` n'est disponible qu'à partir de 980 px ; si cette vue était mémorisée et que l'écran devient plus petit, 4GMs repasse automatiquement sur `Timeline`
-- les nouveaux comptes affichent par défaut l'état, le nom de réservation, le paiement, le nombre de joueurs, le téléphone, les icônes associées et le commentaire ; l'email et l'heure de fin restent désactivés par défaut
-- le lien vers le planning 4escape devient implicite et n'apparaît plus comme une case à cocher
-- les Stats sont triées des parties les plus récentes vers les plus anciennes et seule la journée la plus récente est ouverte au chargement
-- les quatre onglets de Paramètres restent sur une ligne lorsque l'espace le permet, sinon ils passent directement à une grille de deux boutons par ligne
+- la journée opérationnelle en cours (`06:00` → `06:00` le lendemain) est rafraîchie indépendamment, toutes les `10 minutes` par défaut
+- le cache planning multi-semaines de tous les GMs reste rafraîchi toutes les `30 minutes` par défaut
+- `Admin > Personnalisation > Synchronisation automatique` expose séparément ces deux fréquences, puis Stats, Game Masters et Tâches/types de disponibilité
+- `Admin > Logs` est paginé à `20` lignes par défaut ; la taille de page peut être changée et est mémorisée dans le navigateur
+- les logs peuvent être recherchés par titre/catégorie ou message, avec un menu de suggestions alimenté automatiquement par les catégories réellement présentes
+- les requêtes API mutantes et les réponses API en erreur sont journalisées automatiquement sans enregistrer les corps, mots de passe ou cookies
+- les synchronisations automatiques des Game Masters disposent maintenant de logs de début, succès et erreur, comme les autres tâches importantes
+- de nouveaux tests couvrent le remplacement partiel du cache planning, la frontière `06:00`, les deux fréquences de planning et la pagination/recherche des logs
+- un échec d'une synchronisation planning automatique ou au démarrage reste journalisé et conserve le cache précédent sans pouvoir arrêter le backend à cause d'un rejet de Promise non géré
 
 ## État de la v1.0.6
 
@@ -440,7 +443,8 @@ Exemple au lundi 10 août 2026 :
 
 Dans `Admin > Personnalisation > Synchronisation automatique`, **toutes** les actualisations sont présentées à la suite avec le même éditeur :
 
-- `Plannings` : par défaut toutes les `30 minutes`
+- `Planning de la journée` : par défaut toutes les `10 minutes`, pour la journée opérationnelle `06:00` → `06:00`
+- `Plannings en cache` : par défaut toutes les `30 minutes`, pour les 2/3 semaines conservées pour tous les GMs
 - `Stats` : par défaut toutes les `30 minutes`
 - `Game Masters` : par défaut tous les jours à `06:00`
 - `Tâches et types de disponibilité` : par défaut chaque lundi à `06:00`
@@ -454,7 +458,7 @@ Pour chaque ligne, l'administrateur peut choisir :
 - toutes les `N minutes`
 - une expression `CRON` standard à 5 champs, avec un lien d'aide vers crontab.guru
 
-Les quatre tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
+Les cinq tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
 
 Une actualisation manuelle du Planning reste disponible pour l'administrateur indépendamment de sa planification automatique. La date de dernière synchronisation réussie et la dernière erreur éventuelle restent conservées en base.
 
@@ -616,12 +620,15 @@ Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supp
 
 ## Personnalisation administrateur
 
-`Admin > Personnalisation` regroupe les fréquences automatiques :
+`Admin > Personnalisation` regroupe toutes les actualisations automatiques dans une liste unique et éditable :
 
-- Plannings : `30 minutes` par défaut
+- Planning de la journée : `10 minutes` par défaut, uniquement pour la journée opérationnelle `06:00` → `06:00`
+- Plannings en cache : `30 minutes` par défaut, pour le cache multi-semaines de tous les GMs de chaque établissement
 - Stats : `30 minutes` par défaut
+- Game Masters : `1 jour` par défaut à `06:00`
+- Tâches et types de disponibilité : `1 semaine` par défaut le lundi à `06:00`
 
-Les champs restent éditables entre 5 et 1440 minutes et proposent directement `5 / 10 / 15 / 30 / 45 / 60 / 75 / 90` dans leur liste native. Les options sont affichées sous la forme `5 minutes`, `10 minutes`, etc. Au clic ou à la prise de focus, la valeur courante est effacée afin que toutes les propositions soient immédiatement visibles.
+Chaque actualisation utilise le même éditeur flexible : tous les X mois/semaines/jours/heures/minutes, ou une expression CRON. Les planifications sont évaluées chaque minute côté backend. Les anciennes fréquences exprimées uniquement en minutes restent migrées automatiquement lorsque nécessaire.
 
 Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, les alertes GM, la réponse `J'arrive` et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
 
@@ -660,6 +667,11 @@ Filtres disponibles :
 - OK
 - Warning
 - Error
+- recherche texte sur le titre/catégorie et le message, avec suggestions automatiques des catégories existantes
+
+L'affichage est paginé à `20` lignes par défaut. L'administrateur peut choisir `10`, `20`, `50` ou `100` lignes par page ; ce choix est mémorisé localement dans le navigateur.
+
+Les actions API `POST` / `PUT` / `DELETE` ainsi que les réponses API en erreur sont journalisées automatiquement sous la catégorie `api-request`, sans enregistrer les payloads. Les synchronisations automatiques utilisent également des catégories explicites comme `planning-today-sync`, `planning-sync`, `stats-sync`, `gm-sync` ou `availability-catalog`.
 
 Conservation par défaut :
 
@@ -827,7 +839,7 @@ Les tests couvrent notamment :
 - cache SQLite du planning
 - conservation du dernier cache après erreur
 - détection des transitions de réservation
-- fréquence de synchronisation
+- fréquences et planifications de synchronisation, dont la séparation `Planning de la journée` / `Plannings en cache`
 - préférences de vue, filtre `Parties réservées`, champs optionnels (dont icônes/commentaires), limite de journée et notifications
 - parsing du planning prestataires, tâches/types de disponibilité, lundi par défaut et paramètres des synchronisations secondaires
 - normalisation française des erreurs API avec conservation du code HTTP
@@ -835,7 +847,7 @@ Les tests couvrent notamment :
 - historique mensuel, mois M-1/M-2, fenêtres civiles et statistiques par salle/jour
 - mise à jour live des plannings, Stats, établissements, affiliations et préférences sans rechargement
 - thèmes sombres et couleur principale utilisateur
-- logs et rétention minutes/heures/jours
+- logs, rétention minutes/heures/jours, pagination, recherche et catégories dynamiques
 - Web Push répétable, personnalisation des retours à la ligne, actions `4GMs` / `Fermer` / `J'arrive`, PWA / Service Worker / branding
 - version applicative
 - obligation du `check` avant `npm run dev`

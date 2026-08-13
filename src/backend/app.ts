@@ -54,6 +54,21 @@ export const createApp = async (
   const notificationService = dependencies.notificationService
     ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local')
 
+  // Log every mutating API action and every failed API response without recording request bodies or credentials.
+  app.addHook('onResponse', async (request, reply) => {
+    if (!request.url.startsWith('/api/')) return
+
+    const method = request.method.toUpperCase()
+    const statusCode = reply.statusCode
+    const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+
+    if (!isMutation && statusCode < 400) return
+
+    const route = request.routeOptions.url || request.url.split('?')[0] || '/api'
+    const level = statusCode >= 500 ? 'error' : statusCode >= 400 ? 'warning' : 'ok'
+    logService.write(level, 'api-request', `${method} ${route}`, { statusCode })
+  })
+
   await app.register(cookie)
   await app.register(rateLimit, {
     global: false

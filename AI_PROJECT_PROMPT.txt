@@ -266,7 +266,7 @@ Catalogue Tâches / Types de disponibilité :
 
 Admin → Personnalisation → Synchronisation automatique :
 - afficher toutes les actualisations automatiques à la suite sous exactement le même format éditable ;
-- ordre : Plannings, Stats, Game Masters, Tâches et types de disponibilité ;
+- ordre : Planning de la journée, Plannings en cache, Stats, Game Masters, Tâches et types de disponibilité ;
 - ne pas isoler Plannings/Stats dans des cartes d'un autre format.
 
 Planification de chaque actualisation :
@@ -279,7 +279,13 @@ Planification de chaque actualisation :
 - minutes : aucune précision supplémentaire ;
 - CRON : expression libre + bouton d'information ouvrant `https://crontab.guru/`.
 
-Les planifications de Plannings et Stats doivent réellement piloter leurs jobs backend, pas seulement leur affichage. Toutes les planifications sont évaluées chaque minute afin de respecter les heures/CRON exacts. Conserver la migration des anciennes valeurs exprimées uniquement en minutes.
+- `Planning de la journée` actualise uniquement la journée opérationnelle en cours de 06:00 à 06:00 le lendemain, toutes les 10 minutes par défaut ;
+- `Plannings en cache` actualise le cache multi-semaines de tous les GMs, toutes les 30 minutes par défaut ;
+- une synchronisation complète du cache compte aussi comme une actualisation réussie de la journée pour éviter un second appel immédiat ;
+- le rafraîchissement de la journée doit remplacer uniquement cette plage 06:00→06:00 dans le cache et l'historique, sans supprimer les jours futurs déjà en cache.
+- un échec d'une synchronisation planning automatique ou au démarrage doit être journalisé et conserver le cache précédent sans arrêter le backend ; aucune Promise interne de sérialisation ne doit produire de rejet non géré.
+
+Les planifications de Planning de la journée, Plannings en cache et Stats doivent réellement piloter leurs jobs backend, pas seulement leur affichage. Toutes les planifications sont évaluées chaque minute afin de respecter les heures/CRON exacts. Conserver la migration des anciennes valeurs exprimées uniquement en minutes.
 
 ============================================================
 8. NOTIFICATIONS
@@ -343,7 +349,20 @@ Retours :
 - l'admin peut créer lui-même un retour via « Ajouter », automatiquement classé « À traiter », utilisable comme bloc-note.
 
 ============================================================
-10. STATS
+10. LOGS ADMINISTRATEUR
+============================================================
+
+- `Admin > Logs` est paginé à 20 lignes par défaut.
+- L'administrateur peut choisir 10, 20, 50 ou 100 lignes par page ; ce choix est mémorisé dans le navigateur.
+- Le champ Recherche filtre les catégories/titres et les messages.
+- Au clic/focus sur la recherche, proposer automatiquement les catégories réellement présentes dans les logs conservés (`planning-sync`, `planning-today-sync`, `stats-sync`, `gm-sync`, etc.).
+- Les catégories proposées ne doivent jamais être maintenues en dur côté frontend : elles viennent du backend à partir des logs existants.
+- Journaliser automatiquement les requêtes API mutantes (`POST`, `PUT`, `DELETE`) et toute réponse API en erreur, sans stocker le body, les cookies, les mots de passe ou les tokens.
+- Les actions automatiques importantes doivent avoir des catégories explicites et des logs de succès/erreur.
+- La conservation reste courte : 1 heure par défaut, 7 jours maximum.
+
+============================================================
+11. STATS
 ============================================================
 
 - Dans les listes de parties, trier du plus récent au plus ancien : les anciennes parties du mois restent en bas.
@@ -355,7 +374,7 @@ Retours :
 - Un clic sur un événement ouvrant 4escape doit appliquer correctement la subtilité 00:00→06:00 vers le jour précédent.
 
 ============================================================
-11. PWA / DOCKER / DÉPLOIEMENT
+12. PWA / DOCKER / DÉPLOIEMENT
 ============================================================
 
 PWA :
@@ -383,7 +402,7 @@ GitHub Actions :
 - pas besoin de tag Git pour publier une nouvelle image.
 
 ============================================================
-12. TESTS ET SORTIE CONSOLE
+13. TESTS ET SORTIE CONSOLE
 ============================================================
 
 - Vitest doit rester peu verbeux.
@@ -394,7 +413,7 @@ GitHub Actions :
 - Tout changement de structure volontaire doit mettre à jour le test correspondant au lieu de laisser une assertion sur un ancien markup.
 
 ============================================================
-13. RÈGLE DE DÉCISION
+14. RÈGLE DE DÉCISION
 ============================================================
 
 Si une demande est claire, code directement sans poser de question.

@@ -141,6 +141,33 @@ const logFilters = reactive<Record<AppLogLevel, boolean>>({
   error: true
 })
 
+const LOG_PAGE_SIZE_STORAGE_KEY = '4gms-admin-log-page-size'
+
+// Restore the administrator log page size without making localStorage availability mandatory.
+const readStoredLogPageSize = () => {
+  try {
+    const parsed = Number.parseInt(window.localStorage.getItem(LOG_PAGE_SIZE_STORAGE_KEY) || '', 10)
+    return [10, 20, 50, 100].includes(parsed) ? parsed : 20
+  } catch {
+    return 20
+  }
+}
+
+const logSearch = ref('')
+const logSearchOpen = ref(false)
+const logCategories = ref<string[]>([])
+const logPage = ref(1)
+const logPageSize = ref(readStoredLogPageSize())
+const logTotal = ref(0)
+const logTotalPages = ref(1)
+let logSearchTimer: number | null = null
+const visibleLogCategories = computed(() => {
+  const query = logSearch.value.trim().toLocaleLowerCase('fr')
+  return logCategories.value
+    .filter(category => !query || category.toLocaleLowerCase('fr').includes(query))
+    .slice(0, 20)
+})
+
 const form = reactive({
   label: '',
   platformSubdomain: '',
@@ -700,15 +727,33 @@ const loadLogs = async () => {
     const levels = getSelectedLogLevels()
     if (levels.length === 0) {
       logEntries.value = []
+      logTotal.value = 0
+      logTotalPages.value = 1
+      logPage.value = 1
       return
     }
 
-    const query = `?levels=${encodeURIComponent(levels.join(','))}&limit=1000`
+    const query = new URLSearchParams({
+      levels: levels.join(','),
+      search: logSearch.value.trim(),
+      page: String(logPage.value),
+      pageSize: String(logPageSize.value)
+    })
     const response = await apiRequest<{
       entries: AppLogEntry[]
+      categories: string[]
+      page: number
+      pageSize: number
+      total: number
+      totalPages: number
       retention: { value: number; unit: LogRetentionUnit }
-    }>(`/api/admin/logs${query}`)
+    }>(`/api/admin/logs?${query.toString()}`)
     logEntries.value = response.entries
+    logCategories.value = response.categories
+    logPage.value = response.page
+    logPageSize.value = response.pageSize
+    logTotal.value = response.total
+    logTotalPages.value = response.totalPages
     logRetentionValue.value = response.retention.value
     logRetentionUnit.value = response.retention.unit
   } catch (caughtError) {
@@ -718,9 +763,55 @@ const loadLogs = async () => {
   }
 }
 
-// Toggle one log level filter and immediately refresh the visible entries.
+// Toggle one log level filter and return to the first page before reloading.
 const toggleLogFilter = async (level: AppLogLevel) => {
   logFilters[level] = !logFilters[level]
+  logPage.value = 1
+  await loadLogs()
+}
+
+// Debounce free-text log filtering so typing does not flood the API.
+const scheduleLogSearch = () => {
+  logPage.value = 1
+  logSearchOpen.value = true
+  if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
+  logSearchTimer = window.setTimeout(() => {
+    logSearchTimer = null
+    void loadLogs()
+  }, 250)
+}
+
+// Apply one category suggestion as the active log search.
+const selectLogCategory = async (category: string) => {
+  logSearch.value = category
+  logSearchOpen.value = false
+  logPage.value = 1
+  await loadLogs()
+}
+
+// Delay closing the suggestion menu so pointer selection can complete first.
+const closeLogSearchDropdown = () => {
+  window.setTimeout(() => {
+    logSearchOpen.value = false
+  }, 120)
+}
+
+// Persist the preferred number of logs per page in this browser.
+const changeLogPageSize = async () => {
+  logPage.value = 1
+  try {
+    window.localStorage.setItem(LOG_PAGE_SIZE_STORAGE_KEY, String(logPageSize.value))
+  } catch {
+    // Local storage is optional; pagination still works for the current session.
+  }
+  await loadLogs()
+}
+
+// Navigate between bounded log result pages.
+const changeLogPage = async (page: number) => {
+  const nextPage = Math.min(Math.max(page, 1), logTotalPages.value)
+  if (nextPage === logPage.value) return
+  logPage.value = nextPage
   await loadLogs()
 }
 
@@ -1005,6 +1096,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
+  if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
 })
 </script>
 
@@ -1687,6 +1779,44 @@ onUnmounted(() => {
         </div>
 
         <div class="log-toolbar">
+          <div class="log-query-controls">
+            <div class="log-search-wrap">
+              <label class="field log-search-field">
+                <span>Recherche</span>
+                <input
+                  v-model="logSearch"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Titre ou message"
+                  @focus="logSearchOpen = true"
+                  @click="logSearchOpen = true"
+                  @input="scheduleLogSearch"
+                  @blur="closeLogSearchDropdown"
+                >
+              </label>
+              <div v-if="logSearchOpen && visibleLogCategories.length > 0" class="log-search-dropdown">
+                <button
+                  v-for="category in visibleLogCategories"
+                  :key="category"
+                  type="button"
+                  @mousedown.prevent="selectLogCategory(category)"
+                >
+                  {{ category }}
+                </button>
+              </div>
+            </div>
+
+            <label class="field log-page-size-field">
+              <span>Par page</span>
+              <select v-model.number="logPageSize" @change="changeLogPageSize">
+                <option :value="10">10</option>
+                <option :value="20">20</option>
+                <option :value="50">50</option>
+                <option :value="100">100</option>
+              </select>
+            </label>
+          </div>
+
           <div class="log-filters" aria-label="Filtres des logs">
             <button
               v-for="level in logLevels"
@@ -1722,17 +1852,25 @@ onUnmounted(() => {
         <p v-if="loadingLogs" class="muted">Chargement des logs…</p>
         <p v-else-if="logEntries.length === 0" class="empty-state">Aucun log ne correspond aux filtres actuels.</p>
 
-        <div v-else class="log-list">
-          <article v-for="entry in logEntries" :key="`${entry.timestamp}-${entry.level}-${entry.message}`" class="log-entry">
-            <div class="log-entry-head">
-              <span class="log-level" :class="`log-level-${entry.level}`">{{ formatLogLevel(entry.level) }}</span>
-              <strong>{{ entry.category }}</strong>
-              <time :datetime="entry.timestamp">{{ formatDateTime(entry.timestamp) }}</time>
-            </div>
-            <p>{{ entry.message }}</p>
-            <p v-if="entry.details" class="muted compact log-details">{{ formatLogDetails(entry.details) }}</p>
-          </article>
-        </div>
+        <template v-else>
+          <div class="log-list">
+            <article v-for="entry in logEntries" :key="`${entry.timestamp}-${entry.level}-${entry.message}`" class="log-entry">
+              <div class="log-entry-head">
+                <span class="log-level" :class="`log-level-${entry.level}`">{{ formatLogLevel(entry.level) }}</span>
+                <strong>{{ entry.category }}</strong>
+                <time :datetime="entry.timestamp">{{ formatDateTime(entry.timestamp) }}</time>
+              </div>
+              <p>{{ entry.message }}</p>
+              <p v-if="entry.details" class="muted compact log-details">{{ formatLogDetails(entry.details) }}</p>
+            </article>
+          </div>
+
+          <div class="log-pagination">
+            <button class="button button-secondary button-small" type="button" :disabled="logPage <= 1 || loadingLogs" @click="changeLogPage(logPage - 1)">Précédent</button>
+            <span>Page {{ logPage }} / {{ logTotalPages }} · {{ logTotal }} log{{ logTotal > 1 ? 's' : '' }}</span>
+            <button class="button button-secondary button-small" type="button" :disabled="logPage >= logTotalPages || loadingLogs" @click="changeLogPage(logPage + 1)">Suivant</button>
+          </div>
+        </template>
       </article>
     </template>
 

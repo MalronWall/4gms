@@ -24,10 +24,7 @@ const gmSyncTask = scheduleDailyGmSync(
   database,
   encryptionKey,
   config.timezone,
-  message => {
-    app.log.error(message)
-    logService.write('error', 'sync', 'Synchronisation quotidienne des Game Masters échouée', { message })
-  }
+  logService
 )
 const availabilityCatalogSyncTask = scheduleAvailabilityCatalogSync(database, encryptionKey, config.timezone, logService)
 const planningSyncTask = schedulePlanningSync(
@@ -57,31 +54,6 @@ app.addHook('onClose', async () => {
   availabilityCatalogSyncTask.stop()
   planningSyncTask.stop()
   statsSyncTask.stop()
-})
-
-let shutdownStarted = false
-
-// Close Fastify, scheduled jobs and SQLite cleanly when the development supervisor or OS stops the backend.
-const shutdown = async () => {
-  if (shutdownStarted) return
-
-  shutdownStarted = true
-
-  try {
-    await app.close()
-  } catch (error) {
-    app.log.error(error)
-    process.exitCode = 1
-  }
-}
-
-// Keep repeated Ctrl+C presses from interrupting an in-progress graceful shutdown.
-process.on('SIGINT', () => {
-  void shutdown()
-})
-
-process.on('SIGTERM', () => {
-  void shutdown()
 })
 
 try {

@@ -1,7 +1,7 @@
 import cron from 'node-cron'
 import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 
-export type OtherSyncKey = 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
+export type OtherSyncKey = 'planningToday' | 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
 export type OtherSyncUnit = 'months' | 'weeks' | 'days' | 'hours' | 'minutes' | 'cron'
 export type OtherSyncWeekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
 
@@ -26,10 +26,12 @@ const PLANNING_SYNC_INTERVAL_SETTING = 'planning_sync_interval_minutes'
 const STATS_SYNC_INTERVAL_SETTING = 'stats_sync_interval_minutes'
 const GM_SYNC_INTERVAL_SETTING = 'gm_sync_interval_minutes'
 const AVAILABILITY_CATALOG_SYNC_INTERVAL_SETTING = 'availability_catalog_sync_interval_minutes'
+const PLANNING_TODAY_SYNC_SCHEDULE_SETTING = 'planning_today_sync_schedule'
 const PLANNING_SYNC_SCHEDULE_SETTING = 'planning_sync_schedule'
 const STATS_SYNC_SCHEDULE_SETTING = 'stats_sync_schedule'
 const GM_SYNC_SCHEDULE_SETTING = 'gm_sync_schedule'
 const AVAILABILITY_CATALOG_SYNC_SCHEDULE_SETTING = 'availability_catalog_sync_schedule'
+export const DEFAULT_PLANNING_TODAY_SYNC_INTERVAL_MINUTES = 10
 export const DEFAULT_PLANNING_SYNC_INTERVAL_MINUTES = 30
 export const DEFAULT_STATS_SYNC_INTERVAL_MINUTES = 30
 export const DEFAULT_GM_SYNC_INTERVAL_MINUTES = 24 * 60
@@ -39,6 +41,14 @@ const WEEKDAYS: OtherSyncWeekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 
 const UNITS: OtherSyncUnit[] = ['months', 'weeks', 'days', 'hours', 'minutes', 'cron']
 
 const DEFAULT_SCHEDULE_BY_KEY: Record<OtherSyncKey, OtherSyncSchedule> = {
+  planningToday: {
+    unit: 'minutes',
+    every: DEFAULT_PLANNING_TODAY_SYNC_INTERVAL_MINUTES,
+    dayOfMonth: 1,
+    weekday: 'mon',
+    time: '06:00',
+    cron: '*/10 * * * *'
+  },
   planning: {
     unit: 'minutes',
     every: DEFAULT_PLANNING_SYNC_INTERVAL_MINUTES,
@@ -73,7 +83,11 @@ const DEFAULT_SCHEDULE_BY_KEY: Record<OtherSyncKey, OtherSyncSchedule> = {
   }
 }
 
-const SETTING_BY_KEY: Record<OtherSyncKey, { scheduleKey: string; legacyIntervalKey: string; defaultIntervalMinutes: number }> = {
+const SETTING_BY_KEY: Record<OtherSyncKey, { scheduleKey: string; legacyIntervalKey?: string; defaultIntervalMinutes: number }> = {
+  planningToday: {
+    scheduleKey: PLANNING_TODAY_SYNC_SCHEDULE_SETTING,
+    defaultIntervalMinutes: DEFAULT_PLANNING_TODAY_SYNC_INTERVAL_MINUTES
+  },
   planning: {
     scheduleKey: PLANNING_SYNC_SCHEDULE_SETTING,
     legacyIntervalKey: PLANNING_SYNC_INTERVAL_SETTING,
@@ -183,7 +197,7 @@ export const getOtherSyncSchedule = (database: AppDatabase, key: OtherSyncKey) =
     }
   }
 
-  const legacyInterval = getSetting(database, definition.legacyIntervalKey)
+  const legacyInterval = definition.legacyIntervalKey ? getSetting(database, definition.legacyIntervalKey) : null
   const parsedLegacyInterval = legacyInterval ? Number.parseInt(legacyInterval, 10) : definition.defaultIntervalMinutes
   return scheduleFromLegacyInterval(key, Number.isFinite(parsedLegacyInterval) && parsedLegacyInterval > 0
     ? parsedLegacyInterval
@@ -228,8 +242,15 @@ export const setOtherSyncInterval = (database: AppDatabase, key: OtherSyncKey, v
 // Return every background refresh in one administrator-editable list.
 export const getOtherSyncSettings = (database: AppDatabase): OtherSyncSetting[] => [
   {
+    key: 'planningToday',
+    label: 'Planning de la journée',
+    description: 'Actualise uniquement la journée opérationnelle en cours, de 06:00 à 06:00 le lendemain.',
+    schedule: getOtherSyncSchedule(database, 'planningToday'),
+    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planningToday)
+  },
+  {
     key: 'planning',
-    label: 'Plannings',
+    label: 'Plannings en cache',
     description: 'Actualise les 2/3 semaines de planning mises en cache pour tous les GMs de chaque établissement.',
     schedule: getOtherSyncSchedule(database, 'planning'),
     defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planning)
@@ -256,6 +277,24 @@ export const getOtherSyncSettings = (database: AppDatabase): OtherSyncSetting[] 
     defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.availabilityCatalog)
   }
 ]
+
+// Store a per-location timestamp for automatic refreshes that do not already own a dedicated database state column.
+const getOtherSyncLastRunSettingKey = (key: OtherSyncKey, locationId: number) => `other_sync_last_run:${key}:${locationId}`
+
+// Read the last successful execution timestamp for one automatic refresh and location.
+export const getOtherSyncLastRunAt = (database: AppDatabase, key: OtherSyncKey, locationId: number) =>
+  getSetting(database, getOtherSyncLastRunSettingKey(key, locationId))
+
+// Record one successful automatic refresh without altering unrelated cache metadata.
+export const setOtherSyncLastRunAt = (
+  database: AppDatabase,
+  key: OtherSyncKey,
+  locationId: number,
+  syncedAt = new Date().toISOString()
+) => {
+  setSetting(database, getOtherSyncLastRunSettingKey(key, locationId), syncedAt)
+  return syncedAt
+}
 
 const CRON_MONTH_NAMES: Record<string, number> = {
   jan: 1,

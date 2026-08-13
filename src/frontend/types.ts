@@ -176,7 +176,7 @@ export interface AdminOtherSyncSchedule {
 }
 
 export interface AdminOtherSyncSetting {
-  key: 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
+  key: 'planningToday' | 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
   label: string
   description: string
   schedule: AdminOtherSyncSchedule

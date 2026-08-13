@@ -294,11 +294,9 @@ export class LogService {
     }
   }
 
-  // Return recent log entries with optional level filters and a bounded result size.
-  list(levels: AppLogLevel[] = [], limit = 500) {
+  // Read every retained log entry newest-first once so pagination and category discovery share the same snapshot.
+  private readAllEntries() {
     this.cleanup()
-    const selectedLevels = new Set(levels)
-    const boundedLimit = Math.min(Math.max(Math.trunc(limit) || 500, 1), 2000)
     const entries: AppLogEntry[] = []
 
     for (const filename of this.listLogFilenames().sort().reverse()) {
@@ -306,20 +304,49 @@ export class LogService {
 
       for (let index = lines.length - 1; index >= 0; index -= 1) {
         const entry = parseLogLine(lines[index] || '')
-
-        if (!entry || selectedLevels.size > 0 && !selectedLevels.has(entry.level)) {
-          continue
-        }
-
-        entries.push(entry)
-
-        if (entries.length >= boundedLimit) {
-          return entries
-        }
+        if (entry) entries.push(entry)
       }
     }
 
     return entries
+  }
+
+  // Return recent log entries with optional level filters and a bounded result size.
+  list(levels: AppLogLevel[] = [], limit = 500) {
+    const selectedLevels = new Set(levels)
+    const boundedLimit = Math.min(Math.max(Math.trunc(limit) || 500, 1), 2000)
+
+    return this.readAllEntries()
+      .filter(entry => selectedLevels.size === 0 || selectedLevels.has(entry.level))
+      .slice(0, boundedLimit)
+  }
+
+  // Filter, paginate and expose existing categories for the administrator log browser.
+  query(options: { levels?: AppLogLevel[]; search?: string; page?: number; pageSize?: number } = {}) {
+    const allEntries = this.readAllEntries()
+    const categories = [...new Set(allEntries.map(entry => entry.category))].sort((left, right) => left.localeCompare(right, 'fr'))
+    const selectedLevels = new Set(options.levels ?? [])
+    const search = (options.search || '').trim().toLocaleLowerCase('fr')
+    const filtered = allEntries.filter(entry => {
+      if (selectedLevels.size > 0 && !selectedLevels.has(entry.level)) return false
+      if (!search) return true
+      const haystack = `${entry.category} ${entry.message}`.toLocaleLowerCase('fr')
+      return haystack.includes(search)
+    })
+    const pageSize = Math.min(Math.max(Math.trunc(options.pageSize || 20), 1), 200)
+    const total = filtered.length
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    const page = Math.min(Math.max(Math.trunc(options.page || 1), 1), totalPages)
+    const start = (page - 1) * pageSize
+
+    return {
+      entries: filtered.slice(start, start + pageSize),
+      categories,
+      page,
+      pageSize,
+      total,
+      totalPages
+    }
   }
 
   // Build a ZIP containing the retained daily .txt files exactly as stored on disk.

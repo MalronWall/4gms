@@ -57,3 +57,31 @@ export const getPlanningWindow = (now: Date, timezone: string) => {
     end: formatCalendarDate(endExclusive)
   }
 }
+// Return the currently active 06:00→06:00 operational planning day in local 4escape time.
+export const getCurrentOperationalPlanningWindow = (now: Date, timezone: string) => {
+  const parts = getDatePartsInTimezone(now, timezone)
+  const operationalDate = new Date(Date.UTC(parts.year, parts.month - 1, parts.day))
+
+  if (parts.hour < 6) {
+    operationalDate.setUTCDate(operationalDate.getUTCDate() - 1)
+  }
+
+  const nextDate = new Date(operationalDate)
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+  const fetchEndDate = new Date(operationalDate)
+  fetchEndDate.setUTCDate(fetchEndDate.getUTCDate() + 2)
+  const dateOnly = (date: Date) => formatCalendarDate(date).slice(0, 10)
+
+  return {
+    start: `${dateOnly(operationalDate)}T06:00:00`,
+    end: `${dateOnly(nextDate)}T06:00:00`,
+    fetchStart: formatCalendarDate(operationalDate),
+    fetchEnd: formatCalendarDate(fetchEndDate)
+  }
+}
+
+// Compare a local 4escape planning timestamp against an operational range without UTC conversion side effects.
+export const isPlanningItemInsideOperationalWindow = (value: string, range: { start: string; end: string }) => {
+  const normalized = value.replace(' ', 'T')
+  return normalized >= range.start && normalized < range.end
+}

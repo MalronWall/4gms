@@ -17,6 +17,7 @@ describe('maintenance settings and readable errors', () => {
 
     try {
       expect(getOtherSyncSettings(database)).toMatchObject([
+        { key: 'planningToday', schedule: { unit: 'minutes', every: 10 } },
         { key: 'planning', schedule: { unit: 'minutes', every: 30 } },
         { key: 'stats', schedule: { unit: 'minutes', every: 30 } },
         { key: 'gmMembers', schedule: { unit: 'days', every: 1, time: '06:00' } },

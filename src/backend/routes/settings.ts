@@ -374,7 +374,7 @@ export const registerSettingsRoutes = (
     }
 
     try {
-      const allowedKeys = new Set<OtherSyncKey>(['planning', 'stats', 'gmMembers', 'availabilityCatalog'])
+      const allowedKeys = new Set<OtherSyncKey>(['planningToday', 'planning', 'stats', 'gmMembers', 'availabilityCatalog'])
       const key = request.params.key as OtherSyncKey
 
       if (!allowedKeys.has(key)) {

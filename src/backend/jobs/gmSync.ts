@@ -6,13 +6,14 @@ import {
   isOtherSyncScheduleDue
 } from '../services/maintenanceSettings.js'
 import { syncLocationMembers } from '../services/locationService.js'
+import { LogService } from '../services/logService.js'
 
 // Refresh due Game Master catalogs according to the administrator-defined maintenance schedule.
 export const syncDueGmLocations = async (
   database: AppDatabase,
   encryptionKey: Buffer,
   timezone: string,
-  logError: (message: string) => void,
+  logService: LogService,
   now = new Date()
 ) => {
   const schedule = getOtherSyncSchedule(database, 'gmMembers')
@@ -22,11 +23,20 @@ export const syncDueGmLocations = async (
       continue
     }
 
+    logService.write('info', 'gm-sync', 'Synchronisation des Game Masters démarrée', { locationId: location.id })
+
     try {
-      await syncLocationMembers(database, encryptionKey, location.id)
+      const members = await syncLocationMembers(database, encryptionKey, location.id)
+      logService.write('ok', 'gm-sync', 'Synchronisation des Game Masters terminée', {
+        locationId: location.id,
+        gmCount: members.length
+      })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Erreur inconnue'
-      logError(`GM sync failed for location ${location.id}: ${message}`)
+      logService.write('error', 'gm-sync', 'Synchronisation des Game Masters échouée', {
+        locationId: location.id,
+        message
+      })
     }
   }
 }
@@ -36,9 +46,9 @@ export const scheduleDailyGmSync = (
   database: AppDatabase,
   encryptionKey: Buffer,
   timezone: string,
-  logError: (message: string) => void
+  logService: LogService
 ) => cron.schedule('* * * * *', async () => {
-  await syncDueGmLocations(database, encryptionKey, timezone, logError)
+  await syncDueGmLocations(database, encryptionKey, timezone, logService)
 }, {
   timezone,
   noOverlap: true

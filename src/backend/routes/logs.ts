@@ -5,7 +5,9 @@ import { LogService, type AppLogLevel } from '../services/logService.js'
 
 interface LogsQuery {
   levels?: string
-  limit?: string
+  search?: string
+  page?: string
+  pageSize?: string
 }
 
 // Parse comma-separated administrator log filters while ignoring unsupported values.
@@ -29,8 +31,15 @@ export const registerLogRoutes = (
       return
     }
 
+    const result = logService.query({
+      levels: parseLevels(request.query.levels),
+      search: request.query.search,
+      page: Number(request.query.page || 1),
+      pageSize: Number(request.query.pageSize || 20)
+    })
+
     return {
-      entries: logService.list(parseLevels(request.query.levels), Number(request.query.limit || 500)),
+      ...result,
       retention: logService.getRetentionSetting()
     }
   })
