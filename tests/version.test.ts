@@ -6,13 +6,11 @@ interface PackageJson {
   version: string
 }
 
-// Keep the backend-reported application version aligned with package metadata.
+// Keep the backend-reported application version derived from package metadata.
 describe('application version', () => {
-  it('matches package.json and the current README version', () => {
+  it('reads the current version from package.json', () => {
     const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as PackageJson
-    const readme = readFileSync('README.md', 'utf8')
 
     expect(APP_VERSION).toBe(packageJson.version)
-    expect(readme).toContain(`Version actuelle : **${packageJson.version}**`)
   })
 })

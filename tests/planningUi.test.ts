@@ -105,6 +105,22 @@ describe('planning UI structure', () => {
     expect(settingsSource).toContain('4gms-affiliation-changed')
   })
 
+  it('reloads planning identity, settings and stats when administrator impersonation changes user', () => {
+    const appSource = readFrontendFile('src/frontend/App.vue')
+    const planningSource = readFrontendFile('src/frontend/views/PlanningView.vue')
+    const statsSource = readFrontendFile('src/frontend/views/StatsView.vue')
+    const settingsSource = readFrontendFile('src/frontend/views/SettingsView.vue')
+
+    expect(appSource).toContain("new CustomEvent('4gms-user-context-changed'")
+    expect(appSource).toContain('stopRealtimeUpdates()')
+    expect(appSource).toContain('startRealtimeUpdates()')
+    expect(planningSource).toContain("addEventListener('4gms-user-context-changed', handleUserContextChanged)")
+    expect(planningSource).toContain('planningMemory.clear()')
+    expect(planningSource).toContain("selectedGmId.value = ''")
+    expect(statsSource).toContain("addEventListener('4gms-user-context-changed', handleUserContextChanged)")
+    expect(settingsSource).toContain("addEventListener('4gms-user-context-changed', handleUserContextChanged)")
+  })
+
   it('moves synchronization controls to the Admin personalization tab', () => {
     const adminSource = readFrontendFile('src/frontend/views/AdminView.vue')
     const settingsSource = readFrontendFile('src/frontend/views/SettingsView.vue')

@@ -22,7 +22,7 @@ describe('administrator notification customization', () => {
         planningReservation: {
           source: '4GMs',
           title: '{etablissement} · {statut}',
-          body: '{date} · {statut_precedent} → {statut}\n{heure} · {salle} · {client}',
+          body: '{date} · {statut_precedent} → {statut}\n{heure} · {salle} · {client} · {nb_joueurs} joueurs',
           requireInteraction: false,
           clickTarget: 'booking',
           actions: [
@@ -54,11 +54,12 @@ describe('administrator notification customization', () => {
       })
 
       expect(getNotificationTemplates(database)).toEqual(saved)
-      expect(renderNotificationText('{heure} · {salle} · {client}', {
+      expect(renderNotificationText('{heure} · {salle} · {client} · {nb_joueurs} joueurs', {
         heure: '18:30',
         salle: 'Salle A',
-        client: ''
-      })).toBe('18:30 · Salle A')
+        client: '',
+        nb_joueurs: '5'
+      })).toBe('18:30 · Salle A · 5 joueurs')
       expect(renderNotificationText('Ligne 1\n\n{message}', {
         message: 'Ligne 2'
       })).toBe('Ligne 1\n\nLigne 2')

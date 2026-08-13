@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS } from '../planningPreferences'
 import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
@@ -36,6 +36,7 @@ const settings = ref<AppSettingsResponse | null>(null)
 const selectedView = ref<PlanningViewMode>('cards')
 const selectedFields = ref<PlanningField[]>([])
 const dayStartHour = ref<0 | 6>(6)
+const reservedOnly = ref(false)
 const primaryColor = ref<ThemePrimaryColor>('red')
 const backgroundTheme = ref<ThemeBackground>('dark')
 const openLocationIds = ref<Set<number>>(new Set())
@@ -94,6 +95,7 @@ const loadSettings = async (preserveOpenState = true) => {
     selectedView.value = response.planning.view
     selectedFields.value = [...response.planning.fields]
     dayStartHour.value = response.planning.dayStartHour
+    reservedOnly.value = response.planning.reservedOnly
     primaryColor.value = response.theme.primaryColor
     backgroundTheme.value = response.theme.background
 
@@ -108,7 +110,7 @@ const loadSettings = async (preserveOpenState = true) => {
       openLocationIds.value = new Set([...openLocationIds.value].filter(id => validIds.has(id)))
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les paramètres'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les paramètres')
   } finally {
     loading.value = false
   }
@@ -140,7 +142,7 @@ const moveLocation = async (locationId: number, direction: -1 | 1) => {
     })
     window.dispatchEvent(new CustomEvent('4gms-locations-changed'))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier l’ordre des établissements'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier l’ordre des établissements')
     await loadSettings()
   }
 }
@@ -151,7 +153,8 @@ const broadcastPlanningPreferences = () => {
     detail: {
       view: selectedView.value,
       fields: [...selectedFields.value],
-      dayStartHour: dayStartHour.value
+      dayStartHour: dayStartHour.value,
+      reservedOnly: reservedOnly.value
     }
   }))
 }
@@ -175,7 +178,8 @@ const savePlanningPreferences = async () => {
       body: JSON.stringify({
         view: selectedView.value,
         fields: selectedFields.value,
-        dayStartHour: dayStartHour.value
+        dayStartHour: dayStartHour.value,
+      reservedOnly: reservedOnly.value
       })
     })
 
@@ -184,7 +188,7 @@ const savePlanningPreferences = async () => {
     }
   } catch (caughtError) {
     if (sequence === planningSaveSequence.value) {
-      error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer les préférences'
+      error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer les préférences')
     }
   } finally {
     if (sequence === planningSaveSequence.value) {
@@ -218,7 +222,7 @@ const changePrimaryColor = async (value: ThemePrimaryColor) => {
     })
     message.value = 'Couleur principale enregistrée.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer la couleur'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer la couleur')
   }
 }
 
@@ -236,7 +240,7 @@ const changeBackgroundTheme = async (value: ThemeBackground) => {
     })
     message.value = 'Fond enregistré.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer le fond'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer le fond')
   }
 }
 
@@ -261,7 +265,7 @@ const updateIdentity = async (location: SettingsLocation, gmExternalId: string) 
       }
     }))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier l’identité'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier l’identité')
   } finally {
     busyLocationId.value = null
   }
@@ -319,7 +323,7 @@ const verifyAndSavePersonalAccess = async (location: SettingsLocation) => {
       }
     }))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de vérifier ton accès 4escape'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de vérifier ton accès 4escape')
   } finally {
     busyLocationId.value = null
   }
@@ -388,7 +392,7 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
       detail: { locationId: location.id, enabled: location.notificationsEnabled }
     }))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier les notifications'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier les notifications')
   } finally {
     busyLocationId.value = null
   }
@@ -436,7 +440,7 @@ const testPush = async () => {
     await sendTestPushWithRepair()
     message.value = 'Notification de test envoyée.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’envoyer la notification de test'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer la notification de test')
   } finally {
     testingPush.value = false
   }
@@ -487,15 +491,29 @@ const handleAffiliationChanged = (event: Event) => {
   ensureCredentialDraft(location).saveCredentials = location.hasStoredCredentials
 }
 
+// Reload every user-scoped setting after administrator impersonation enters or leaves another account.
+const handleUserContextChanged = () => {
+  settings.value = null
+  openLocationIds.value = new Set()
+
+  for (const key of Object.keys(credentialDrafts)) {
+    delete credentialDrafts[key]
+  }
+
+  void loadSettings(false)
+}
+
 onMounted(() => {
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   void loadSettings(false)
 })
 
 onUnmounted(() => {
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
 })
 </script>
 

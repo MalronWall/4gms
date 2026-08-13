@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import type { User } from '../types'
@@ -39,7 +39,7 @@ const submit = async () => {
     })
     emit('registered', response.user)
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Inscription impossible'
+    error.value = getApiErrorMessage(caughtError, 'Inscription impossible')
   } finally {
     loading.value = false
   }

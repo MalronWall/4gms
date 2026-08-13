@@ -9,6 +9,67 @@ export class ApiError extends Error {
   }
 }
 
+
+// Translate transport and HTTP failures into concise French messages that always expose a debuggable HTTP code.
+const buildUserFacingApiMessage = (status: number, rawMessage?: string) => {
+  const trimmed = rawMessage?.trim() || ''
+  const normalized = trimmed.toLowerCase()
+  const genericByStatus: Record<number, string> = {
+    400: 'La demande envoyée est invalide',
+    401: 'Ta connexion a expiré ou doit être renouvelée',
+    403: 'Tu n’as pas les droits nécessaires pour cette action',
+    404: 'La donnée demandée est introuvable',
+    409: 'Cette action n’est pas possible dans l’état actuel',
+    429: 'Trop de demandes ont été envoyées, réessaie dans un instant',
+    500: 'Le serveur 4GMs a rencontré une erreur',
+    502: '4GMs n’arrive pas à communiquer correctement avec le service distant',
+    503: 'Aucune connexion au serveur 4GMs',
+    504: 'Le serveur a mis trop de temps à répondre'
+  }
+  const looksTechnicalEnglish = /failed to fetch|networkerror|network error|fetch failed|load failed|request failed|connection failed|connection refused|\bfailed\b|\bfailure\b|\berror\b|internal server error|bad gateway|service unavailable|gateway timeout|unauthorized|forbidden|not found|bad request|too many requests|request aborted|socket|econn|timeout|unexpected token/.test(normalized)
+  const base = looksTechnicalEnglish || !trimmed
+    ? genericByStatus[status] || 'Une erreur est survenue'
+    : trimmed
+
+  return `${base.replace(/\s*\(?(?:code\s+)?http\s*\d{3}\)?\s*$/i, '').trim()} (code HTTP ${status})`
+}
+
+// Infer the most useful HTTP status from a non-API exception before presenting it to the user.
+const inferHttpStatusFromError = (error: Error, fallbackStatus: number) => {
+  const explicitStatus = error.message.match(/(?:code\s+)?http\s*[:=-]?\s*(\d{3})/i)?.[1]
+  const parsedStatus = explicitStatus ? Number.parseInt(explicitStatus, 10) : 0
+
+  if (parsedStatus >= 400 && parsedStatus <= 599) {
+    return parsedStatus
+  }
+
+  const normalized = `${error.name} ${error.message}`.toLowerCase()
+
+  if (/abort|timeout|timed out/.test(normalized)) {
+    return 504
+  }
+
+  if (/failed to fetch|fetch failed|networkerror|network error|load failed|econn|socket/.test(normalized)) {
+    return 503
+  }
+
+  return fallbackStatus
+}
+
+// Return a user-facing French error for catches that may also receive non-API exceptions.
+export const getApiErrorMessage = (error: unknown, fallback: string, fallbackStatus = 500) => {
+  if (error instanceof ApiError) {
+    return error.message
+  }
+
+  if (error instanceof Error) {
+    const status = inferHttpStatusFromError(error, fallbackStatus)
+    return buildUserFacingApiMessage(status, error.message || fallback)
+  }
+
+  return buildUserFacingApiMessage(fallbackStatus, fallback)
+}
+
 const pendingButtonRequests = new WeakMap<HTMLButtonElement, number>()
 let currentActionButton: HTMLButtonElement | null = null
 
@@ -78,11 +139,19 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
   }
 
   try {
-    const response = await fetch(path, {
-      ...options,
-      headers,
-      credentials: 'same-origin'
-    })
+    let response: Response
+
+    try {
+      response = await fetch(path, {
+        ...options,
+        headers,
+        credentials: 'same-origin'
+      })
+    } catch (error) {
+      const isTimeout = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
+      const status = isTimeout ? 504 : 503
+      throw new ApiError(status, buildUserFacingApiMessage(status, error instanceof Error ? error.message : ''), {})
+    }
 
     let payload: unknown = null
 
@@ -94,8 +163,8 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
 
     if (!response.ok) {
       const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
-      const message = typeof data.message === 'string' ? data.message : `Erreur HTTP ${response.status}`
-      throw new ApiError(response.status, message, data)
+      const rawMessage = typeof data.message === 'string' ? data.message : ''
+      throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data)
     }
 
     return payload as T

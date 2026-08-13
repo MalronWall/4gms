@@ -15,6 +15,7 @@ import { registerHealthRoutes } from './routes/health.js'
 import { registerFeedbackRoutes } from './routes/feedback.js'
 import { registerLogRoutes } from './routes/logs.js'
 import { registerPlanningRoutes } from './routes/planning.js'
+import { registerPlanningAvailabilityRoutes } from './routes/planningAvailability.js'
 import { registerPushRoutes } from './routes/push.js'
 import { registerRealtimeRoutes } from './routes/realtime.js'
 import { registerSettingsRoutes } from './routes/settings.js'
@@ -64,6 +65,7 @@ export const createApp = async (
   registerAdminRoutes(app, database, encryptionKey, logService)
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
+  registerPlanningAvailabilityRoutes(app, database, encryptionKey, logService)
   registerSettingsRoutes(app, database, logService)
   registerStatsRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPushRoutes(app, database, notificationService, logService)

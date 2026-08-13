@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
-import { ApiError, apiRequest } from './api'
+import { ApiError, apiRequest, getApiErrorMessage } from './api'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
 import { getDefaultAppTab, type AppTab } from './navigation'
 import { readLastPlanningLocationId } from './planningStorage'
@@ -155,6 +155,18 @@ const refreshAuthenticatedUser = async () => {
   const response = await apiRequest<{ user: User }>('/api/auth/me')
   user.value = response.user
   activeTab.value = getRequestedAppTab(response.user)
+  alertModalOpen.value = false
+  alertLocations.value = []
+  alertRooms.value = []
+  stopRealtimeUpdates()
+  startRealtimeUpdates()
+  window.dispatchEvent(new CustomEvent('4gms-user-context-changed', {
+    detail: {
+      userId: response.user.id,
+      isAdmin: response.user.isAdmin,
+      isImpersonating: response.user.isImpersonating
+    }
+  }))
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
 }
@@ -199,7 +211,7 @@ const loadAlertContext = async (locationId: number | null) => {
     alertRooms.value = response.rooms
     alertRoomId.value = response.suggestedRoomId || ''
   } catch (caughtError) {
-    alertError.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les salles'
+    alertError.value = getApiErrorMessage(caughtError, 'Impossible de charger les salles')
   } finally {
     loadingAlertContext.value = false
   }
@@ -225,7 +237,7 @@ const openAlerts = async () => {
     await loadAlertContext(alertLocationId.value)
     alertModalOpen.value = true
   } catch (caughtError) {
-    alertError.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les escapes disponibles'
+    alertError.value = getApiErrorMessage(caughtError, 'Impossible de charger les escapes disponibles')
     alertModalOpen.value = true
   }
 }
@@ -247,7 +259,7 @@ const sendAlert = async (type: string) => {
       ? `Alerte envoyée à ${response.sent} GM${response.sent > 1 ? 's' : ''}.`
       : 'Aucun GM n’est actuellement éligible pour cette alerte.'
   } catch (caughtError) {
-    alertError.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’envoyer cette alerte'
+    alertError.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer cette alerte')
   } finally {
     sendingAlertType.value = null
   }

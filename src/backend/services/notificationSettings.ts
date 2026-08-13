@@ -29,7 +29,7 @@ const ACTION_TARGETS = new Set<NotificationActionTarget>(['app', 'close', 'arriv
 const LEGACY_NAVIGATION_TARGETS = new Set(['planning', 'stats', 'settings'])
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
-  planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference']),
+  planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   feedback: new Set(['email', 'date', 'message'])

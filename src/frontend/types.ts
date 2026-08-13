@@ -133,8 +133,46 @@ export interface UserPlanningPreferences {
   view: PlanningViewMode
   fields: PlanningField[]
   dayStartHour: 0 | 6
+  reservedOnly: boolean
   locationOrder: number[]
 }
+
+export interface AvailabilityCatalogOption {
+  id: string
+  reference: string
+  name: string
+  color: string | null
+}
+
+export interface AvailabilitySlot {
+  slotId: string
+  startsOn: string
+  endsOn: string
+  taskId: string
+  accountStatus: string
+  observations: string
+}
+
+export interface AvailabilityResponse {
+  date: string
+  gmName: string
+  slot: AvailabilitySlot | null
+  catalog: {
+    tasks: AvailabilityCatalogOption[]
+    statuses: AvailabilityCatalogOption[]
+    updatedAt: string | null
+  }
+}
+
+export interface AdminOtherSyncSetting {
+  key: 'gmMembers' | 'availabilityCatalog'
+  label: string
+  description: string
+  intervalMinutes: number
+  defaultIntervalMinutes: number
+  defaultSchedule: string
+}
+
 
 export interface SettingsLocation {
   id: number
@@ -185,6 +223,8 @@ export interface AppSettingsResponse {
     planningSyncIntervalMinutes: number
     statsSyncIntervalMinutes: number
     syncIntervalSuggestions: number[]
+    otherSyncIntervalSuggestions: number[]
+    otherSyncs: AdminOtherSyncSetting[]
     notificationTemplates: NotificationTemplates
   }
 }

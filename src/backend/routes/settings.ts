@@ -31,6 +31,7 @@ import {
   setPlanningSyncInterval
 } from '../services/planningSettings.js'
 import { getStatsSyncInterval, setStatsSyncInterval } from '../services/statsSettings.js'
+import { getOtherSyncSettings, OTHER_SYNC_INTERVAL_SUGGESTIONS, setOtherSyncInterval, type OtherSyncKey } from '../services/maintenanceSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { getNotificationTemplates, setNotificationTemplates } from '../services/notificationSettings.js'
@@ -72,12 +73,13 @@ const parsePlanningPreferences = (value: unknown) => {
   const fields = optionalFields ? [...new Set<PlanningField>(['date', 'start', 'room', ...optionalFields])] : null
 
   const dayStartHour: 0 | 6 | null = record.dayStartHour === 0 ? 0 : record.dayStartHour === 6 ? 6 : null
+  const reservedOnly = record.reservedOnly === true
 
   if (!view || !fields || fields.length === 0 || dayStartHour === null) {
     throw new Error('Choisis une vue, au moins un champ et un début de journée valide')
   }
 
-  return { view, fields, dayStartHour }
+  return { view, fields, dayStartHour, reservedOnly }
 }
 
 // Parse a positive configured location identifier.
@@ -135,6 +137,8 @@ export const registerSettingsRoutes = (
             planningSyncIntervalMinutes: getPlanningSyncInterval(database),
             statsSyncIntervalMinutes: getStatsSyncInterval(database),
             syncIntervalSuggestions: PLANNING_SYNC_INTERVAL_SUGGESTIONS,
+            otherSyncIntervalSuggestions: OTHER_SYNC_INTERVAL_SUGGESTIONS,
+            otherSyncs: getOtherSyncSettings(database),
             notificationTemplates: getNotificationTemplates(database)
           }
         : null
@@ -353,6 +357,30 @@ export const registerSettingsRoutes = (
       logService.write('ok', 'settings', 'Intervalle de synchronisation des statistiques modifié', { intervalMinutes })
       realtimeService.publish({ type: 'settings-updated' })
       return { success: true, intervalMinutes }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Intervalle invalide'
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.put<{ Params: { key: string } }>('/api/admin/settings/other-syncs/:key', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    try {
+      const allowedKeys = new Set<OtherSyncKey>(['gmMembers', 'availabilityCatalog'])
+      const key = request.params.key as OtherSyncKey
+
+      if (!allowedKeys.has(key)) {
+        return reply.code(404).send({ message: 'Actualisation automatique introuvable' })
+      }
+
+      const body = request.body as { intervalMinutes?: unknown }
+      const intervalMinutes = setOtherSyncInterval(database, key, body.intervalMinutes)
+      logService.write('ok', 'settings', 'Intervalle d’une actualisation automatique modifié', { key, intervalMinutes })
+      realtimeService.publish({ type: 'settings-updated' })
+      return { success: true, intervalMinutes, otherSyncs: getOtherSyncSettings(database) }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Intervalle invalide'
       return reply.code(400).send({ message })

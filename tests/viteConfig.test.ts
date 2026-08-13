@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import viteConfig from '../vite.config'
+import vitestConfig from '../vitest.config'
 
 describe('Vite development proxy', () => {
   it('proxies backend API routes without intercepting frontend api.ts', () => {
@@ -9,11 +11,22 @@ describe('Vite development proxy', () => {
     expect(proxy).not.toHaveProperty('/api')
   })
 
-  it('keeps local test output compact and truncates large assertion diffs', () => {
-    expect(viteConfig.test?.reporters).toEqual(['dot'])
-    expect(viteConfig.test?.diff).toMatchObject({
+  it('keeps failed test output compact while preserving useful diagnostics', () => {
+    const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }
+
+    expect(packageJson.scripts.test).toBe('vitest run --config vitest.config.ts')
+    expect(vitestConfig.test?.reporters).toEqual(['dot'])
+    expect(vitestConfig.test?.silent).toBe('passed-only')
+    expect(vitestConfig.test?.diff).toMatchObject({
       expand: false,
-      truncateThreshold: 8
+      truncateThreshold: 5
     })
+    expect(vitestConfig.test?.onStackTrace).toBeTypeOf('function')
+  })
+
+  it('injects the package version into the built service worker', () => {
+    const plugin = viteConfig.plugins?.find(candidate => candidate && typeof candidate === 'object' && 'name' in candidate && candidate.name === '4gms-service-worker-version')
+
+    expect(plugin).toBeTruthy()
   })
 })

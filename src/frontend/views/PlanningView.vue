@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Plus, X } from 'lucide-vue-next'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
 import { PLANNING_VIEW_OPTIONS } from '../planningPreferences'
+import { getSecondUpcomingMonday } from '../planningAvailability'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
-import type { AppSettingsResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
+import type { AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
 
@@ -38,6 +39,18 @@ const viewMode = ref<PlanningViewMode>('cards')
 const visibleFields = ref<PlanningField[]>(['date', 'start', 'room', 'status', 'players', 'customer', 'payment', 'bookingLink'])
 const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
+const availabilityModalOpen = ref(false)
+const availabilityDate = ref(getSecondUpcomingMonday())
+const availabilityLoading = ref(false)
+const availabilitySaving = ref(false)
+const availabilityDeleting = ref(false)
+const availabilityResponse = ref<AvailabilityResponse | null>(null)
+const availabilityStartsOn = ref('')
+const availabilityEndsOn = ref('')
+const availabilityTaskId = ref('')
+const availabilityAccountStatus = ref('')
+const availabilityObservations = ref('')
+const credentialActionHintVisible = ref(false)
 const openDayKeys = ref<Set<string>>(new Set())
 const affiliationModalOpen = ref(false)
 const affiliationCode = ref('')
@@ -55,6 +68,7 @@ interface PlanningPreferencesChangedDetail {
   view: PlanningViewMode
   fields: PlanningField[]
   dayStartHour: 0 | 6
+  reservedOnly: boolean
 }
 
 const planningMemory = new Map<number, PlanningMemoryEntry>()
@@ -258,6 +272,7 @@ const loadInitialData = async () => {
     viewMode.value = settingsResponse.planning.view
     visibleFields.value = [...settingsResponse.planning.fields]
     dayStartHour.value = settingsResponse.planning.dayStartHour
+    reservedOnly.value = settingsResponse.planning.reservedOnly
 
     const rememberedId = readRememberedLocationId()
     const requestedLocation = Number.isInteger(requestedLocationId)
@@ -269,12 +284,12 @@ const loadInitialData = async () => {
     const initialLocation = requestedLocation || rememberedLocation
 
     if (initialLocation) {
-      void selectLocation(initialLocation)
+      await selectLocation(initialLocation)
     } else if (rememberedId) {
       forgetRememberedLocation()
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les établissements'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les établissements')
   } finally {
     loadingInitial.value = false
   }
@@ -312,7 +327,7 @@ const addAffiliation = async () => {
 
     window.dispatchEvent(new CustomEvent('4gms-locations-changed', { detail: { locationId: response.locationId } }))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’ajouter cet escape'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’ajouter cet escape')
   } finally {
     addingAffiliation.value = false
   }
@@ -404,7 +419,7 @@ const verifyAffiliation = async () => {
     }))
     await loadPlanningCache()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de vérifier ton compte 4escape'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de vérifier ton compte 4escape')
   } finally {
     verifyingAffiliation.value = false
   }
@@ -453,7 +468,7 @@ const saveProfile = async () => {
     }))
     await loadPlanningCache()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer ton identité'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer ton identité')
   } finally {
     savingProfile.value = false
   }
@@ -509,7 +524,7 @@ const loadPlanningCache = async () => {
     await focusRequestedReservation()
   } catch (caughtError) {
     if (selectedLocationId.value === locationId) {
-      error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de lire le planning'
+      error.value = getApiErrorMessage(caughtError, 'Impossible de lire le planning')
     }
   } finally {
     if (selectedLocationId.value === locationId) {
@@ -531,7 +546,7 @@ const refreshPlanning = async () => {
     await apiRequest(`/api/admin/locations/${selectedLocation.value.id}/sync-planning`, { method: 'POST' })
     await loadPlanningCache()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’actualiser le planning'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’actualiser le planning')
   } finally {
     syncing.value = false
   }
@@ -544,10 +559,145 @@ const changeView = async (mode: PlanningViewMode) => {
   try {
     await apiRequest('/api/settings/planning', {
       method: 'PUT',
-      body: JSON.stringify({ view: mode, fields: visibleFields.value, dayStartHour: dayStartHour.value })
+      body: JSON.stringify({ view: mode, fields: visibleFields.value, dayStartHour: dayStartHour.value, reservedOnly: reservedOnly.value })
     })
   } catch {
     // Keep the local choice responsive even if persistence temporarily fails.
+  }
+}
+
+// Persist the reserved-only filter with the same planning preference record as the selected view.
+const toggleReservedOnly = async () => {
+  reservedOnly.value = !reservedOnly.value
+
+  try {
+    await apiRequest('/api/settings/planning', {
+      method: 'PUT',
+      body: JSON.stringify({
+        view: viewMode.value,
+        fields: visibleFields.value,
+        dayStartHour: dayStartHour.value,
+        reservedOnly: reservedOnly.value
+      })
+    })
+  } catch {
+    // Keep the filter responsive; the next settings reload restores the last persisted value if saving failed.
+  }
+}
+
+// Copy one backend availability snapshot into the editable modal fields.
+const applyAvailabilityResponse = (response: AvailabilityResponse) => {
+  availabilityResponse.value = response
+  availabilityStartsOn.value = response.slot?.startsOn || ''
+  availabilityEndsOn.value = response.slot?.endsOn || ''
+  availabilityTaskId.value = response.slot?.taskId || ''
+  availabilityAccountStatus.value = response.slot?.accountStatus || ''
+  availabilityObservations.value = response.slot?.observations || ''
+}
+
+// Load one selected day using only the connected user's saved 4escape credentials.
+const loadAvailability = async () => {
+  const location = selectedLocation.value
+
+  if (!location?.hasStoredCredentials) {
+    credentialActionHintVisible.value = true
+    return
+  }
+
+  availabilityLoading.value = true
+  availabilityResponse.value = null
+  availabilityStartsOn.value = ''
+  availabilityEndsOn.value = ''
+  availabilityTaskId.value = ''
+  availabilityAccountStatus.value = ''
+  availabilityObservations.value = ''
+  error.value = ''
+
+  try {
+    const response = await apiRequest<AvailabilityResponse>(`/api/planning/locations/${location.id}/availability?date=${encodeURIComponent(availabilityDate.value)}`)
+    applyAvailabilityResponse(response)
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les disponibilités (code HTTP 500)')
+  } finally {
+    availabilityLoading.value = false
+  }
+}
+
+// Open the availability editor on the Monday after next and load it immediately.
+const openAvailability = async () => {
+  if (!selectedLocation.value?.hasStoredCredentials) {
+    credentialActionHintVisible.value = true
+    return
+  }
+
+  credentialActionHintVisible.value = false
+  availabilityDate.value = getSecondUpcomingMonday()
+  availabilityModalOpen.value = true
+  await loadAvailability()
+}
+
+// Reload availability immediately after the native date picker changes.
+const changeAvailabilityDate = async () => {
+  await loadAvailability()
+}
+
+// Create or update the current availability slot through the connected user's 4escape account.
+const saveAvailability = async () => {
+  const location = selectedLocation.value
+
+  if (!location || availabilitySaving.value) return
+
+  availabilitySaving.value = true
+  error.value = ''
+
+  try {
+    await apiRequest(`/api/planning/locations/${location.id}/availability`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        date: availabilityDate.value,
+        slotId: availabilityResponse.value?.slot?.slotId || undefined,
+        startsOn: availabilityStartsOn.value,
+        endsOn: availabilityEndsOn.value,
+        taskId: availabilityTaskId.value,
+        accountStatus: availabilityAccountStatus.value,
+        observations: availabilityObservations.value
+      })
+    })
+    await loadAvailability()
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer cette disponibilité (code HTTP 500)')
+  } finally {
+    availabilitySaving.value = false
+  }
+}
+
+// Delete the current availability while showing 4escape administrator-right failures in French.
+const deleteAvailability = async () => {
+  const location = selectedLocation.value
+  const slotId = availabilityResponse.value?.slot?.slotId
+
+  if (!location || !slotId || availabilityDeleting.value) return
+
+  availabilityDeleting.value = true
+  error.value = ''
+
+  try {
+    await apiRequest(`/api/planning/locations/${location.id}/availability`, {
+      method: 'DELETE',
+      body: JSON.stringify({ date: availabilityDate.value, slotId })
+    })
+    await loadAvailability()
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de supprimer cette disponibilité (code HTTP 500)')
+  } finally {
+    availabilityDeleting.value = false
+  }
+}
+
+// Toggle the credential guidance on touch devices when personal 4escape credentials are missing.
+const showCredentialActionHint = () => {
+  if (!selectedLocation.value?.hasStoredCredentials) {
+    credentialActionHintVisible.value = !credentialActionHintVisible.value
   }
 }
 
@@ -790,6 +940,7 @@ const handlePlanningPreferencesChanged = (event: Event) => {
   viewMode.value = detail.view
   visibleFields.value = [...detail.fields]
   dayStartHour.value = detail.dayStartHour
+  reservedOnly.value = detail.reservedOnly
 
   if (dayBoundaryChanged) {
     openDefaultPlanningDay()
@@ -858,6 +1009,27 @@ const handleAffiliationChanged = (event: Event) => {
   }
 }
 
+// Drop every cached planning and identity value when Admin switches the effective authenticated user.
+const handleUserContextChanged = async () => {
+  planningMemory.clear()
+  locations.value = []
+  selectedLocationId.value = null
+  selectedGmId.value = ''
+  changingIdentity.value = false
+  credentialUsername.value = ''
+  credentialPassword.value = ''
+  savePersonalCredentials.value = false
+  items.value = []
+  range.value = null
+  lastSyncAt.value = null
+  lastSyncError.value = null
+  bookingAccessMessage.value = ''
+  openDayKeys.value = new Set()
+  affiliationModalOpen.value = false
+  availabilityModalOpen.value = false
+  await loadInitialData()
+}
+
 
 // React to server-side sync completion immediately through SSE while keeping the existing timer only as a resilience fallback.
 const handleRealtimeUpdate = (event: Event) => {
@@ -885,6 +1057,7 @@ onMounted(async () => {
   window.addEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.addEventListener('4gms-realtime', handleRealtimeUpdate)
 })
 
@@ -898,6 +1071,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
 })
 </script>
@@ -1022,14 +1196,34 @@ onUnmounted(() => {
       </article>
 
       <section v-if="selectedLocation && selectedLocation.verifiedAt && selectedLocation.selectedGmId" class="schedule-section">
-        <div class="schedule-heading planning-context-heading">
-          <div class="schedule-range-block">
-            <p class="eyebrow">Créneaux attribués</p>
-            <h2>{{ formatRange() }}</h2>
+        <div class="planning-context-layout">
+          <div class="planning-primary-row">
+            <div class="schedule-range-block">
+              <p class="eyebrow">Créneaux attribués</p>
+              <h2>{{ formatRange() }}</h2>
+            </div>
+
+            <div class="planning-identity-actions">
+              <button class="identity-compact" type="button" title="Changer de Game Master" @click="editIdentity">
+                <span>GM</span>
+                <strong>{{ selectedGmName }}</strong>
+                <small>Changer</small>
+              </button>
+
+              <button
+                v-if="isAdmin"
+                class="button button-secondary button-small refresh-button"
+                type="button"
+                :disabled="syncing"
+                @click="refreshPlanning"
+              >
+                {{ syncing ? 'Actualisation…' : 'Actualiser' }}
+              </button>
+            </div>
           </div>
 
-          <div class="planning-toolbar">
-            <div class="planning-view-controls">
+          <div class="planning-control-row">
+            <div class="planning-view-sync">
               <div class="view-switcher" aria-label="Vue du planning">
                 <button
                   v-for="view in PLANNING_VIEW_OPTIONS"
@@ -1042,42 +1236,50 @@ onUnmounted(() => {
                   {{ view.label }}
                 </button>
               </div>
-              <div class="planning-filter-row" aria-label="Filtres du planning">
-                <span class="planning-filter-label">Filtres</span>
-                <button
-                  type="button"
-                  class="planning-filter-toggle"
-                  :class="{ active: reservedOnly }"
-                  :aria-pressed="reservedOnly"
-                  @click="reservedOnly = !reservedOnly"
-                >
-                  <span class="planning-filter-indicator" aria-hidden="true"></span>
-                  Parties réservées
-                </button>
+
+              <div class="sync-meta" :class="{ 'sync-meta-error': lastSyncError }">
+                <span>{{ formatLastSync() }}</span>
+                <small v-if="syncing">Synchronisation en cours… le cache reste affiché</small>
+                <small v-else-if="lastSyncError">Dernière tentative en erreur</small>
               </div>
             </div>
 
-            <div class="sync-meta" :class="{ 'sync-meta-error': lastSyncError }">
-              <span>{{ formatLastSync() }}</span>
-              <small v-if="syncing">Synchronisation en cours… le cache reste affiché</small>
-              <small v-else-if="lastSyncError">Dernière tentative en erreur</small>
+            <div class="planning-filter-row" aria-label="Filtres du planning">
+              <span class="planning-filter-label">Filtres :</span>
+              <button
+                type="button"
+                class="planning-filter-toggle"
+                :class="{ active: reservedOnly }"
+                :aria-pressed="reservedOnly"
+                @click="toggleReservedOnly"
+              >
+                <span class="planning-filter-indicator" aria-hidden="true"></span>
+                Parties réservées
+              </button>
             </div>
+          </div>
 
-            <button class="identity-compact" type="button" title="Changer de Game Master" @click="editIdentity">
-              <span>GM</span>
-              <strong>{{ selectedGmName }}</strong>
-              <small>Changer</small>
-            </button>
-
-            <button
-              v-if="isAdmin"
-              class="button button-secondary button-small refresh-button"
-              type="button"
-              :disabled="syncing"
-              @click="refreshPlanning"
+          <div class="planning-action-row" aria-label="Actions du planning">
+            <span class="planning-filter-label">Actions :</span>
+            <span
+              class="planning-action-tooltip-anchor"
+              :class="{ 'tooltip-open': credentialActionHintVisible && !selectedLocation.hasStoredCredentials }"
+              tabindex="0"
+              @click="showCredentialActionHint"
             >
-              {{ syncing ? 'Actualisation…' : 'Actualiser' }}
-            </button>
+              <button
+                type="button"
+                class="planning-action-button"
+                :class="{ disabled: !selectedLocation.hasStoredCredentials }"
+                :aria-disabled="!selectedLocation.hasStoredCredentials"
+                @click="selectedLocation.hasStoredCredentials ? openAvailability() : showCredentialActionHint()"
+              >
+                Disponibilités
+              </button>
+              <span v-if="!selectedLocation.hasStoredCredentials" class="planning-action-tooltip" role="tooltip">
+                Enregistre d’abord tes identifiants dans Paramètres → Établissements → Accès personnel 4escape pour utiliser cette action avec ton propre compte.
+              </span>
+            </span>
           </div>
         </div>
 
@@ -1274,6 +1476,77 @@ onUnmounted(() => {
         </div>
       </section>
     </template>
+
+    <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="availabilityModalOpen = false">
+      <article class="modal-card availability-modal-card">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">{{ selectedLocation?.label }}</p>
+            <h2 id="availability-modal-title">Disponibilités · {{ availabilityResponse?.gmName || selectedGmName }}</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="availabilityModalOpen = false"><X :size="20" /></button>
+        </div>
+
+        <label class="field availability-date-field">
+          <span>Jour</span>
+          <input v-model="availabilityDate" type="date" @change="changeAvailabilityDate">
+        </label>
+
+        <p v-if="availabilityLoading" class="muted">Chargement des disponibilités avec ton compte 4escape…</p>
+
+        <form v-else class="availability-form" @submit.prevent="saveAvailability">
+          <div class="availability-time-grid">
+            <label class="field">
+              <span>Heure début</span>
+              <input v-model="availabilityStartsOn" type="time" step="300" required>
+            </label>
+            <label class="field">
+              <span>Heure fin</span>
+              <input v-model="availabilityEndsOn" type="time" step="300" required>
+            </label>
+          </div>
+
+          <label class="field">
+            <span>Tâche</span>
+            <select v-model="availabilityTaskId" required>
+              <option value="" disabled>Sélectionner une tâche</option>
+              <option v-for="task in availabilityResponse?.catalog.tasks || []" :key="task.id" :value="task.id">{{ task.name }}</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Type de disponibilité</span>
+            <select v-model="availabilityAccountStatus" required>
+              <option value="" disabled>Sélectionner un type</option>
+              <option v-for="status in availabilityResponse?.catalog.statuses || []" :key="status.id" :value="status.name">{{ status.name }}</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Commentaires</span>
+            <textarea v-model="availabilityObservations" rows="4" maxlength="2000"></textarea>
+          </label>
+
+          <p v-if="error" class="alert alert-error">{{ error }}</p>
+
+          <div class="availability-save-row">
+            <button class="button button-primary" type="submit" :disabled="availabilitySaving || availabilityDeleting">
+              {{ availabilitySaving ? 'Enregistrement…' : 'Sauvegarder' }}
+            </button>
+          </div>
+
+          <button
+            v-if="availabilityResponse?.slot"
+            class="availability-delete-button"
+            type="button"
+            :disabled="availabilityDeleting || availabilitySaving"
+            @click="deleteAvailability"
+          >
+            {{ availabilityDeleting ? 'Suppression…' : 'Supprimer' }}
+          </button>
+        </form>
+      </article>
+    </div>
 
     <div v-if="affiliationModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="affiliation-modal-title" @click.self="affiliationModalOpen = false">
       <article class="modal-card affiliation-code-modal">

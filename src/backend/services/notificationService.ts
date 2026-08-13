@@ -234,7 +234,8 @@ export class NotificationService {
       heure: time,
       salle: item.roomName,
       client: item.customerName || '',
-      reference: item.bookingReference || ''
+      reference: item.bookingReference || '',
+      nb_joueurs: item.playerCount === null ? '' : String(item.playerCount)
     }, {
       tag: `planning-${item.cacheKey}-${Date.now()}`,
       appUrl: '/?tab=planning',

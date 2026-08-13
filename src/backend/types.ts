@@ -122,8 +122,33 @@ export interface UserPlanningPreferences {
   view: PlanningViewMode
   fields: PlanningField[]
   dayStartHour: 0 | 6
+  reservedOnly: boolean
   locationOrder: number[]
 }
+
+export interface AvailabilityCatalogOption {
+  id: string
+  reference: string
+  name: string
+  color: string | null
+}
+
+export interface AvailabilityCatalog {
+  tasks: AvailabilityCatalogOption[]
+  statuses: AvailabilityCatalogOption[]
+  updatedAt: string | null
+  lastError: string | null
+}
+
+export interface AvailabilitySlot {
+  slotId: string
+  startsOn: string
+  endsOn: string
+  taskId: string
+  accountStatus: string
+  observations: string
+}
+
 
 export interface UserThemePreferences {
   primaryColor: ThemePrimaryColor

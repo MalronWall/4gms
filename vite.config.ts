@@ -1,14 +1,40 @@
-/// <reference types="vitest/config" />
+import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+interface PackageMetadata {
+  version: string
+}
+
+const frontendOutDir = fileURLToPath(new URL('./dist/frontend', import.meta.url))
+const packageMetadata = JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+) as PackageMetadata
+
+// Inject the package version into the built service worker without duplicating it in source files.
+const serviceWorkerVersionPlugin = () => ({
+  name: '4gms-service-worker-version',
+  apply: 'build' as const,
+  closeBundle() {
+    const serviceWorkerUrl = new URL('./dist/frontend/sw.js', import.meta.url)
+    const serviceWorkerPath = fileURLToPath(serviceWorkerUrl)
+    const source = readFileSync(serviceWorkerPath, 'utf8')
+
+    if (!source.includes('__4GMS_VERSION__')) {
+      throw new Error('Service worker version placeholder is missing')
+    }
+
+    writeFileSync(serviceWorkerPath, source.replaceAll('__4GMS_VERSION__', packageMetadata.version))
+  }
+})
+
 export default defineConfig({
   root: fileURLToPath(new URL('./src/frontend', import.meta.url)),
-  plugins: [vue()],
+  plugins: [vue(), serviceWorkerVersionPlugin()],
   publicDir: fileURLToPath(new URL('./public', import.meta.url)),
   build: {
-    outDir: fileURLToPath(new URL('./dist/frontend', import.meta.url)),
+    outDir: frontendOutDir,
     emptyOutDir: true
   },
   server: {
@@ -19,14 +45,6 @@ export default defineConfig({
         target: 'http://127.0.0.1:3000',
         changeOrigin: false
       }
-    }
-  },
-  test: {
-    // Keep local checks compact while retaining the details needed to diagnose failed tests.
-    reporters: ['dot'],
-    diff: {
-      expand: false,
-      truncateThreshold: 8
     }
   }
 })

@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { AdminUser, AuthenticatedUser, EscapeLocation, EscapePremise, GmMember, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import type { AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
 
 export type AppDatabase = Database.Database
 
@@ -259,6 +259,7 @@ export const createDatabase = (dataDir: string) => {
       planning_view TEXT NOT NULL DEFAULT 'cards',
       planning_fields_json TEXT NOT NULL,
       planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
+      planning_reserved_only INTEGER NOT NULL DEFAULT 0,
       primary_color TEXT NOT NULL DEFAULT 'red',
       background_theme TEXT NOT NULL DEFAULT 'dark',
       location_order_json TEXT NOT NULL DEFAULT '[]',
@@ -317,6 +318,15 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id
       ON push_subscriptions(user_id);
 
+    CREATE TABLE IF NOT EXISTS availability_catalog_cache (
+      location_id INTEGER PRIMARY KEY,
+      tasks_json TEXT NOT NULL DEFAULT '[]',
+      statuses_json TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT,
+      last_error TEXT,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS user_feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -357,6 +367,10 @@ export const createDatabase = (dataDir: string) => {
 
   if (!preferenceColumns.some(column => column.name === 'planning_day_start_hour')) {
     database.exec('ALTER TABLE user_preferences ADD COLUMN planning_day_start_hour INTEGER NOT NULL DEFAULT 6')
+  }
+
+  if (!preferenceColumns.some(column => column.name === 'planning_reserved_only')) {
+    database.exec('ALTER TABLE user_preferences ADD COLUMN planning_reserved_only INTEGER NOT NULL DEFAULT 0')
   }
 
   if (!preferenceColumns.some(column => column.name === 'primary_color')) {
@@ -1644,13 +1658,14 @@ export const listLocationNotificationPreferences = (database: AppDatabase, locat
 // Read planning display preferences with safe defaults for users created before this feature.
 export const getUserPlanningPreferences = (database: AppDatabase, userId: number): UserPlanningPreferences => {
   const row = database.prepare(`
-    SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour, location_order_json AS locationOrderJson
+    SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour,
+           planning_reserved_only AS planningReservedOnly, location_order_json AS locationOrderJson
     FROM user_preferences
     WHERE user_id = ?
-  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number; locationOrderJson: string } | undefined
+  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number; planningReservedOnly: number; locationOrderJson: string } | undefined
 
   if (!row) {
-    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6, locationOrder: [] }
+    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6, reservedOnly: false, locationOrder: [] }
   }
 
   let fields = [...DEFAULT_PLANNING_FIELDS]
@@ -1680,24 +1695,25 @@ export const getUserPlanningPreferences = (database: AppDatabase, userId: number
   }
 
   fields = [...new Set<PlanningField>(['date', 'start', 'room', ...fields])]
-  return { view, fields, dayStartHour, locationOrder }
+  return { view, fields, dayStartHour, reservedOnly: row.planningReservedOnly === 1, locationOrder }
 }
 
 // Persist a user's planning view and visible field selection.
 export const setUserPlanningPreferences = (
   database: AppDatabase,
   userId: number,
-  preferences: Pick<UserPlanningPreferences, 'view' | 'fields' | 'dayStartHour'>
+  preferences: Pick<UserPlanningPreferences, 'view' | 'fields' | 'dayStartHour' | 'reservedOnly'>
 ) => {
   database.prepare(`
-    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, updated_at)
-    VALUES (?, ?, ?, ?, ?)
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       planning_view = excluded.planning_view,
       planning_fields_json = excluded.planning_fields_json,
       planning_day_start_hour = excluded.planning_day_start_hour,
+      planning_reserved_only = excluded.planning_reserved_only,
       updated_at = excluded.updated_at
-  `).run(userId, preferences.view, JSON.stringify(preferences.fields), preferences.dayStartHour, new Date().toISOString())
+  `).run(userId, preferences.view, JSON.stringify(preferences.fields), preferences.dayStartHour, preferences.reservedOnly ? 1 : 0, new Date().toISOString())
 }
 
 
@@ -1705,12 +1721,12 @@ export const setUserPlanningPreferences = (
 export const setUserLocationOrder = (database: AppDatabase, userId: number, locationOrder: number[]) => {
   const existing = getUserPlanningPreferences(database, userId)
   database.prepare(`
-    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, background_theme, location_order_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, background_theme, location_order_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       location_order_json = excluded.location_order_json,
       updated_at = excluded.updated_at
-  `).run(userId, existing.view, JSON.stringify(existing.fields), existing.dayStartHour, getUserPrimaryColor(database, userId), getUserThemeBackground(database, userId), JSON.stringify(locationOrder), new Date().toISOString())
+  `).run(userId, existing.view, JSON.stringify(existing.fields), existing.dayStartHour, existing.reservedOnly ? 1 : 0, getUserPrimaryColor(database, userId), getUserThemeBackground(database, userId), JSON.stringify(locationOrder), new Date().toISOString())
 }
 
 // Sort locations according to the user's saved order while keeping new establishments at the end.
@@ -1720,6 +1736,72 @@ export const sortLocationsForUser = <T extends { id: number }>(database: AppData
   return [...locations].sort((left, right) => (rank.get(left.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.id) ?? Number.MAX_SAFE_INTEGER) || left.id - right.id)
 }
 
+
+
+// Read the shared tasks and availability-status catalog cached for one 4escape platform.
+export const getAvailabilityCatalog = (database: AppDatabase, locationId: number): AvailabilityCatalog => {
+  const row = database.prepare(`
+    SELECT tasks_json AS tasksJson, statuses_json AS statusesJson, updated_at AS updatedAt, last_error AS lastError
+    FROM availability_catalog_cache
+    WHERE location_id = ?
+  `).get(locationId) as { tasksJson: string; statusesJson: string; updatedAt: string | null; lastError: string | null } | undefined
+
+  if (!row) {
+    return { tasks: [], statuses: [], updatedAt: null, lastError: null }
+  }
+
+  const parseOptions = (value: string) => {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is AvailabilityCatalogOption => Boolean(item) && typeof item === 'object' && typeof (item as AvailabilityCatalogOption).id === 'string' && typeof (item as AvailabilityCatalogOption).name === 'string')
+        : []
+    } catch {
+      return []
+    }
+  }
+
+  return {
+    tasks: parseOptions(row.tasksJson),
+    statuses: parseOptions(row.statusesJson),
+    updatedAt: row.updatedAt,
+    lastError: row.lastError
+  }
+}
+
+// Replace one availability catalog after a successful authenticated 4escape refresh.
+export const setAvailabilityCatalog = (
+  database: AppDatabase,
+  locationId: number,
+  catalog: Pick<AvailabilityCatalog, 'tasks' | 'statuses'>,
+  updatedAt = new Date().toISOString()
+) => {
+  database.prepare(`
+    INSERT INTO availability_catalog_cache (location_id, tasks_json, statuses_json, updated_at, last_error)
+    VALUES (?, ?, ?, ?, NULL)
+    ON CONFLICT(location_id) DO UPDATE SET
+      tasks_json = excluded.tasks_json,
+      statuses_json = excluded.statuses_json,
+      updated_at = excluded.updated_at,
+      last_error = NULL
+  `).run(locationId, JSON.stringify(catalog.tasks), JSON.stringify(catalog.statuses), updatedAt)
+}
+
+// Keep the last valid availability catalog while recording a failed automatic refresh.
+export const setAvailabilityCatalogError = (database: AppDatabase, locationId: number, error: string) => {
+  const existing = getAvailabilityCatalog(database, locationId)
+  database.prepare(`
+    INSERT INTO availability_catalog_cache (location_id, tasks_json, statuses_json, updated_at, last_error)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(location_id) DO UPDATE SET last_error = excluded.last_error
+  `).run(
+    locationId,
+    JSON.stringify(existing.tasks),
+    JSON.stringify(existing.statuses),
+    existing.updatedAt,
+    error.slice(0, 500)
+  )
+}
 
 const THEME_BACKGROUNDS = new Set<ThemeBackground>(['dark', 'gray', 'light'])
 
@@ -1743,8 +1825,8 @@ export const setUserThemeBackground = (database: AppDatabase, userId: number, ba
   const primaryColor = getUserPrimaryColor(database, userId)
   database.prepare(`
     INSERT INTO user_preferences (
-      user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, background_theme, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, background_theme, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       background_theme = excluded.background_theme,
       updated_at = excluded.updated_at
@@ -1753,6 +1835,7 @@ export const setUserThemeBackground = (database: AppDatabase, userId: number, ba
     existing.view,
     JSON.stringify(existing.fields),
     existing.dayStartHour,
+    existing.reservedOnly ? 1 : 0,
     primaryColor,
     background,
     new Date().toISOString()
@@ -1782,8 +1865,8 @@ export const setUserPrimaryColor = (database: AppDatabase, userId: number, prima
   const existing = getUserPlanningPreferences(database, userId)
   database.prepare(`
     INSERT INTO user_preferences (
-      user_id, planning_view, planning_fields_json, planning_day_start_hour, primary_color, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       primary_color = excluded.primary_color,
       updated_at = excluded.updated_at
@@ -1792,6 +1875,7 @@ export const setUserPrimaryColor = (database: AppDatabase, userId: number, prima
     existing.view,
     JSON.stringify(existing.fields),
     existing.dayStartHour,
+    existing.reservedOnly ? 1 : 0,
     primaryColor,
     new Date().toISOString()
   )

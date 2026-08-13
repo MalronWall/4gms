@@ -1,27 +1,30 @@
-# 4GMs v1.0.5
+# 4GMs v1.0.6
 
 Date : 13/08/2026
 
 ## Fonctionnalités / Expérience utilisateur
 
-- Ajout de deux nouvelles options dans Paramètres → Vue du planning :
-    - Icônes associées
-    - Commentaire
-- Les icônes associées à une réservation peuvent maintenant être affichées directement dans le planning.
-- Les commentaires d’une réservation peuvent maintenant être affichés directement dans le planning, toujours en dernière position pour rester lisibles.
-- Ajout d’un filtre « Parties réservées » sous les boutons Cartes / Tableau / Timeline.
-- Quand ce filtre est activé, seules les parties réservées restent affichées.
-- Si une journée ne contient aucune partie réservée, son contenu est entièrement masqué tout en conservant le comportement habituel des autres journées.
-- Amélioration de l’affichage des icônes associées dans la vue Timeline, notamment sur mobile.
-- Amélioration de l’affichage des commentaires dans la vue Tableau afin qu’ils restent visuellement rattachés à la réservation concernée.
+- Le filtre « Parties réservées » garde maintenant ton dernier choix lorsque tu quittes puis rouvres 4GMs.
+- L'en-tête du planning a été réorganisé pour rester clair sur ordinateur, tablette et mobile : établissement, identité GM, créneaux attribués, vue, dernière mise à jour, filtres puis actions.
+- Une nouvelle action « Disponibilités » permet de consulter et modifier directement ta disponibilité 4escape pour une journée, avec tes propres identifiants enregistrés dans 4GMs.
+- La fenêtre des disponibilités s'ouvre par défaut sur le lundi qui suit le prochain lundi et permet de choisir les heures, la tâche, le type de disponibilité et un commentaire, puis d'enregistrer ou de supprimer le créneau existant.
+- Les messages d'erreur provenant des échanges avec le serveur sont maintenant affichés en français avec leur code HTTP pour faciliter le diagnostic.
 
 ## Fonctionnalités / Expérience Admin
 
+- La carte « Synchronisation automatique » liste maintenant les autres mises à jour automatiques de 4GMs, dont la liste des Game Masters et les tâches/types de disponibilité, avec leur fréquence modifiable.
+- Les notifications « Changement de statut d'une réservation » acceptent maintenant la variable `{nb_joueurs}`.
+- Le mode « Voir en tant que » recharge maintenant immédiatement le planning, l'identité 4escape, les paramètres et les Stats du compte consulté ; « Revenir Admin » restaure les données de l'administrateur.
+
 ## Détails techniques
 
-- Récupération de `booking.observations` depuis la réponse de `/admin/planning/json`.
-- Réutilisation de la logique existante de récupération des icônes de réservation pour les afficher également dans le planning.
-- Ajout du filtrage local des créneaux réservés pour les vues Cartes, Tableau et Timeline.
-- Masquage complet de `.planning-day-details` lorsqu’aucune réservation n’est présente dans une journée filtrée.
-- Conservation du `.planning-day-summary` lorsqu’au moins une réservation reste visible.
-- Ajustement du comportement de focus provenant des notifications afin qu’une réservation ciblée puisse toujours être retrouvée même si le filtre « Parties réservées » est actif.
+- Ajout de la préférence persistée `planning_reserved_only` et propagation dans les réglages Planning.
+- Ajout des routes personnelles `GET/PUT/DELETE /api/planning/locations/:id/availability`, exécutées avec les identifiants 4escape chiffrés de l'utilisateur connecté.
+- Ajout du parsing des événements `organization` de `/admin/planning-organization/json` avec rapprochement prioritaire par `account._id`, récupération du `slotId`, des heures, de la tâche, du statut et des observations.
+- Ajout du parsing et du cache SQLite de `window.App.BookingData.tasks` et `window.App.BookingData.slotAccountStatus`, avec actualisation hebdomadaire par défaut le lundi à 06:00.
+- Ajout des appels 4escape de création, mise à jour et suppression via `/admin/slots/organization-add`, `/admin/planning-organization/slot-update-json` et `/admin/planning-organization/slot-remove-json`.
+- Ajout d'une normalisation centrale des erreurs API et réseau, notamment `Failed to fetch` vers HTTP 503 et les délais dépassés vers HTTP 504.
+- Ajout de `{nb_joueurs}` aux variables autorisées et au rendu serveur des notifications de changement de statut.
+- Correction de l'enregistrement SQLite des préférences de notifications qui fournissait huit valeurs pour sept colonnes.
+- Les tests Vitest utilisent maintenant un reporter compact, des diffs tronqués et des traces internes `node_modules` filtrées.
+- La version du backend est lue depuis `package.json` et le Service Worker reçoit cette même version au build, afin de supprimer les copies manuelles inutiles du numéro de release.

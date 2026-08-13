@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import { getPwaInstallState, promptPwaInstall, type PwaInstallState } from '../pwa'
 import type { User } from '../types'
@@ -59,7 +59,7 @@ const submit = async () => {
     })
     emit('loggedIn', response.user)
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Connexion impossible'
+    error.value = getApiErrorMessage(caughtError, 'Connexion impossible')
   } finally {
     loading.value = false
   }

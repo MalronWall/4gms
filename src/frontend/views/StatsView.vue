@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Euro, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import { readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { PlanningLocation } from '../types'
 
@@ -163,7 +163,7 @@ const loadStats = async (showLoader = true) => {
     syncPending.value = response.syncPending
     lastSyncAt.value = response.lastSyncAt
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les statistiques'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les statistiques')
   } finally {
     if (showLoader) loadingStats.value = false
   }
@@ -219,7 +219,7 @@ const refreshStats = async () => {
     })
     await Promise.all([loadStats(false), loadCompensation()])
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’actualiser les statistiques'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’actualiser les statistiques')
   } finally {
     syncing.value = false
   }
@@ -271,7 +271,7 @@ const saveCompensation = async () => {
     }
     compensationModalOpen.value = false
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’enregistrer l’estimation'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer l’estimation')
   } finally {
     savingCompensation.value = false
   }
@@ -334,7 +334,7 @@ const loadInitialData = async () => {
   try {
     await loadLocations(false)
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les statistiques'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les statistiques')
   } finally {
     loading.value = false
   }
@@ -389,6 +389,17 @@ const handleLocationsChanged = () => {
   void loadLocations(true)
 }
 
+// Reset all user-scoped Stats data when administrator impersonation changes the effective account.
+const handleUserContextChanged = () => {
+  locations.value = []
+  selectedLocationId.value = null
+  items.value = []
+  compensation.value = null
+  lastSyncAt.value = null
+  bookingAccessMessage.value = ''
+  void loadInitialData()
+}
+
 // Poll only the local Stats cache so background server synchronization becomes visible automatically.
 const refreshVisibleStatsCache = () => {
   if (document.visibilityState === 'visible' && selectedLocation.value?.verifiedAt && !syncing.value) {
@@ -413,6 +424,7 @@ onMounted(() => {
   window.addEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.addEventListener('4gms-realtime', handleRealtimeUpdate)
   document.addEventListener('visibilitychange', refreshVisibleStatsCache)
   cacheRefreshTimer = window.setInterval(refreshVisibleStatsCache, 20_000)
@@ -423,6 +435,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
+  window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
   document.removeEventListener('visibilitychange', refreshVisibleStatsCache)
   if (cacheRefreshTimer !== null) window.clearInterval(cacheRefreshTimer)

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Eye, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
 import type {
   AdminLocation,
+  AdminOtherSyncSetting,
   AdminUser,
   AdminUserLocation,
   AppLogEntry,
@@ -74,6 +75,9 @@ const savingPlanningSync = ref(false)
 const savingStatsSync = ref(false)
 const planningSyncIntervalMinutes = ref<number | string>(30)
 const statsSyncIntervalMinutes = ref<number | string>(30)
+const otherSyncs = ref<AdminOtherSyncSetting[]>([])
+const otherSyncIntervalSuggestions = ref([60, 180, 360, 720, 1440, 2880, 4320, 10080])
+const savingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const syncIntervalSuggestions = ref([5, 10, 15, 30, 45, 60, 75, 90])
 const savingNotificationTemplates = ref(false)
 const feedbackEntries = ref<FeedbackEntry[]>([])
@@ -95,7 +99,7 @@ const notificationTemplateMeta = [
     key: 'planningReservation' as const,
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
-    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}']
+    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}']
   },
   {
     key: 'gmAlert' as const,
@@ -216,7 +220,7 @@ const loadLocations = async () => {
       setRegistrationCode(location.id, location.registrationCode || '')
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les établissements'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les établissements')
   } finally {
     loading.value = false
   }
@@ -261,7 +265,7 @@ const testConnection = async () => {
     applyConnectionResult(response)
   } catch (caughtError) {
     detectedPremises.value = []
-    error.value = caughtError instanceof Error ? caughtError.message : 'Test impossible'
+    error.value = getApiErrorMessage(caughtError, 'Test impossible')
   } finally {
     testing.value = false
   }
@@ -299,7 +303,7 @@ const saveLocation = async () => {
       : `avec ${response.premiseCount} ${response.premiseCount > 1 ? 'locaux' : 'local'}`
     message.value = `Établissement enregistré ${premiseSummary} et ${response.gmCount} GM${response.gmCount > 1 ? 's' : ''}.`
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Enregistrement impossible'
+    error.value = getApiErrorMessage(caughtError, 'Enregistrement impossible')
   } finally {
     saving.value = false
   }
@@ -334,7 +338,7 @@ const testSavedLocation = async (location: AdminLocation) => {
     message.value = `${location.label} : connexion valide, ${premiseSummary}, ${response.gmCount} GM${response.gmCount > 1 ? 's' : ''}.`
     await loadLocations()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Test impossible'
+    error.value = getApiErrorMessage(caughtError, 'Test impossible')
   }
 }
 
@@ -351,7 +355,7 @@ const syncMembers = async (location: AdminLocation) => {
     await loadLocations()
     window.dispatchEvent(new CustomEvent('4gms-locations-changed'))
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Synchronisation impossible'
+    error.value = getApiErrorMessage(caughtError, 'Synchronisation impossible')
   }
 }
 
@@ -367,7 +371,7 @@ const removeLocation = async (location: AdminLocation) => {
     window.dispatchEvent(new CustomEvent('4gms-locations-changed'))
     message.value = `${location.label} supprimé.`
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Suppression impossible'
+    error.value = getApiErrorMessage(caughtError, 'Suppression impossible')
   }
 }
 
@@ -448,7 +452,7 @@ const startImpersonation = async () => {
     window.dispatchEvent(new CustomEvent('4gms-auth-user-changed'))
   } catch (caughtError) {
     impersonationTarget.value = ''
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’activer « Voir en tant que »'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’activer « Voir en tant que »')
   } finally {
     impersonating.value = false
   }
@@ -537,7 +541,7 @@ const loadUsers = async () => {
     accountPage.value = 1
     rebuildUserDrafts()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les comptes'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les comptes')
   } finally {
     loadingUsers.value = false
   }
@@ -573,7 +577,7 @@ const saveUser = async (user: AdminUser) => {
     await loadUsers()
     message.value = `Paramètres de ${user.email} enregistrés.`
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Modification du compte impossible'
+    error.value = getApiErrorMessage(caughtError, 'Modification du compte impossible')
   } finally {
     savingUserId.value = null
   }
@@ -595,7 +599,7 @@ const removeUser = async (user: AdminUser) => {
     await loadUsers()
     message.value = `${user.email} supprimé.`
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Suppression du compte impossible'
+    error.value = getApiErrorMessage(caughtError, 'Suppression du compte impossible')
   } finally {
     deletingUserId.value = null
   }
@@ -617,7 +621,7 @@ const loadFeedback = async () => {
     const response = await apiRequest<{ feedback: FeedbackEntry[] }>('/api/admin/feedback')
     feedbackEntries.value = response.feedback
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les retours'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les retours')
   } finally {
     loadingFeedback.value = false
   }
@@ -645,7 +649,7 @@ const createAdminFeedback = async () => {
     feedbackCreateOpen.value = false
     message.value = 'Retour administrateur ajouté à la liste À traiter.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’ajouter ce retour'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’ajouter ce retour')
   } finally {
     creatingFeedback.value = false
   }
@@ -669,7 +673,7 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
       feedbackModalId.value = null
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier ce retour'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier ce retour')
   } finally {
     updatingFeedbackId.value = null
   }
@@ -695,7 +699,7 @@ const loadLogs = async () => {
     logRetentionValue.value = response.retention.value
     logRetentionUnit.value = response.retention.unit
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les logs'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les logs')
   } finally {
     loadingLogs.value = false
   }
@@ -725,7 +729,7 @@ const saveLogRetention = async () => {
     message.value = 'Durée de conservation des logs enregistrée.'
     await loadLogs()
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de modifier la conservation des logs'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier la conservation des logs')
   } finally {
     savingLogSettings.value = false
   }
@@ -748,6 +752,13 @@ const formatLogLevel = (level: AppLogLevel) => ({
 const formatLogDetails = (details: AppLogEntry['details']) => details
   ? Object.entries(details).map(([key, value]) => `${key}: ${String(value)}`).join(' · ')
   : ''
+
+// Normalize a stored background synchronization failure before it is shown to an administrator.
+const formatStoredSyncError = (value: string) => getApiErrorMessage(
+  new Error(value),
+  'Synchronisation automatique impossible',
+  502
+)
 
 // Clear one interval before focus so the native datalist immediately exposes every suggestion.
 const clearSyncIntervalInput = (kind: 'planning' | 'stats', event: Event) => {
@@ -803,6 +814,7 @@ const renderNotificationPreview = (template: NotificationTemplate, field: 'sourc
     heure: '18:30',
     salle: 'La Chambre',
     client: 'Jean DUPONT',
+    nb_joueurs: '5',
     type: 'Joueurs compliqués',
     gm: 'Alice GM',
     message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
@@ -836,10 +848,12 @@ const loadPersonalizationSettings = async () => {
       planningSyncIntervalMinutes.value = response.admin.planningSyncIntervalMinutes
       statsSyncIntervalMinutes.value = response.admin.statsSyncIntervalMinutes
       syncIntervalSuggestions.value = [...response.admin.syncIntervalSuggestions]
+      otherSyncIntervalSuggestions.value = [...response.admin.otherSyncIntervalSuggestions]
+      otherSyncs.value = response.admin.otherSyncs.map(setting => ({ ...setting }))
       notificationTemplates.value = cloneNotificationTemplates(response.admin.notificationTemplates)
     }
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de charger les paramètres de personnalisation'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger les paramètres de personnalisation')
   } finally {
     loadingSyncSettings.value = false
   }
@@ -861,7 +875,7 @@ const saveNotificationTemplates = async () => {
     notificationTemplates.value = cloneNotificationTemplates(response.notificationTemplates)
     message.value = 'Personnalisation des notifications enregistrée.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Personnalisation des notifications invalide'
+    error.value = getApiErrorMessage(caughtError, 'Personnalisation des notifications invalide')
   } finally {
     savingNotificationTemplates.value = false
   }
@@ -881,7 +895,7 @@ const savePlanningSyncInterval = async () => {
     planningSyncIntervalMinutes.value = response.intervalMinutes
     message.value = 'Intervalle de synchronisation des plannings enregistré.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Intervalle de planning invalide'
+    error.value = getApiErrorMessage(caughtError, 'Intervalle de planning invalide')
   } finally {
     savingPlanningSync.value = false
   }
@@ -901,9 +915,30 @@ const saveStatsSyncInterval = async () => {
     statsSyncIntervalMinutes.value = response.intervalMinutes
     message.value = 'Intervalle de synchronisation des Stats enregistré.'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Intervalle de Stats invalide'
+    error.value = getApiErrorMessage(caughtError, 'Intervalle de Stats invalide')
   } finally {
     savingStatsSync.value = false
+  }
+}
+
+// Persist one maintenance refresh interval other than Planning and Stats.
+const saveOtherSyncInterval = async (setting: AdminOtherSyncSetting) => {
+  savingOtherSyncKey.value = setting.key
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ intervalMinutes: number; otherSyncs: AdminOtherSyncSetting[] }>(`/api/admin/settings/other-syncs/${setting.key}`, {
+      method: 'PUT',
+      body: JSON.stringify({ intervalMinutes: Number.parseInt(String(setting.intervalMinutes), 10) })
+    })
+    setting.intervalMinutes = response.intervalMinutes
+    otherSyncs.value = response.otherSyncs.map(item => ({ ...item }))
+    message.value = `Intervalle « ${setting.label} » enregistré.`
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Intervalle invalide (code HTTP 500)')
+  } finally {
+    savingOtherSyncKey.value = null
   }
 }
 
@@ -945,7 +980,7 @@ const regenerateRegistrationCode = async (location: AdminLocation) => {
     message.value = `Code d’inscription de ${location.label} régénéré.`
   } catch (caughtError) {
     setRegistrationCode(location.id, previousCode)
-    error.value = caughtError instanceof Error ? caughtError.message : 'Régénération impossible'
+    error.value = getApiErrorMessage(caughtError, 'Régénération impossible')
   } finally {
     updatingRegistrationLocationId.value = null
   }
@@ -1163,7 +1198,7 @@ onUnmounted(() => {
             </dl>
 
             <p v-if="location.lastMembersSyncError" class="alert alert-error compact-alert">
-              {{ location.lastMembersSyncError }}
+              {{ formatStoredSyncError(location.lastMembersSyncError) }}
             </p>
 
             <section class="admin-location-registration">
@@ -1477,8 +1512,35 @@ onUnmounted(() => {
           </section>
         </div>
 
+        <section class="admin-other-sync-card">
+          <div>
+            <h3>Autres actualisations automatiques</h3>
+            <p class="muted compact">Toutes les mises à jour automatiques autres que Plannings et Stats. Les horaires indiqués restent les valeurs par défaut ; un intervalle personnalisé est ensuite vérifié toutes les 5 minutes.</p>
+          </div>
+
+          <div class="admin-other-sync-list">
+            <div v-for="setting in otherSyncs" :key="setting.key" class="admin-other-sync-row">
+              <div class="admin-other-sync-copy">
+                <strong>{{ setting.label }}</strong>
+                <span>{{ setting.description }}</span>
+                <small>{{ setting.defaultSchedule }}</small>
+              </div>
+              <label class="field admin-other-sync-interval">
+                <span>Intervalle en minutes</span>
+                <input v-model.number="setting.intervalMinutes" type="number" min="60" max="43200" step="5" list="admin-other-sync-suggestions">
+              </label>
+              <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key" @click="saveOtherSyncInterval(setting)">
+                {{ savingOtherSyncKey === setting.key ? 'Enregistrement…' : 'Enregistrer' }}
+              </button>
+            </div>
+          </div>
+        </section>
+
         <datalist id="admin-sync-suggestions">
           <option v-for="value in syncIntervalSuggestions" :key="value" :value="`${value} minutes`"></option>
+        </datalist>
+        <datalist id="admin-other-sync-suggestions">
+          <option v-for="value in otherSyncIntervalSuggestions" :key="value" :value="value"></option>
         </datalist>
       </article>
 

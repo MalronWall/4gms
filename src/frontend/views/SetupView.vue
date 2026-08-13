@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import type { User } from '../types'
 
@@ -36,7 +36,7 @@ const submit = async () => {
 
     emit('completed', response.user)
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible de créer le compte administrateur'
+    error.value = getApiErrorMessage(caughtError, 'Impossible de créer le compte administrateur')
   } finally {
     loading.value = false
   }

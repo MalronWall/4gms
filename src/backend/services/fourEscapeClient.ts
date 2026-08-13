@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import * as cheerio from 'cheerio'
-import type { GmMember, PlanningItem } from '../types.js'
+import type { AvailabilityCatalogOption, AvailabilitySlot, GmMember, PlanningItem } from '../types.js'
 import { APP_VERSION } from '../version.js'
 
 interface FourEscapePremise {
@@ -20,6 +20,15 @@ interface PlanningWindow {
 }
 
 type UnknownRecord = Record<string, unknown>
+
+export class FourEscapeActionError extends Error {
+  statusCode: number
+
+  constructor(message: string, statusCode = 502) {
+    super(message)
+    this.statusCode = statusCode
+  }
+}
 
 // Return true when an unknown value is a plain object-like record.
 const isRecord = (value: unknown): value is UnknownRecord => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -301,6 +310,126 @@ export const parseAuthenticatedUserFromPlanningHtml = (html: string) => {
 
   const member = parseMembersFromPlanningHtml(html).find(candidate => candidate.externalId === externalId)
   return { externalId, name: member?.name || null }
+}
+
+// Parse the tasks and availability-status lists embedded in the planning-organization document.
+export const parsePlanningOrganizationCatalogFromHtml = (html: string) => {
+  const parseOptions = (marker: string): AvailabilityCatalogOption[] => {
+    const body = extractBalancedArray(html, marker)
+
+    if (!body) {
+      return []
+    }
+
+    try {
+      const values = JSON.parse(`[${body}]`) as unknown
+
+      if (!Array.isArray(values)) {
+        return []
+      }
+
+      return values
+        .filter(isRecord)
+        .filter(value => value.enabled !== false)
+        .map(value => ({
+          id: getString(value, '_id') || '',
+          reference: getString(value, 'reference') || getString(value, 'name') || '',
+          name: getString(value, 'name') || getString(value, 'reference') || '',
+          color: getString(value, 'color')
+        }))
+        .filter(option => option.id && option.name)
+    } catch {
+      return []
+    }
+  }
+
+  return {
+    tasks: parseOptions('window.App.BookingData.tasks'),
+    statuses: parseOptions('window.App.BookingData.slotAccountStatus')
+  }
+}
+
+// Normalize a 4escape planning-organization event into the editable availability form used by 4GMs.
+export const parsePlanningOrganizationAvailability = (
+  payload: unknown,
+  gmExternalIds: Set<string>,
+  gmName?: string | null
+): AvailabilitySlot | null => {
+  if (!isRecord(payload) || !Array.isArray(payload.eventsData)) {
+    return null
+  }
+
+  const normalizedExpectedName = gmName ? normalizeGmNameSignature(gmName) : ''
+  const candidates: Array<{ slot: AvailabilitySlot; start: string }> = []
+  const seenSlotIds = new Set<string>()
+
+  for (const value of payload.eventsData) {
+    if (!isRecord(value)) {
+      continue
+    }
+
+    const slot = getRecord(value, 'slot')
+    const type = getString(value, 'type') || (slot ? getString(slot, 'type') : null)
+
+    if (type !== 'organization') {
+      continue
+    }
+
+    const account = getRecord(value, 'account') || (slot ? getRecord(slot, 'account') : null)
+
+    if (!account) {
+      continue
+    }
+
+    const accountId = getString(account, '_id') || ''
+    const accountUser = getRecord(account, 'user')
+    const accountName = accountUser ? getRecord(accountUser, 'name') : null
+    const fullName = accountName ? getString(accountName, 'full') || '' : ''
+    const idMatches = accountId && gmExternalIds.has(accountId)
+    const nameMatches = normalizedExpectedName && fullName && normalizeGmNameSignature(fullName) === normalizedExpectedName
+
+    if (!idMatches && !nameMatches) {
+      continue
+    }
+
+    const slotId = getString(value, 'slotId') || (slot ? getString(slot, '_id') : null) || ''
+
+    if (!slotId || seenSlotIds.has(slotId)) {
+      continue
+    }
+
+    seenSlotIds.add(slotId)
+    const start = extractDateValue(value.start) || ''
+    const end = extractDateValue(value.end) || ''
+    const startMinutes = slot ? getNumber(slot, 'starts_on') : null
+    const endMinutes = slot ? getNumber(slot, 'ends_on') : null
+    const task = getRecord(value, 'task') || (slot ? getRecord(slot, 'task') : null)
+    const taskId = getString(value, 'taskId') || (task ? getString(task, '_id') : null) || ''
+    const accountStatus = getString(value, 'account_status') || (slot ? getString(slot, 'account_status') : null) || ''
+    const observations = (slot ? getString(slot, 'observations') : null) || getString(value, 'observations') || ''
+
+    const minutesToTime = (minutes: number | null) => {
+      if (minutes === null) return ''
+      const normalized = ((minutes % 1440) + 1440) % 1440
+      return `${String(Math.floor(normalized / 60)).padStart(2, '0')}:${String(normalized % 60).padStart(2, '0')}`
+    }
+    const extractTime = (dateValue: string, fallbackMinutes: number | null) => dateValue.match(/\b(\d{2}:\d{2})/)?.[1] || minutesToTime(fallbackMinutes)
+
+    candidates.push({
+      start,
+      slot: {
+        slotId,
+        startsOn: extractTime(start, startMinutes),
+        endsOn: extractTime(end, endMinutes),
+        taskId,
+        accountStatus,
+        observations
+      }
+    })
+  }
+
+  candidates.sort((left, right) => left.start.localeCompare(right.start))
+  return candidates[0]?.slot || null
 }
 
 // Extract only actual planning rooms from the dedicated room filter, with BookingData.rooms as a fallback.
@@ -1539,6 +1668,174 @@ export class FourEscapeClient {
     }
 
     return html
+  }
+
+  // Fetch the authenticated planning-organization document used to discover tasks and availability statuses.
+  private async fetchPlanningOrganizationDocument(date: string) {
+    const response = await this.request(`/admin/planning-organization?date=${encodeURIComponent(date)}`, {
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        referer: `${this.baseUrl}/admin/planning`
+      }
+    })
+
+    if (!response.ok) {
+      throw new FourEscapeActionError(`Impossible de charger les disponibilités 4escape`, response.status === 401 || response.status === 403 ? response.status : 502)
+    }
+
+    const html = await response.text()
+
+    if (looksLikeLoginPage(html)) {
+      throw new FourEscapeActionError('La session 4escape a expiré pendant le chargement des disponibilités', 401)
+    }
+
+    return html
+  }
+
+  // Execute one authenticated form action and normalize 4escape permission failures.
+  private async submitPlanningOrganizationForm(path: string, body: URLSearchParams, refererDate: string) {
+    const response = await this.request(path, {
+      method: 'POST',
+      headers: {
+        accept: '*/*',
+        'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        origin: this.baseUrl,
+        referer: `${this.baseUrl}/admin/planning-organization?date=${encodeURIComponent(refererDate)}`,
+        'x-requested-with': 'XMLHttpRequest'
+      },
+      body
+    })
+    const text = await response.text()
+
+    if (looksLikeLoginPage(text)) {
+      throw new FourEscapeActionError('La session 4escape a expiré pendant l’action', 401)
+    }
+
+    if (!response.ok) {
+      const statusCode = response.status === 401 || response.status === 403 ? response.status : 502
+      throw new FourEscapeActionError('4escape a refusé cette action', statusCode)
+    }
+
+    if (/forbidden|unauthori[sz]ed|permission|access denied|not allowed|droit|administrateur/i.test(text)) {
+      throw new FourEscapeActionError('Tu ne peux pas effectuer cette action car ton compte 4escape n’a pas les droits nécessaires', 403)
+    }
+
+    try {
+      const payload = JSON.parse(text) as unknown
+
+      if (isRecord(payload) && payload.success === false) {
+        const rawMessage = getString(payload, 'message') || getString(payload, 'error') || ''
+        const permissionDenied = /droit|permission|admin|forbidden|unauthor/i.test(rawMessage)
+        throw new FourEscapeActionError(
+          permissionDenied ? 'Tu ne peux pas effectuer cette action car ton compte 4escape n’a pas les droits nécessaires' : '4escape a refusé cette action',
+          permissionDenied ? 403 : 502
+        )
+      }
+
+      return payload
+    } catch (error) {
+      if (error instanceof FourEscapeActionError) {
+        throw error
+      }
+
+      return text
+    }
+  }
+
+  // Read the shared task and availability-status catalog with one authenticated user session.
+  async fetchPlanningOrganizationCatalog(input: LoginInput & { date: string }) {
+    await this.authenticate(input)
+    const html = await this.fetchPlanningOrganizationDocument(input.date)
+    const catalog = parsePlanningOrganizationCatalogFromHtml(html)
+
+    if (catalog.tasks.length === 0 || catalog.statuses.length === 0) {
+      throw new FourEscapeActionError('Les listes de tâches ou de disponibilités n’ont pas pu être récupérées', 502)
+    }
+
+    return catalog
+  }
+
+  // Read the selected day availability events for one authenticated user.
+  async fetchPlanningOrganizationAvailability(input: LoginInput & { date: string; premiseIds: string[] }) {
+    await this.authenticate(input)
+    await this.fetchPlanningOrganizationDocument(input.date)
+    const nextDate = new Date(`${input.date}T12:00:00Z`)
+    nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+    const nextDateKey = `${nextDate.getUTCFullYear()}-${String(nextDate.getUTCMonth() + 1).padStart(2, '0')}-${String(nextDate.getUTCDate()).padStart(2, '0')}`
+    const body = new URLSearchParams()
+    body.set('start', `${input.date}T00:00:00`)
+    body.set('end', `${nextDateKey}T02:30:00`)
+    body.set('view', 'timelineDay')
+    body.set('resourceType', 'resourceTypeMembers')
+    body.set('account', '')
+    body.set('cache', 'false')
+
+    for (const premiseId of input.premiseIds) {
+      body.append('premises[]', premiseId)
+    }
+
+    return this.submitPlanningOrganizationForm('/admin/planning-organization/json', body, input.date)
+  }
+
+  // Update one existing availability slot with the connected user's 4escape account.
+  async updatePlanningOrganizationSlot(input: LoginInput & {
+    date: string
+    slotId: string
+    startsOn: string
+    endsOn: string
+    accountStatus: string
+    observations: string
+    taskId: string
+  }) {
+    await this.authenticate(input)
+    await this.fetchPlanningOrganizationDocument(input.date)
+    const body = new URLSearchParams({
+      slotId: input.slotId,
+      starts_on: input.startsOn,
+      ends_on: input.endsOn,
+      account_status: input.accountStatus,
+      observations: input.observations,
+      task: input.taskId
+    })
+    return this.submitPlanningOrganizationForm('/admin/planning-organization/slot-update-json', body, input.date)
+  }
+
+  // Create one availability slot for the selected Game Master with the connected user's 4escape account.
+  async addPlanningOrganizationSlot(input: LoginInput & {
+    date: string
+    accountId: string
+    startsOn: string
+    endsOn: string
+    accountStatus: string
+    observations: string
+    taskId: string
+  }) {
+    await this.authenticate(input)
+    await this.fetchPlanningOrganizationDocument(input.date)
+    const date = new Date(`${input.date}T12:00:00Z`)
+    const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][date.getUTCDay()] || 'mon'
+    const body = new URLSearchParams({
+      date: input.date,
+      starts_on: input.startsOn,
+      ends_on: input.endsOn,
+      task: input.taskId,
+      account: input.accountId,
+      account_status: input.accountStatus,
+      observations: input.observations
+    })
+    body.append('slot_days[]', day)
+    return this.submitPlanningOrganizationForm('/admin/slots/organization-add', body, input.date)
+  }
+
+  // Remove one existing availability slot and surface 4escape permission failures explicitly.
+  async removePlanningOrganizationSlot(input: LoginInput & { date: string; slotId: string }) {
+    await this.authenticate(input)
+    await this.fetchPlanningOrganizationDocument(input.date)
+    return this.submitPlanningOrganizationForm(
+      '/admin/planning-organization/slot-remove-json',
+      new URLSearchParams({ slotId: input.slotId }),
+      input.date
+    )
   }
 
   // Fetch Game Masters from the dedicated page and merge the account IDs exposed by BookingData.members.

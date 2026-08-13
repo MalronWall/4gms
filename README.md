@@ -2,25 +2,33 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.5**
+La version applicative est lue automatiquement depuis `package.json`.
+
+## État de la version courante
+
+La version courante enrichit les commandes du planning et fiabilise les messages d'erreur :
+
+- le filtre `Parties réservées` est maintenant mémorisé pour chaque compte, comme le choix `Cartes / Tableau / Timeline`
+- l'en-tête du planning est réorganisé selon la largeur disponible : établissements en premier, identité GM et créneaux attribués, puis type de vue, dernière mise à jour et filtres ; les tablettes basculent vers la disposition mobile dès que la ligne devient trop dense
+- une nouvelle ligne `Actions` propose `Disponibilités` ; cette action utilise exclusivement les identifiants personnels 4escape enregistrés par l'utilisateur et reste grisée avec une aide explicite tant qu'ils ne sont pas disponibles
+- la modale `Disponibilités` s'ouvre par défaut sur le lundi suivant le prochain lundi, recharge automatiquement la journée choisie et permet de créer, modifier ou supprimer le créneau du GM actuellement sélectionné dans 4GMs
+- les erreurs provenant des appels à 4GMs sont normalisées en français et affichent systématiquement leur code HTTP ; les erreurs réseau comme `Failed to fetch` deviennent notamment un message de connexion compréhensible
+- `Admin > Personnalisation > Synchronisation automatique` liste désormais les autres actualisations serveur, actuellement la liste des Game Masters et le catalogue des tâches/types de disponibilité, avec une fréquence modifiable
+- `Admin > Personnalisation > Notifications > Changement de statut d'une réservation` accepte la variable `{nb_joueurs}`
+- `Voir en tant que` recharge désormais immédiatement le planning, l'identité 4escape, les paramètres et les Stats du compte simulé ; `Revenir Admin` recharge de la même façon le contexte administrateur précédent
+- les tests utilisent un rendu terminal compact : plus de rafale de fichiers `queued`, diffs volumineux tronqués et piles `node_modules` masquées lorsque ce n'est pas utile
+- le numéro de version est centralisé : `package.json` pilote le backend et le Service Worker, tandis que `PATCH_NOTES.md` reste la seconde source lisible de la release
 
 ## État de la v1.0.5
 
-La v1.0.6 ajoute un filtre rapide directement dans le planning :
-
-- une ligne `Filtres` apparaît sous `Cartes / Tableau / Timeline` avec le bouton `Parties réservées`
-- le filtre est désactivé par défaut ; lorsqu'il est actif, il passe en vert et masque les créneaux non réservés dans les trois vues
-- une journée sans aucune réservation disparaît entièrement tant que le filtre est actif, tandis que le résumé d'une journée conservée garde son compteur d'origine
-- l'alignement des icônes associées est corrigé dans la vue Timeline, sur ordinateur comme sur mobile
-- dans la vue Tableau, le commentaire reste sur sa ligne dédiée mais le trait qui le séparait visuellement de la réservation au-dessus est supprimé
-
-## État de la v1.0.5
-
-La v1.0.5 enrichit les informations affichables dans le planning sans les imposer par défaut :
+La v1.0.5 enrichit les informations affichables dans le planning et ajoute le filtre de réservations :
 
 - `Paramètres > Vue du planning` propose désormais les champs optionnels `Icônes associées` et `Commentaire`
 - les icônes d'une réservation réutilisent la même extraction 4escape/Cloudinary que celle déjà utilisée dans les Stats et sont placées en avant-dernière position lorsqu'elles existent
 - le commentaire provient de `booking.observations` dans la réponse `/admin/planning/json` et est toujours affiché en dernier sur une ligne dédiée, en vue Cartes, Tableau comme Timeline
+- une ligne `Filtres` apparaît sous `Cartes / Tableau / Timeline` avec le bouton `Parties réservées` ; lorsqu'il est actif, il passe en vert et masque les créneaux non réservés dans les trois vues
+- une journée sans aucune réservation disparaît entièrement tant que le filtre est actif, tandis que le résumé d'une journée conservée garde son compteur d'origine
+- l'alignement des icônes associées est corrigé dans la vue Timeline sur ordinateur et mobile ; le commentaire de la vue Tableau reste visuellement rattaché à sa réservation
 - le cache SQLite du planning conserve maintenant les icônes et commentaires ; une base existante est migrée automatiquement et un prochain passage de synchronisation recharge ces nouvelles données
 - les tests couvrent le parsing, la persistance des préférences, le cache et le rendu des trois vues
 
@@ -158,6 +166,9 @@ PUT    /api/planning/locations/:id/profile
 GET    /api/planning/locations/:id/schedule
 GET    /api/planning/locations/:id/items/:cacheKey
 GET    /api/planning/locations/:id/bookings/:bookingId
+GET    /api/planning/locations/:id/availability?date=YYYY-MM-DD
+PUT    /api/planning/locations/:id/availability
+DELETE /api/planning/locations/:id/availability
 
 GET    /api/stats/locations/:id
 
@@ -192,6 +203,7 @@ DELETE /api/admin/users/:id
 PUT    /api/admin/locations/:id/registration-code
 PUT    /api/admin/settings/planning-sync
 PUT    /api/admin/settings/stats-sync
+PUT    /api/admin/settings/other-syncs/:key
 PUT    /api/admin/settings/notifications
 POST   /api/feedback
 GET    /api/admin/feedback
@@ -450,6 +462,13 @@ Une actualisation manuelle peut partir à n'importe quelle minute, mais uniqueme
 
 La date de dernière synchronisation réussie et la dernière erreur éventuelle sont conservées en base.
 
+Dans `Admin > Personnalisation > Synchronisation automatique`, une carte séparée répertorie aussi les actualisations automatiques qui ne sont ni le Planning ni les Stats :
+
+- `Game Masters` : par défaut tous les jours à `06:00`
+- `Tâches et types de disponibilité` : par défaut chaque lundi à `06:00`
+
+Ces deux fréquences sont modifiables. Lorsqu'une valeur personnalisée est utilisée, le scheduler vérifie toutes les cinq minutes si l'intervalle configuré est arrivé à échéance.
+
 ## Vues du planning
 
 Trois vues sont disponibles :
@@ -460,7 +479,7 @@ Trois vues sont disponibles :
 
 Les trois boutons sont également disponibles directement dans l'en-tête du planning.
 
-Le choix est persisté pour le compte.
+Le choix est persisté pour le compte. Le bouton `Parties réservées` est lui aussi persisté : un utilisateur retrouve donc son filtre actif ou inactif à sa prochaine ouverture.
 
 Les champs configurables sont :
 
@@ -474,9 +493,9 @@ Les champs configurables sont :
 - téléphone de la réservation, avec appel direct via `tel:` lorsqu'il est disponible
 - adresse mail de la réservation, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - paiement (`payé/total`)
-- lien vers la réservation
-- référence
-- origine de réservation
+- lien vers le planning 4escape
+- icônes associées
+- commentaire
 
 Par défaut :
 
@@ -487,7 +506,24 @@ Par défaut :
 - joueurs
 - réservation
 - paiement
-- lien vers la réservation
+- lien vers le planning 4escape
+
+### Actions du planning
+
+Sous les vues et les filtres, la ligne `Actions` regroupe les opérations avancées exécutées avec le **compte 4escape personnel de l'utilisateur connecté**. Un bouton nécessitant ces accès reste grisé tant que les identifiants n'ont pas été enregistrés dans `Paramètres > Établissements > Accès personnel 4escape` ; sur ordinateur une aide apparaît au survol et sur mobile au toucher.
+
+L'action `Disponibilités` :
+
+- ouvre un sélecteur de date mobile-first, initialisé sur le lundi qui suit le prochain lundi
+- recharge immédiatement la journée à chaque changement de date
+- recherche le GM actuellement sélectionné dans 4GMs en priorité grâce à son identifiant 4escape, avec le nom normalisé comme repli
+- permet de modifier l'heure de début et de fin par pas de 5 minutes, la tâche, le type de disponibilité et les commentaires
+- crée un créneau si aucun n'existe, met à jour le `slotId` existant sinon, et propose sa suppression uniquement lorsqu'un créneau existe déjà
+- signale explicitement un refus de suppression lié aux droits administrateur du compte 4escape utilisé
+
+Le backend reproduit les appels de l'interface 4escape vers `/admin/planning-organization/json`, `/admin/planning-organization/slot-update-json`, `/admin/planning-organization/slot-remove-json` et `/admin/slots/organization-add`. Les cookies fournis dans des captures réseau ne sont jamais stockés : 4GMs ouvre sa propre session avec les identifiants chiffrés de l'utilisateur.
+
+Les listes `Tâche` et `Type de disponibilité` sont extraites de `window.App.BookingData.tasks` et `window.App.BookingData.slotAccountStatus`, puis mises en cache par établissement. Le rafraîchissement automatique par défaut est hebdomadaire, le lundi à `06:00`.
 
 Chaque journée est repliable. Toutes sont fermées au chargement sauf la journée Game Master courante ou la prochaine qui contient des créneaux. La journée métier va par défaut de 06:00 à 05:59 le lendemain, de sorte qu’une partie à 01:00 reste rattachée à la veille. L’utilisateur peut repasser à une journée civile démarrant à minuit depuis Paramètres.
 
@@ -620,7 +656,7 @@ Le même onglet permet de personnaliser séparément les notifications de change
 - uniquement sur un changement de statut de réservation, l'action `Ouvrir réservation`, qui ouvre Plannings sur la bonne réservation, replie les autres journées, centre l'élément et le fait clignoter trois fois
 - uniquement sur une alerte GM, l'action `J'arrive`, qui appelle le backend en arrière-plan sans ouvrir 4GMs puis envoie la notification `J'arrive` à la même audience filtrée que les alertes GM, à l'exception du GM qui vient de répondre
 
-Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}` et `{statut_precedent}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}` et acceptent les actions génériques `4GMs` / `Fermer`.
+Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}`, `{statut_precedent}` et `{nb_joueurs}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}` et acceptent les actions génériques `4GMs` / `Fermer`.
 
 Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Le Service Worker interprète les boutons et exécute soit une navigation, soit une fermeture, soit la réponse `J'arrive`. Cette dernière réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
 
@@ -728,7 +764,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.5
+ghcr.io/<propriétaire-github>/<repository>:<version>
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -749,10 +785,12 @@ Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la 
 
 ### Patch notes de version
 
+Le numéro de version n'est plus recopié manuellement dans le backend, le Service Worker ou le README. Pour une release, les seules sources à maintenir sont `package.json` et l'en-tête de `PATCH_NOTES.md` ; `package-lock.json` est synchronisé automatiquement par npm. Le backend lit directement `package.json` et le build injecte cette même version dans le Service Worker.
+
 Le fichier `PATCH_NOTES.md` à la racine est volontairement simple à modifier. Son en-tête doit toujours correspondre à la version de `package.json` :
 
 ```text
-# 4GMs v1.0.5
+# 4GMs v<version>
 
 Date : 13/08/2026
 
@@ -790,9 +828,13 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.5"
+  "version": "<version>"
 }
 ```
+
+## Messages d'erreur HTTP
+
+Les erreurs issues d'un appel API affichées dans l'interface sont centralisées par `src/frontend/api.ts`. Le texte technique ou anglophone d'un navigateur (`Failed to fetch`, erreur réseau, timeout, etc.) est remplacé par une formulation française compréhensible. Le message présenté conserve toujours un code HTTP, y compris pour une panne de transport (`503`) ou un délai dépassé (`504`), afin de faciliter le diagnostic.
 
 ## Tests
 
@@ -826,7 +868,9 @@ Les tests couvrent notamment :
 - conservation du dernier cache après erreur
 - détection des transitions de réservation
 - fréquence de synchronisation
-- préférences de vue, champs optionnels (dont icônes/commentaires), limite de journée et notifications
+- préférences de vue, filtre `Parties réservées`, champs optionnels (dont icônes/commentaires), limite de journée et notifications
+- parsing du planning prestataires, tâches/types de disponibilité, lundi par défaut et paramètres des synchronisations secondaires
+- normalisation française des erreurs API avec conservation du code HTTP
 - vérification d’affiliation 4escape et stockage opt-in des credentials personnels
 - historique mensuel, mois M-1/M-2, fenêtres civiles et statistiques par salle/jour
 - mise à jour live des plannings, Stats, établissements, affiliations et préférences sans rechargement

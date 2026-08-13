@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
-describe('v1.0.5 planning reserved-only filter', () => {
+describe('planning reserved-only filter', () => {
   it('adds an off-by-default reserved sessions filter below the planning view switcher', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
     const styles = read('src/frontend/styles.css')
 
     expect(planning).toContain('const reservedOnly = ref(false)')
-    expect(planning).toContain('class="planning-view-controls"')
+    expect(planning).toContain('class="planning-control-row"')
     expect(planning).toContain('class="planning-filter-row"')
     expect(planning).toContain('Parties réservées')
     expect(planning).toContain(':aria-pressed="reservedOnly"')

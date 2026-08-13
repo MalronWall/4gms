@@ -3,6 +3,7 @@ import { createApp } from './app.js'
 import { createDatabase } from './lib/database.js'
 import { loadOrCreateEncryptionKey } from './lib/encryption.js'
 import { scheduleDailyGmSync } from './jobs/gmSync.js'
+import { scheduleAvailabilityCatalogSync } from './jobs/availabilityCatalogSync.js'
 import { schedulePlanningSync, syncDuePlanningLocations } from './jobs/planningSync.js'
 import { scheduleStatsSync, syncDueStatsLocations } from './jobs/statsSync.js'
 import { LogService } from './services/logService.js'
@@ -28,6 +29,7 @@ const gmSyncTask = scheduleDailyGmSync(
     logService.write('error', 'sync', 'Synchronisation quotidienne des Game Masters échouée', { message })
   }
 )
+const availabilityCatalogSyncTask = scheduleAvailabilityCatalogSync(database, encryptionKey, config.timezone, logService)
 const planningSyncTask = schedulePlanningSync(
   database,
   encryptionKey,
@@ -52,6 +54,7 @@ startupSyncTimer.unref()
 app.addHook('onClose', async () => {
   clearTimeout(startupSyncTimer)
   gmSyncTask.stop()
+  availabilityCatalogSyncTask.stop()
   planningSyncTask.stop()
   statsSyncTask.stop()
 })

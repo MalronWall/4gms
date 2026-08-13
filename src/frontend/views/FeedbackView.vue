@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Send } from 'lucide-vue-next'
-import { apiRequest } from '../api'
+import { apiRequest, getApiErrorMessage } from '../api'
 
 const message = ref('')
 const sending = ref(false)
@@ -28,7 +28,7 @@ const submitFeedback = async () => {
     message.value = ''
     success.value = 'Retour envoyé. Merci !'
   } catch (caughtError) {
-    error.value = caughtError instanceof Error ? caughtError.message : 'Impossible d’envoyer le retour'
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer le retour')
   } finally {
     sending.value = false
   }

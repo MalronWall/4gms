@@ -4809,3 +4809,264 @@ h3 {
   background: #16783e;
   box-shadow: 0 0 0 2px rgba(22, 120, 62, 0.14);
 }
+
+/* Planning context order, persisted filters and personal 4escape actions. */
+.planning-context-layout {
+  display: grid;
+  gap: 10px;
+}
+
+.planning-primary-row,
+.planning-control-row,
+.planning-action-row,
+.planning-identity-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.planning-primary-row {
+  justify-content: space-between;
+}
+
+.planning-identity-actions {
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.planning-control-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.planning-view-sync {
+  display: grid;
+  gap: 4px;
+}
+
+.planning-view-sync .sync-meta {
+  min-width: 0;
+  text-align: left;
+}
+
+.planning-control-row .planning-filter-row {
+  min-height: 38px;
+}
+
+.planning-action-row {
+  min-height: 34px;
+  flex-wrap: wrap;
+}
+
+.planning-action-tooltip-anchor {
+  position: relative;
+  display: inline-flex;
+  outline: none;
+}
+
+.planning-action-button {
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.planning-action-button:hover,
+.planning-action-button:focus-visible {
+  border-color: var(--text-muted);
+  background: var(--surface-muted);
+  outline: none;
+}
+
+.planning-action-button.disabled {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.planning-action-tooltip {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 7px);
+  left: 0;
+  width: min(310px, calc(100vw - 40px));
+  padding: 9px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3);
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.planning-action-tooltip-anchor:hover .planning-action-tooltip,
+.planning-action-tooltip-anchor:focus-within .planning-action-tooltip,
+.planning-action-tooltip-anchor.tooltip-open .planning-action-tooltip {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.availability-modal-card {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.availability-date-field {
+  margin-top: 14px;
+}
+
+.availability-form {
+  display: grid;
+  gap: 13px;
+  margin-top: 14px;
+}
+
+.availability-time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.availability-save-row {
+  display: flex;
+  justify-content: center;
+}
+
+.availability-delete-button {
+  justify-self: start;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.availability-delete-button:hover,
+.availability-delete-button:focus-visible {
+  text-decoration: underline;
+  outline: none;
+}
+
+@media (max-width: 979px) {
+  .planning-primary-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .planning-identity-actions {
+    order: 1;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .planning-identity-actions .identity-compact {
+    max-width: none;
+    flex: 1 1 auto;
+  }
+
+  .schedule-range-block {
+    order: 2;
+  }
+
+  .planning-control-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .planning-view-sync,
+  .planning-view-sync .view-switcher {
+    width: 100%;
+  }
+
+  .planning-view-sync .view-switcher button {
+    flex: 1;
+  }
+
+  .planning-view-sync .sync-meta {
+    width: 100%;
+    margin-top: 2px;
+  }
+
+  .planning-control-row .planning-filter-row,
+  .planning-action-row {
+    width: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .availability-time-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .planning-identity-actions {
+    flex-wrap: wrap;
+  }
+
+  .planning-identity-actions .refresh-button {
+    width: auto;
+  }
+}
+
+.admin-other-sync-card {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.admin-other-sync-list {
+  display: grid;
+  gap: 9px;
+}
+
+.admin-other-sync-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 190px) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.admin-other-sync-copy {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.admin-other-sync-copy span,
+.admin-other-sync-copy small {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.admin-other-sync-interval {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .admin-other-sync-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .admin-other-sync-row .button {
+    justify-self: start;
+  }
+}

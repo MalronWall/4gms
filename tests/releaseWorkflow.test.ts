@@ -1,7 +1,20 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const read = (file: string) => readFileSync(file, 'utf8')
+const versionScanExtensions = new Set(['.css', '.js', '.json', '.md', '.mjs', '.ts', '.vue', '.yaml', '.yml'])
+
+// List source text files while excluding generated dependencies and build outputs from version duplication checks.
+const listVersionScannableFiles = (directory = '.'): string[] => readdirSync(directory)
+  .flatMap(name => {
+    if (['.git', 'dist', 'node_modules'].includes(name)) return []
+    const path = directory === '.' ? name : `${directory}/${name}`
+    const stats = statSync(path)
+
+    if (stats.isDirectory()) return listVersionScannableFiles(path)
+    const extension = name.includes('.') ? `.${name.split('.').pop()}` : ''
+    return versionScanExtensions.has(extension) ? [path] : []
+  })
 
 describe('release automation', () => {
   it('runs quality checks and publishes package-derived GHCR tags from one workflow', () => {
@@ -38,18 +51,28 @@ describe('release automation', () => {
     expect(dockerIgnore.split(/\r?\n/).map(line => line.trim())).not.toContain('.github')
   })
 
-  it('keeps package, lockfile, backend, service-worker and README versions aligned', () => {
+  it('keeps the release number manually maintained in no more than three project files', () => {
     const packageJson = JSON.parse(read('package.json')) as { version: string }
     const packageLock = JSON.parse(read('package-lock.json')) as { version: string }
     const backendVersion = read('src/backend/version.ts')
     const serviceWorker = read('public/sw.js')
+    const viteConfig = read('vite.config.ts')
     const readme = read('README.md')
     const patchNotes = read('PATCH_NOTES.md')
 
     expect(packageLock.version).toBe(packageJson.version)
-    expect(backendVersion).toContain(`APP_VERSION = '${packageJson.version}'`)
-    expect(serviceWorker).toContain(`4gms-shell-v${packageJson.version}`)
-    expect(readme).toContain(`Version actuelle : **${packageJson.version}**`)
     expect(patchNotes).toContain(`# 4GMs v${packageJson.version}`)
+    expect(backendVersion).toContain("readFileSync(new URL('../../package.json', import.meta.url)")
+    expect(backendVersion).not.toContain(`'${packageJson.version}'`)
+    expect(serviceWorker).toContain('4gms-shell-v__4GMS_VERSION__')
+    expect(serviceWorker).not.toContain(packageJson.version)
+    expect(viteConfig).toContain("source.replaceAll('__4GMS_VERSION__', packageMetadata.version)")
+    expect(viteConfig).not.toContain(packageJson.version)
+    expect(readme).not.toContain(packageJson.version)
+
+    const versionFiles = listVersionScannableFiles()
+      .filter(file => read(file).includes(packageJson.version))
+      .sort()
+    expect(versionFiles).toEqual(['PATCH_NOTES.md', 'package-lock.json', 'package.json'])
   })
 })
