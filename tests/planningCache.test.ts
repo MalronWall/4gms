@@ -26,6 +26,8 @@ const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
   customerName: 'Client Test',
   phoneNumber: '+33 6 12 34 56 78',
   customerEmail: 'client@example.com',
+  observations: 'Prévoir une chaise',
+  iconUrls: ['https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/photo-1'],
   paymentStatus: 'paid',
   remainingDue: 0,
   amountPaid: 91,

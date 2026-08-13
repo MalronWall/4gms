@@ -192,6 +192,8 @@ export const createDatabase = (dataDir: string) => {
       customer_name TEXT,
       phone_number TEXT,
       customer_email TEXT,
+      observations TEXT,
+      icon_urls_json TEXT NOT NULL DEFAULT '[]',
       payment_status TEXT NOT NULL,
       remaining_due REAL,
       amount_paid REAL,
@@ -389,7 +391,9 @@ export const createDatabase = (dataDir: string) => {
     ['amount_total', 'REAL'],
     ['booking_id', 'TEXT'],
     ['phone_number', 'TEXT'],
-    ['customer_email', 'TEXT']
+    ['customer_email', 'TEXT'],
+    ['observations', 'TEXT'],
+    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"]
   ] as const
   const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
     !planningCacheColumns.some(existing => existing.name === column)
@@ -1250,6 +1254,8 @@ const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
   'customer',
   'phone',
   'email',
+  'icons',
+  'comments',
   'payment',
   'bookingLink'
 ])
@@ -1268,6 +1274,8 @@ interface PlanningCacheRow {
   customer_name: string | null
   phone_number: string | null
   customer_email: string | null
+  observations: string | null
+  icon_urls_json: string
   payment_status: PlanningItem['paymentStatus']
   remaining_due: number | null
   amount_paid: number | null
@@ -1280,6 +1288,7 @@ interface PlanningCacheRow {
 // Convert one persisted planning cache row into the shared application model.
 const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
   let gmExternalIds: string[] = []
+  let iconUrls: string[] = []
 
   try {
     const parsed = JSON.parse(row.gm_external_ids_json) as unknown
@@ -1288,6 +1297,15 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
       : []
   } catch {
     gmExternalIds = []
+  }
+
+  try {
+    const parsed = JSON.parse(row.icon_urls_json) as unknown
+    iconUrls = Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string')
+      : []
+  } catch {
+    iconUrls = []
   }
 
   return {
@@ -1304,6 +1322,8 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     customerName: row.customer_name,
     phoneNumber: row.phone_number,
     customerEmail: row.customer_email,
+    observations: row.observations,
+    iconUrls,
     paymentStatus: row.payment_status,
     remainingDue: row.remaining_due,
     amountPaid: row.amount_paid,
@@ -1331,6 +1351,8 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       customer_name,
       phone_number,
       customer_email,
+      observations,
+      icon_urls_json,
       payment_status,
       remaining_due,
       amount_paid,
@@ -1371,6 +1393,8 @@ export const replacePlanningCache = (
         customer_name,
         phone_number,
         customer_email,
+        observations,
+        icon_urls_json,
         payment_status,
         remaining_due,
         amount_paid,
@@ -1379,7 +1403,7 @@ export const replacePlanningCache = (
         booking_reference,
         booking_source,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1398,6 +1422,8 @@ export const replacePlanningCache = (
         item.customerName,
         item.phoneNumber ?? null,
         item.customerEmail ?? null,
+        item.observations ?? null,
+        JSON.stringify(item.iconUrls ?? []),
         item.paymentStatus,
         item.remainingDue,
         item.amountPaid,

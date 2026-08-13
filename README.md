@@ -2,7 +2,27 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.4**
+Version actuelle : **1.0.6**
+
+## État de la v1.0.6
+
+La v1.0.6 ajoute un filtre rapide directement dans le planning :
+
+- une ligne `Filtres` apparaît sous `Cartes / Tableau / Timeline` avec le bouton `Parties réservées`
+- le filtre est désactivé par défaut ; lorsqu'il est actif, il passe en vert et masque les créneaux non réservés dans les trois vues
+- une journée sans aucune réservation disparaît entièrement tant que le filtre est actif, tandis que le résumé d'une journée conservée garde son compteur d'origine
+- l'alignement des icônes associées est corrigé dans la vue Timeline, sur ordinateur comme sur mobile
+- dans la vue Tableau, le commentaire reste sur sa ligne dédiée mais le trait qui le séparait visuellement de la réservation au-dessus est supprimé
+
+## État de la v1.0.5
+
+La v1.0.5 enrichit les informations affichables dans le planning sans les imposer par défaut :
+
+- `Paramètres > Vue du planning` propose désormais les champs optionnels `Icônes associées` et `Commentaire`
+- les icônes d'une réservation réutilisent la même extraction 4escape/Cloudinary que celle déjà utilisée dans les Stats et sont placées en avant-dernière position lorsqu'elles existent
+- le commentaire provient de `booking.observations` dans la réponse `/admin/planning/json` et est toujours affiché en dernier sur une ligne dédiée, en vue Cartes, Tableau comme Timeline
+- le cache SQLite du planning conserve maintenant les icônes et commentaires ; une base existante est migrée automatiquement et un prochain passage de synchronisation recharge ces nouvelles données
+- les tests couvrent le parsing, la persistance des préférences, le cache et le rendu des trois vues
 
 ## État de la v1.0.4
 
@@ -708,7 +728,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.4
+ghcr.io/<propriétaire-github>/<repository>:1.0.6
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -732,9 +752,9 @@ Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la 
 Le fichier `PATCH_NOTES.md` à la racine est volontairement simple à modifier. Son en-tête doit toujours correspondre à la version de `package.json` :
 
 ```text
-# 4GMs v1.0.4
+# 4GMs v1.0.6
 
-Date : 11/08/2026
+Date : 13/08/2026
 
 ## Fonctionnalités / Expérience utilisateur
 
@@ -770,7 +790,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.4"
+  "version": "1.0.6"
 }
 ```
 
@@ -799,14 +819,14 @@ Les tests couvrent notamment :
 - gestion des comptes
 - chiffrement / mots de passe
 - multi-locaux
-- parsing 4escape réel de `booking.customer.user.phone_mobile`, `booking.customer.user.email` et `bookingIcons`, avec conversion Cloudinary et exclusion des marqueurs/avatars
+- parsing 4escape réel de `booking.customer.user.phone_mobile`, `booking.customer.user.email`, `booking.observations` et `bookingIcons`, avec conversion Cloudinary et exclusion des marqueurs/avatars
 - alias de Game Masters
 - fenêtre de planning
 - cache SQLite du planning
 - conservation du dernier cache après erreur
 - détection des transitions de réservation
 - fréquence de synchronisation
-- préférences de vue, limite de journée et notifications
+- préférences de vue, champs optionnels (dont icônes/commentaires), limite de journée et notifications
 - vérification d’affiliation 4escape et stockage opt-in des credentials personnels
 - historique mensuel, mois M-1/M-2, fenêtres civiles et statistiques par salle/jour
 - mise à jour live des plannings, Stats, établissements, affiliations et préférences sans rechargement

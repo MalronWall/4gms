@@ -4646,3 +4646,166 @@ h3 {
     width: auto;
   }
 }
+
+/* v1.0.5: optional booking icons and comments in every planning layout. */
+.planning-inline-icons {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  vertical-align: middle;
+}
+
+.planning-inline-icon {
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #f1f1f1;
+  box-sizing: content-box;
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+
+.planning-comment-field {
+  grid-column: 1 / -1;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.planning-comment-field dd,
+.planning-comment-line span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.planning-comment-row td {
+  padding-top: 8px;
+  padding-bottom: 12px;
+  white-space: normal;
+}
+
+.planning-comment-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.planning-comment-line strong {
+  flex: 0 0 auto;
+}
+
+.timeline-comment-line {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+}
+
+:root[data-theme-background='light'] .planning-inline-icon {
+  background: #eceff2;
+}
+
+/* v1.0.6: planning reserved-only filter and compact metadata alignment fixes. */
+.planning-view-controls {
+  display: grid;
+  gap: 6px;
+}
+
+.planning-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.planning-filter-label {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.planning-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.planning-filter-toggle:hover,
+.planning-filter-toggle:focus-visible {
+  border-color: var(--text-muted);
+  background: var(--surface-muted);
+  color: var(--text);
+  outline: none;
+}
+
+.planning-filter-indicator {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--text-muted);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.planning-filter-toggle.active {
+  border-color: rgba(67, 214, 122, 0.55);
+  background: rgba(67, 214, 122, 0.12);
+  color: #64e896;
+}
+
+.planning-filter-toggle.active .planning-filter-indicator {
+  background: #64e896;
+  box-shadow: 0 0 0 2px rgba(100, 232, 150, 0.18);
+}
+
+.timeline-icon-field {
+  align-items: center !important;
+  min-height: 26px;
+}
+
+.timeline-icon-field b,
+.timeline-icon-field .planning-inline-icons {
+  line-height: 1;
+}
+
+.planning-table tbody tr.planning-row-has-comment > td {
+  border-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .planning-view-controls {
+    order: 1;
+    width: 100%;
+  }
+
+  .planning-view-controls .view-switcher {
+    width: 100%;
+  }
+
+  .planning-filter-row {
+    flex-wrap: wrap;
+  }
+}
+
+:root[data-theme-background='light'] .planning-filter-toggle.active {
+  border-color: rgba(25, 135, 74, 0.45);
+  background: rgba(25, 135, 74, 0.1);
+  color: #16783e;
+}
+
+:root[data-theme-background='light'] .planning-filter-toggle.active .planning-filter-indicator {
+  background: #16783e;
+  box-shadow: 0 0 0 2px rgba(22, 120, 62, 0.14);
+}

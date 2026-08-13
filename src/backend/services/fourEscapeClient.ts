@@ -894,6 +894,20 @@ const extractCustomerEmail = (event: UnknownRecord, isBooked: boolean) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null
 }
 
+// Extract the reservation comment stored by 4escape directly on the booked session.
+const extractBookingObservations = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) {
+    return null
+  }
+
+  const booking = getRecord(event, 'booking')
+  const bookingObservations = booking ? getString(booking, 'observations') : null
+  const directObservations = getString(event, 'observations')
+  const observations = (bookingObservations || directObservations || '').trim()
+
+  return observations || null
+}
+
 // Extract the player count from known 4escape event shapes.
 const extractPlayerCount = (event: UnknownRecord) => {
   const booking = getRecord(event, 'booking')
@@ -1132,6 +1146,7 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
   ...primary,
   phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
   customerEmail: primary.customerEmail || secondary.customerEmail || null,
+  observations: primary.observations || secondary.observations || null,
   iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])]
 })
 
@@ -1144,6 +1159,7 @@ const getPlanningItemRichness = (item: PlanningItem) => (
   + (item.playerCount !== null && item.playerCount > 0 ? 5 : 0)
   + (item.phoneNumber ? 3 : 0)
   + (item.customerEmail ? 3 : 0)
+  + (item.observations ? 3 : 0)
   + ((item.iconUrls?.length ?? 0) * 2)
   + item.gmExternalIds.length
 )
@@ -1235,6 +1251,7 @@ export const normalizePlanningSnapshotItems = (
       customerName: extractCustomerName(rawEvent, isBooked),
       phoneNumber: extractPhoneNumber(rawEvent, isBooked),
       customerEmail: extractCustomerEmail(rawEvent, isBooked),
+      observations: extractBookingObservations(rawEvent, isBooked),
       paymentStatus: extractPaymentStatus(rawEvent, isBooked, remainingDue),
       remainingDue,
       amountPaid,

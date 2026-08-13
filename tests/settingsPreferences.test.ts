@@ -40,7 +40,7 @@ describe('user planning preferences', () => {
       })
       setUserPlanningPreferences(database, userId, {
         view: 'timeline',
-        fields: ['status', 'phone', 'email', 'bookingLink'],
+        fields: ['status', 'phone', 'email', 'icons', 'comments', 'bookingLink'],
         dayStartHour: 0
       })
       setUserNotificationPreference(database, userId, locationId, true)
@@ -54,7 +54,7 @@ describe('user planning preferences', () => {
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'timeline',
-        fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'bookingLink'],
+        fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'icons', 'comments', 'bookingLink'],
         dayStartHour: 0,
         locationOrder: [secondLocationId, locationId]
       })

@@ -37,6 +37,7 @@ const error = ref('')
 const viewMode = ref<PlanningViewMode>('cards')
 const visibleFields = ref<PlanningField[]>(['date', 'start', 'room', 'status', 'players', 'customer', 'payment', 'bookingLink'])
 const dayStartHour = ref<0 | 6>(6)
+const reservedOnly = ref(false)
 const openDayKeys = ref<Set<string>>(new Set())
 const affiliationModalOpen = ref(false)
 const affiliationCode = ref('')
@@ -100,9 +101,27 @@ const groupedItems = computed(() => {
     }))
 })
 
-const tableFields = computed(() => visibleFields.value.filter(field => !['date', 'start', 'bookingLink'].includes(field)))
+// Keep day summaries based on the full schedule while optionally hiding unreserved sessions from every planning layout.
+const displayedGroupedItems = computed(() => groupedItems.value
+  .map(group => ({
+    ...group,
+    visibleSchedule: reservedOnly.value ? group.schedule.filter(item => item.isBooked) : group.schedule
+  }))
+  .filter(group => group.visibleSchedule.length > 0))
 
-const cardDetailFields = computed(() => visibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'bookingLink'].includes(field)))
+const orderedVisibleFields = computed<PlanningField[]>(() => {
+  const standardFields = visibleFields.value.filter(field => field !== 'icons' && field !== 'comments')
+  const trailingFields: PlanningField[] = []
+
+  if (visibleFieldSet.value.has('icons')) trailingFields.push('icons')
+  if (visibleFieldSet.value.has('comments')) trailingFields.push('comments')
+
+  return [...standardFields, ...trailingFields]
+})
+
+const tableFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'bookingLink', 'comments'].includes(field)))
+
+const cardDetailFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'bookingLink', 'comments'].includes(field)))
 
 // Persist the active 4escape platform locally without storing sensitive information.
 const rememberSelectedLocation = (locationId: number) => {
@@ -186,6 +205,10 @@ const focusRequestedReservation = async () => {
 
   if (!item) {
     return
+  }
+
+  if (reservedOnly.value && !item.isBooked) {
+    reservedOnly.value = false
   }
 
   openDayKeys.value = new Set([getPlanningDayKey(item.start)])
@@ -698,6 +721,8 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'customer': return item.isBooked ? item.customerName || 'Nom indisponible' : '—'
     case 'phone': return item.isBooked ? item.phoneNumber || '—' : '—'
     case 'email': return item.isBooked ? item.customerEmail || '—' : '—'
+    case 'icons': return ''
+    case 'comments': return item.isBooked ? item.observations || '' : ''
     case 'payment': return formatPayment(item)
     case 'bookingLink': return item.bookingId ? 'Ouvrir' : '—'
   }
@@ -714,6 +739,8 @@ const getFieldLabel = (field: PlanningField) => ({
   customer: 'Réservation',
   phone: 'Téléphone',
   email: 'Email',
+  icons: 'Icônes associées',
+  comments: 'Commentaire',
   payment: 'Paiement',
   bookingLink: 'Réservation',
   reference: 'Référence',
@@ -1002,17 +1029,32 @@ onUnmounted(() => {
           </div>
 
           <div class="planning-toolbar">
-            <div class="view-switcher" aria-label="Vue du planning">
-              <button
-                v-for="view in PLANNING_VIEW_OPTIONS"
-                :key="view.value"
-                type="button"
-                :class="{ active: viewMode === view.value }"
-                :title="view.description"
-                @click="changeView(view.value)"
-              >
-                {{ view.label }}
-              </button>
+            <div class="planning-view-controls">
+              <div class="view-switcher" aria-label="Vue du planning">
+                <button
+                  v-for="view in PLANNING_VIEW_OPTIONS"
+                  :key="view.value"
+                  type="button"
+                  :class="{ active: viewMode === view.value }"
+                  :title="view.description"
+                  @click="changeView(view.value)"
+                >
+                  {{ view.label }}
+                </button>
+              </div>
+              <div class="planning-filter-row" aria-label="Filtres du planning">
+                <span class="planning-filter-label">Filtres</span>
+                <button
+                  type="button"
+                  class="planning-filter-toggle"
+                  :class="{ active: reservedOnly }"
+                  :aria-pressed="reservedOnly"
+                  @click="reservedOnly = !reservedOnly"
+                >
+                  <span class="planning-filter-indicator" aria-hidden="true"></span>
+                  Parties réservées
+                </button>
+              </div>
             </div>
 
             <div class="sync-meta" :class="{ 'sync-meta-error': lastSyncError }">
@@ -1052,7 +1094,7 @@ onUnmounted(() => {
 
         <div v-else-if="viewMode === 'cards'" class="day-list">
           <details
-            v-for="group in groupedItems"
+            v-for="group in displayedGroupedItems"
             :key="group.date"
             class="planning-day-details"
             :open="openDayKeys.has(group.date)"
@@ -1064,7 +1106,7 @@ onUnmounted(() => {
             </summary>
 
             <div class="day-cards-grid planning-day-content">
-              <article v-for="item in group.schedule" :key="item.cacheKey" class="schedule-card" :data-planning-cache-key="item.cacheKey">
+              <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="schedule-card" :data-planning-cache-key="item.cacheKey">
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
@@ -1085,17 +1127,26 @@ onUnmounted(() => {
                 </div>
 
                 <dl class="schedule-details dynamic-details">
-                  <div v-for="field in cardDetailFields" :key="field">
-                    <dt>{{ getFieldLabel(field) }}</dt>
-                    <dd :class="field === 'payment' ? paymentClass(item) : ''">
-                      <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">
-                        {{ item.phoneNumber }}
-                      </a>
-                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">
-                        {{ item.customerEmail }}
-                      </a>
-                      <template v-else>{{ getFieldValue(item, field) }}</template>
-                    </dd>
+                  <template v-for="field in cardDetailFields" :key="field">
+                    <div v-if="field !== 'icons' || item.iconUrls?.length">
+                      <dt>{{ getFieldLabel(field) }}</dt>
+                      <dd :class="field === 'payment' ? paymentClass(item) : ''">
+                        <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">
+                          {{ item.phoneNumber }}
+                        </a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">
+                          {{ item.customerEmail }}
+                        </a>
+                        <span v-else-if="field === 'icons'" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <template v-else>{{ getFieldValue(item, field) }}</template>
+                      </dd>
+                    </div>
+                  </template>
+                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-field">
+                    <dt>Commentaire</dt>
+                    <dd>{{ item.observations }}</dd>
                   </div>
                 </dl>
               </article>
@@ -1105,7 +1156,7 @@ onUnmounted(() => {
 
         <div v-else-if="viewMode === 'table'" class="day-list">
           <details
-            v-for="group in groupedItems"
+            v-for="group in displayedGroupedItems"
             :key="group.date"
             class="planning-day-details"
             :open="openDayKeys.has(group.date)"
@@ -1125,24 +1176,40 @@ onUnmounted(() => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="item in group.schedule" :key="item.cacheKey" :data-planning-cache-key="item.cacheKey">
-                    <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
-                    <td v-for="field in tableFields" :key="field">
-                      <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
-                      <a
-                        v-else-if="field === 'room' && visibleFieldSet.has('bookingLink')"
-                        class="booking-link"
-                        :href="getBookingUrl(item)"
-                        :title="getBookingTitle()"
-                        target="_blank"
-                        @click="handleBookingClick(item, $event)"
-                        rel="noopener noreferrer"
-                      >{{ getFieldValue(item, field) }}</a>
-                      <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
-                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
-                      <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
-                    </td>
-                  </tr>
+                  <template v-for="item in group.visibleSchedule" :key="item.cacheKey">
+                    <tr
+                      :class="{ 'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations }"
+                      :data-planning-cache-key="item.cacheKey"
+                    >
+                      <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
+                      <td v-for="field in tableFields" :key="field">
+                        <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                        <a
+                          v-else-if="field === 'room' && visibleFieldSet.has('bookingLink')"
+                          class="booking-link"
+                          :href="getBookingUrl(item)"
+                          :title="getBookingTitle()"
+                          target="_blank"
+                          @click="handleBookingClick(item, $event)"
+                          rel="noopener noreferrer"
+                        >{{ getFieldValue(item, field) }}</a>
+                        <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                        <span v-else-if="field === 'icons' && item.iconUrls?.length" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                      </td>
+                    </tr>
+                    <tr v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-row">
+                      <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0)">
+                        <div class="planning-comment-line">
+                          <strong>Commentaire :</strong>
+                          <span>{{ item.observations }}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  </template>
                 </tbody>
               </table>
             </div>
@@ -1151,7 +1218,7 @@ onUnmounted(() => {
 
         <div v-else class="timeline-list">
           <details
-            v-for="group in groupedItems"
+            v-for="group in displayedGroupedItems"
             :key="group.date"
             class="planning-day-details"
             :open="openDayKeys.has(group.date)"
@@ -1163,7 +1230,7 @@ onUnmounted(() => {
             </summary>
 
             <div class="timeline-track planning-day-content">
-              <article v-for="item in group.schedule" :key="item.cacheKey" class="timeline-item" :data-planning-cache-key="item.cacheKey">
+              <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="timeline-item" :data-planning-cache-key="item.cacheKey">
                 <div class="timeline-marker"></div>
                 <div class="timeline-time">{{ formatTime(item.start) }}</div>
                 <div class="timeline-content">
@@ -1181,12 +1248,24 @@ onUnmounted(() => {
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
                   </div>
                   <div class="timeline-secondary">
-                    <span v-for="field in cardDetailFields" :key="field">
-                      <b>{{ getFieldLabel(field) }} :</b>
-                      <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
-                      <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
-                      <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
-                    </span>
+                    <template v-for="field in cardDetailFields" :key="field">
+                      <span
+                        v-if="field !== 'icons' || item.iconUrls?.length"
+                        :class="{ 'timeline-icon-field': field === 'icons' }"
+                      >
+                        <b>{{ getFieldLabel(field) }} :</b>
+                        <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                        <span v-else-if="field === 'icons'" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                      </span>
+                    </template>
+                  </div>
+                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line">
+                    <strong>Commentaire :</strong>
+                    <span>{{ item.observations }}</span>
                   </div>
                 </div>
               </article>

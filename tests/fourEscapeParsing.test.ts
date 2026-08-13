@@ -330,6 +330,7 @@ describe('4escape parsing', () => {
         booking: {
           _id: 'booking-json',
           game_master: ['gm-json'],
+          observations: 'Client allergique au latex',
           customer: {
             user: {
               name: { full: 'Gulian GRELLARD' },
@@ -346,6 +347,7 @@ describe('4escape parsing', () => {
       customerName: 'Gulian GRELLARD',
       phoneNumber: '+33 6 38 24 38 21',
       customerEmail: 'gulian@example.com',
+      observations: 'Client allergique au latex',
       iconUrls: [
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'

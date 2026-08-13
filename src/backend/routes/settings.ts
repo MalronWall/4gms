@@ -46,6 +46,8 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'customer',
   'phone',
   'email',
+  'icons',
+  'comments',
   'payment',
   'bookingLink'
 ])

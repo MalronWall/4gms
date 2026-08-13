@@ -101,6 +101,8 @@ export interface PlanningItem {
   customerName: string | null
   phoneNumber?: string | null
   customerEmail?: string | null
+  observations?: string | null
+  iconUrls?: string[]
   paymentStatus: 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
   remainingDue: number | null
   amountPaid: number | null
@@ -122,6 +124,8 @@ export type PlanningField =
   | 'customer'
   | 'phone'
   | 'email'
+  | 'icons'
+  | 'comments'
   | 'payment'
   | 'bookingLink'
 

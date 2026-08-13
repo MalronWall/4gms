@@ -33,7 +33,9 @@ export const PLANNING_FIELD_OPTIONS: Array<{
   { value: 'phone', label: 'Téléphone de la réservation' },
   { value: 'email', label: 'Adresse mail de la réservation' },
   { value: 'payment', label: 'Paiement' },
-  { value: 'bookingLink', label: 'Lien vers le planning' }
+  { value: 'bookingLink', label: 'Lien vers le planning' },
+  { value: 'icons', label: 'Icônes associées' },
+  { value: 'comments', label: 'Commentaire' }
 ]
 
 export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [

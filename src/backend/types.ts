@@ -87,6 +87,7 @@ export interface PlanningItem {
   customerName: string | null
   phoneNumber?: string | null
   customerEmail?: string | null
+  observations?: string | null
   paymentStatus: PlanningPaymentStatus
   remainingDue: number | null
   amountPaid: number | null
@@ -109,6 +110,8 @@ export type PlanningField =
   | 'customer'
   | 'phone'
   | 'email'
+  | 'icons'
+  | 'comments'
   | 'payment'
   | 'bookingLink'
 
