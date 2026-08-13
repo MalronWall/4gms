@@ -1,0 +1,25 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (path: string) => readFileSync(path, 'utf8')
+
+describe('AI project handoff prompt', () => {
+  it('keeps delivery, maintenance and version-source rules in a reusable root prompt', () => {
+    const prompt = read('AI_PROJECT_PROMPT.txt')
+
+    expect(prompt).toContain('AUTO-MAINTENANCE DE CE FICHIER')
+    expect(prompt).toContain('UNIQUEMENT les fichiers ajoutés ou modifiés')
+    expect(prompt).toContain('chemin complet depuis le dossier racine `4gms/`')
+    expect(prompt).toContain('la liste des fichiers à supprimer')
+    expect(prompt).toContain('les commandes Git à exécuter')
+    expect(prompt).toContain('Ne m\'explique rien sur les modifications réalisées')
+    expect(prompt).toContain('Ne mets pas le numéro de version courant en dur dans ce fichier')
+    expect(prompt).toContain('À chaque modification significative')
+    expect(prompt).toContain('PATCH_NOTES.md')
+    expect(prompt).toContain('README')
+    expect(prompt).toContain('adapte ou ajoute les tests concernés')
+    expect(prompt).toContain('le jour ne doit pas être saisissable au clavier')
+    expect(prompt).toContain('les heures doivent rester directement saisissables au clavier sur desktop')
+    expect(prompt).toContain('ne doit jamais ouvrir un picker fermé')
+  })
+})

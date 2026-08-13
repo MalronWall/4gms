@@ -7,7 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "npm run check && concurrently -k -n backend,frontend \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev": "npm run check && node scripts/dev.mjs",
     "dev:backend": "tsx watch src/backend/server.ts",
     "dev:frontend": "vite --config vite.config.ts",
     "typecheck": "vue-tsc --noEmit -p tsconfig.frontend.json && tsc --noEmit -p tsconfig.backend.json",

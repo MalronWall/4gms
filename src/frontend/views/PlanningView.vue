@@ -6,9 +6,9 @@ import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
 import { PLANNING_VIEW_OPTIONS } from '../planningPreferences'
-import { getSecondUpcomingMonday } from '../planningAvailability'
+import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
-import type { AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
+import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
 
@@ -24,7 +24,14 @@ const items = ref<PlanningItem[]>([])
 const range = ref<{ start: string; end: string } | null>(null)
 const lastSyncAt = ref<string | null>(null)
 const lastSyncError = ref<string | null>(null)
-const planningSyncIntervalMinutes = ref(30)
+const planningSyncSchedule = ref<AdminOtherSyncSchedule>({
+  unit: 'minutes',
+  every: 30,
+  dayOfMonth: 1,
+  weekday: 'mon',
+  time: '06:00',
+  cron: '*/30 * * * *'
+})
 const bookingAccessMessage = ref('')
 const loadingInitial = ref(true)
 const loadingSchedule = ref(false)
@@ -50,6 +57,7 @@ const availabilityEndsOn = ref('')
 const availabilityTaskId = ref('')
 const availabilityAccountStatus = ref('')
 const availabilityObservations = ref('')
+const availabilityNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const credentialActionHintVisible = ref(false)
 const openDayKeys = ref<Set<string>>(new Set())
 const affiliationModalOpen = ref(false)
@@ -264,11 +272,11 @@ const loadInitialData = async () => {
 
   try {
     const [locationsResponse, settingsResponse] = await Promise.all([
-      apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number }>('/api/planning/locations'),
+      apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number; planningSyncSchedule: AdminOtherSyncSchedule }>('/api/planning/locations'),
       apiRequest<AppSettingsResponse>('/api/settings')
     ])
     locations.value = locationsResponse.locations
-    planningSyncIntervalMinutes.value = locationsResponse.planningSyncIntervalMinutes
+    planningSyncSchedule.value = { ...locationsResponse.planningSyncSchedule }
     viewMode.value = settingsResponse.planning.view
     visibleFields.value = [...settingsResponse.planning.fields]
     dayStartHour.value = settingsResponse.planning.dayStartHour
@@ -585,14 +593,63 @@ const toggleReservedOnly = async () => {
   }
 }
 
-// Copy one backend availability snapshot into the editable modal fields.
+// Return the stable browser-storage scope for the currently selected establishment and Game Master.
+const getAvailabilityMemoryContext = () => {
+  const locationId = selectedLocationId.value
+  const gmExternalId = selectedGmId.value || selectedLocation.value?.selectedGmId || ''
+  return locationId && gmExternalId ? { locationId, gmExternalId } : null
+}
+
+// Remember the reusable availability choices without persisting the date or a day-specific comment.
+const rememberAvailabilityChoices = () => {
+  const context = getAvailabilityMemoryContext()
+
+  if (!context) return
+
+  writeAvailabilityFormMemory(window.localStorage, context.locationId, context.gmExternalId, {
+    startsOn: availabilityStartsOn.value,
+    endsOn: availabilityEndsOn.value,
+    taskId: availabilityTaskId.value,
+    accountStatus: availabilityAccountStatus.value
+  })
+}
+
+// Read reusable availability choices and ignore catalog entries that no longer exist on 4escape.
+const getRememberedAvailabilityChoices = (response: AvailabilityResponse) => {
+  const context = getAvailabilityMemoryContext()
+
+  if (!context) return null
+
+  const remembered = readAvailabilityFormMemory(window.localStorage, context.locationId, context.gmExternalId)
+
+  if (!remembered) return null
+
+  return {
+    ...remembered,
+    taskId: response.catalog.tasks.some(task => task.id === remembered.taskId) ? remembered.taskId : '',
+    accountStatus: response.catalog.statuses.some(status => status.name === remembered.accountStatus) ? remembered.accountStatus : ''
+  }
+}
+
+// Copy one backend availability snapshot into the editable modal fields, falling back to the last local creation choices.
 const applyAvailabilityResponse = (response: AvailabilityResponse) => {
   availabilityResponse.value = response
-  availabilityStartsOn.value = response.slot?.startsOn || ''
-  availabilityEndsOn.value = response.slot?.endsOn || ''
-  availabilityTaskId.value = response.slot?.taskId || ''
-  availabilityAccountStatus.value = response.slot?.accountStatus || ''
-  availabilityObservations.value = response.slot?.observations || ''
+
+  if (response.slot) {
+    availabilityStartsOn.value = response.slot.startsOn || ''
+    availabilityEndsOn.value = response.slot.endsOn || ''
+    availabilityTaskId.value = response.slot.taskId || ''
+    availabilityAccountStatus.value = response.slot.accountStatus || ''
+    availabilityObservations.value = response.slot.observations || ''
+    return
+  }
+
+  const remembered = getRememberedAvailabilityChoices(response)
+  availabilityStartsOn.value = remembered?.startsOn || ''
+  availabilityEndsOn.value = remembered?.endsOn || ''
+  availabilityTaskId.value = remembered?.taskId || ''
+  availabilityAccountStatus.value = remembered?.accountStatus || ''
+  availabilityObservations.value = ''
 }
 
 // Load one selected day using only the connected user's saved 4escape credentials.
@@ -623,6 +680,254 @@ const loadAvailability = async () => {
   }
 }
 
+let availabilityNoticeTimer: number | null = null
+
+// Clear the temporary availability confirmation or error displayed above the modal.
+const clearAvailabilityNotice = () => {
+  if (availabilityNoticeTimer !== null) {
+    window.clearTimeout(availabilityNoticeTimer)
+    availabilityNoticeTimer = null
+  }
+
+  availabilityNotice.value = null
+}
+
+// Display a temporary availability result above the modal without hiding the editable fields.
+const showAvailabilityNotice = (type: 'success' | 'error', message: string) => {
+  clearAvailabilityNotice()
+  availabilityNotice.value = { type, message }
+  availabilityNoticeTimer = window.setTimeout(() => {
+    availabilityNotice.value = null
+    availabilityNoticeTimer = null
+  }, 4500)
+}
+
+// Format the weekday displayed before the native date input.
+const formatAvailabilityWeekday = (value: string) => new Intl.DateTimeFormat('fr-FR', { weekday: 'short' }).format(parseDateOnly(value))
+
+type AvailabilityTimeField = 'start' | 'end'
+type AvailabilityTimePart = 'hour' | 'minute'
+
+const activeAvailabilityTimePicker = ref<AvailabilityTimeField | null>(null)
+const availabilityHourOptions = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
+const availabilityMinuteOptions = Array.from({ length: 12 }, (_, index) => String(index * 5).padStart(2, '0'))
+
+let activeNativeDateInput: HTMLInputElement | null = null
+let nativeDateCloseGuard: { input: HTMLInputElement; closedAt: number } | null = null
+
+// Close the currently tracked native date picker.
+const closeActiveNativeDatePicker = () => {
+  const input = activeNativeDateInput
+  activeNativeDateInput = null
+
+  if (input && document.activeElement === input) {
+    input.blur()
+  }
+}
+
+// Toggle an already-open native date picker off when the user clicks the date input again.
+const toggleNativeDatePickerOnPointerDown = (event: PointerEvent) => {
+  const input = event.currentTarget as HTMLInputElement
+
+  if (input.disabled) {
+    return
+  }
+
+  if (activeNativeDateInput !== input) {
+    activeNativeDateInput = input
+    nativeDateCloseGuard = null
+    return
+  }
+
+  nativeDateCloseGuard = { input, closedAt: Date.now() }
+  event.preventDefault()
+  closeActiveNativeDatePicker()
+}
+
+// Make the visible date label close an open picker without ever opening it when the picker is closed.
+const closeNativeDatePickerFromLabel = (event: PointerEvent) => {
+  event.preventDefault()
+
+  const field = (event.currentTarget as HTMLElement).closest('.availability-date-field')
+  const input = field?.querySelector<HTMLInputElement>('input[type="date"]')
+
+  if (!input || input.disabled || activeNativeDateInput !== input) {
+    return
+  }
+
+  nativeDateCloseGuard = { input, closedAt: Date.now() }
+  closeActiveNativeDatePicker()
+}
+
+// Open the native date picker only from an explicit click on the input itself.
+const openNativeDatePickerOnClick = (event: MouseEvent) => {
+  const input = event.currentTarget as HTMLInputElement & { showPicker?: () => void }
+
+  if (input.disabled) {
+    return
+  }
+
+  const closeGuard = nativeDateCloseGuard
+
+  if (closeGuard?.input === input && Date.now() - closeGuard.closedAt < 800) {
+    nativeDateCloseGuard = null
+    event.preventDefault()
+    return
+  }
+
+  nativeDateCloseGuard = null
+  activeNativeDateInput = input
+  input.focus({ preventScroll: true })
+
+  if (typeof input.showPicker !== 'function') return
+
+  try {
+    input.showPicker()
+  } catch {
+    // Browsers without showPicker keep the native date input usable through a normal click.
+  }
+}
+
+// Prevent keyboard editing of the date while preserving navigation keys such as Tab and Escape.
+const blockAvailabilityDateKeyboardInput = (event: KeyboardEvent) => {
+  if (['Tab', 'Escape', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+    return
+  }
+
+  event.preventDefault()
+}
+
+// Stop treating the native date picker as open after a value has been chosen or the field loses focus.
+const finishNativeDatePickerInteraction = (event: Event) => {
+  const input = event.currentTarget as HTMLInputElement
+
+  if (activeNativeDateInput === input) {
+    activeNativeDateInput = null
+  }
+
+  if (event.type === 'change' && nativeDateCloseGuard?.input === input) {
+    nativeDateCloseGuard = null
+  }
+}
+
+// Read the current text value for one editable availability time field.
+const getAvailabilityTimeValue = (field: AvailabilityTimeField) => field === 'start'
+  ? availabilityStartsOn.value
+  : availabilityEndsOn.value
+
+// Write one availability time value without coupling the two fields together.
+const setAvailabilityTimeValue = (field: AvailabilityTimeField, value: string) => {
+  if (field === 'start') {
+    availabilityStartsOn.value = value
+  } else {
+    availabilityEndsOn.value = value
+  }
+}
+
+// Keep keyboard input permissive while limiting the field to the characters required by HH:mm.
+const handleAvailabilityTimeInput = (field: AvailabilityTimeField, event: Event) => {
+  const input = event.currentTarget as HTMLInputElement
+  const value = input.value.replace(/[^\d:]/g, '').slice(0, 5)
+
+  input.value = value
+  setAvailabilityTimeValue(field, value)
+}
+
+// Normalize keyboard-entered values such as 930, 0930 or 9:30 when the field loses focus.
+const finishAvailabilityTimeInput = (field: AvailabilityTimeField, event: FocusEvent) => {
+  const input = event.currentTarget as HTMLInputElement
+  const normalized = normalizeAvailabilityTimeValue(input.value)
+
+  if (normalized) {
+    input.value = normalized
+    setAvailabilityTimeValue(field, normalized)
+  }
+
+  rememberAvailabilityChoices()
+
+  window.setTimeout(() => {
+    const wrapper = input.closest<HTMLElement>(`[data-availability-time-field="${field}"]`)
+    const focusedElement = document.activeElement
+
+    if (
+      activeAvailabilityTimePicker.value === field
+      && (!wrapper || !(focusedElement instanceof Node) || !wrapper.contains(focusedElement))
+    ) {
+      activeAvailabilityTimePicker.value = null
+    }
+  }, 0)
+}
+
+// Toggle the custom time picker while leaving the text input fully keyboard-editable.
+const toggleAvailabilityTimePicker = (field: AvailabilityTimeField, event: MouseEvent) => {
+  const input = event.currentTarget as HTMLInputElement
+
+  input.focus({ preventScroll: true })
+  activeAvailabilityTimePicker.value = activeAvailabilityTimePicker.value === field ? null : field
+}
+
+// Make a time-field label close its open picker without opening a closed picker.
+const closeAvailabilityTimePickerFromLabel = (field: AvailabilityTimeField, event: PointerEvent) => {
+  event.preventDefault()
+
+  if (activeAvailabilityTimePicker.value === field) {
+    activeAvailabilityTimePicker.value = null
+  }
+}
+
+// Return the hour or minute currently represented by one time input.
+const getAvailabilityTimePart = (field: AvailabilityTimeField, part: AvailabilityTimePart) => {
+  const normalized = normalizeAvailabilityTimeValue(getAvailabilityTimeValue(field))
+
+  if (!normalized) {
+    return ''
+  }
+
+  const [hour, minute] = normalized.split(':')
+  return part === 'hour' ? hour : minute
+}
+
+// Update one hour/minute select in the custom picker and remember the resulting value.
+const setAvailabilityTimePart = (field: AvailabilityTimeField, part: AvailabilityTimePart, event: Event) => {
+  const select = event.currentTarget as HTMLSelectElement
+  const current = normalizeAvailabilityTimeValue(getAvailabilityTimeValue(field))
+  const [currentHour = '00', currentMinute = '00'] = current?.split(':') ?? []
+  const hour = part === 'hour' ? select.value : currentHour
+  const minute = part === 'minute' ? select.value : currentMinute
+
+  if (!hour || !minute) {
+    return
+  }
+
+  setAvailabilityTimeValue(field, `${hour}:${minute}`)
+  rememberAvailabilityChoices()
+}
+
+// Close the date/time picker that is not the target of the current pointer interaction.
+const closeAvailabilityPickersOnOutsidePointerDown = (event: PointerEvent) => {
+  const target = event.target
+
+  if (activeNativeDateInput && target !== activeNativeDateInput) {
+    const dateField = target instanceof Element ? target.closest('.availability-date-field') : null
+
+    if (!dateField?.contains(activeNativeDateInput)) {
+      closeActiveNativeDatePicker()
+    }
+  }
+
+  const activeTimeField = activeAvailabilityTimePicker.value
+
+  if (activeTimeField && target instanceof Element) {
+    const targetField = target.closest<HTMLElement>('[data-availability-time-field]')
+
+    if (targetField?.dataset.availabilityTimeField !== activeTimeField) {
+      activeAvailabilityTimePicker.value = null
+    }
+  } else if (activeTimeField) {
+    activeAvailabilityTimePicker.value = null
+  }
+}
+
 // Open the availability editor on the Monday after next and load it immediately.
 const openAvailability = async () => {
   if (!selectedLocation.value?.hasStoredCredentials) {
@@ -631,6 +936,7 @@ const openAvailability = async () => {
   }
 
   credentialActionHintVisible.value = false
+  clearAvailabilityNotice()
   availabilityDate.value = getSecondUpcomingMonday()
   availabilityModalOpen.value = true
   await loadAvailability()
@@ -638,6 +944,7 @@ const openAvailability = async () => {
 
 // Reload availability immediately after the native date picker changes.
 const changeAvailabilityDate = async () => {
+  clearAvailabilityNotice()
   await loadAvailability()
 }
 
@@ -647,8 +954,10 @@ const saveAvailability = async () => {
 
   if (!location || availabilitySaving.value) return
 
+  const isUpdate = Boolean(availabilityResponse.value?.slot)
   availabilitySaving.value = true
   error.value = ''
+  clearAvailabilityNotice()
 
   try {
     await apiRequest(`/api/planning/locations/${location.id}/availability`, {
@@ -663,9 +972,11 @@ const saveAvailability = async () => {
         observations: availabilityObservations.value
       })
     })
+    rememberAvailabilityChoices()
+    showAvailabilityNotice('success', isUpdate ? 'Disponibilité modifiée avec succès.' : 'Disponibilité créée avec succès.')
     await loadAvailability()
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer cette disponibilité (code HTTP 500)')
+    showAvailabilityNotice('error', getApiErrorMessage(caughtError, 'Impossible d’enregistrer cette disponibilité (code HTTP 500)'))
   } finally {
     availabilitySaving.value = false
   }
@@ -725,6 +1036,31 @@ const formatRange = () => {
   return `${formatter.format(start)} → ${formatter.format(end)}`
 }
 
+// Format the automatic Planning schedule without exposing CRON syntax to regular users.
+const formatPlanningSyncCadence = () => {
+  const schedule = planningSyncSchedule.value
+
+  if (schedule.unit === 'minutes') return `MAJ toutes les ${schedule.every} min`
+  if (schedule.unit === 'hours') return `MAJ toutes les ${schedule.every} h`
+  if (schedule.unit === 'days') return `MAJ tous les ${schedule.every} jour(s) à ${schedule.time}`
+
+  if (schedule.unit === 'weeks') {
+    const weekdays: Record<AdminOtherSyncSchedule['weekday'], string> = {
+      mon: 'lundi',
+      tue: 'mardi',
+      wed: 'mercredi',
+      thu: 'jeudi',
+      fri: 'vendredi',
+      sat: 'samedi',
+      sun: 'dimanche'
+    }
+    return `MAJ toutes les ${schedule.every} semaine(s) le ${weekdays[schedule.weekday]} à ${schedule.time}`
+  }
+
+  if (schedule.unit === 'months') return `MAJ tous les ${schedule.every} mois le ${schedule.dayOfMonth} à ${schedule.time}`
+  return 'MAJ automatique personnalisée'
+}
+
 // Format the latest successful synchronization in local browser time.
 const formatLastSyncDetails = () => {
   if (!lastSyncAt.value) {
@@ -736,7 +1072,7 @@ const formatLastSyncDetails = () => {
     month: '2-digit',
     hour: '2-digit',
     minute: '2-digit'
-  }).format(new Date(lastSyncAt.value))} (MAJ toutes les ${planningSyncIntervalMinutes.value} min)`
+  }).format(new Date(lastSyncAt.value))} (${formatPlanningSyncCadence()})`
 }
 
 // Format the latest successful synchronization for the planning toolbar.
@@ -952,9 +1288,9 @@ const handleLocationsChanged = async () => {
   const selectedId = selectedLocationId.value
 
   try {
-    const response = await apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number }>('/api/planning/locations')
+    const response = await apiRequest<{ locations: PlanningLocation[]; planningSyncIntervalMinutes: number; planningSyncSchedule: AdminOtherSyncSchedule }>('/api/planning/locations')
     locations.value = response.locations
-    planningSyncIntervalMinutes.value = response.planningSyncIntervalMinutes
+    planningSyncSchedule.value = { ...response.planningSyncSchedule }
 
     if (!selectedId) {
       return
@@ -1027,6 +1363,7 @@ const handleUserContextChanged = async () => {
   openDayKeys.value = new Set()
   affiliationModalOpen.value = false
   availabilityModalOpen.value = false
+  clearAvailabilityNotice()
   await loadInitialData()
 }
 
@@ -1053,6 +1390,7 @@ onMounted(async () => {
   await loadInitialData()
   cacheRefreshTimer = window.setInterval(refreshVisibleCache, 30_000)
   document.addEventListener('visibilitychange', refreshVisibleCache)
+  document.addEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)
   window.addEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.addEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
@@ -1066,7 +1404,11 @@ onUnmounted(() => {
     window.clearInterval(cacheRefreshTimer)
   }
 
+  clearAvailabilityNotice()
+  closeActiveNativeDatePicker()
+
   document.removeEventListener('visibilitychange', refreshVisibleCache)
+  document.removeEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)
   window.removeEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.removeEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
@@ -1307,7 +1649,7 @@ onUnmounted(() => {
               <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
             </summary>
 
-            <div class="day-cards-grid planning-day-content">
+            <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
               <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="schedule-card" :data-planning-cache-key="item.cacheKey">
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
@@ -1479,6 +1821,14 @@ onUnmounted(() => {
 
     <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="availabilityModalOpen = false">
       <article class="modal-card availability-modal-card">
+        <div
+          v-if="availabilityNotice"
+          class="availability-result-toast"
+          :class="availabilityNotice.type === 'success' ? 'availability-result-success' : 'availability-result-error'"
+          role="status"
+        >
+          {{ availabilityNotice.message }}
+        </div>
         <div class="modal-heading">
           <div>
             <p class="eyebrow">{{ selectedLocation?.label }}</p>
@@ -1487,28 +1837,85 @@ onUnmounted(() => {
           <button class="icon-button" type="button" aria-label="Fermer" @click="availabilityModalOpen = false"><X :size="20" /></button>
         </div>
 
-        <label class="field availability-date-field">
-          <span>Jour</span>
-          <input v-model="availabilityDate" type="date" @change="changeAvailabilityDate">
-        </label>
+        <div class="field availability-date-field" :class="{ 'is-disabled': availabilityLoading }">
+          <span class="availability-picker-label" @pointerdown="closeNativeDatePickerFromLabel">Jour</span>
+          <span class="availability-date-picker">
+            <span class="availability-date-weekday" aria-hidden="true">{{ formatAvailabilityWeekday(availabilityDate) }}</span>
+            <input v-model="availabilityDate" type="date" aria-label="Jour de disponibilité" :disabled="availabilityLoading" @pointerdown="toggleNativeDatePickerOnPointerDown" @click="openNativeDatePickerOnClick" @keydown="blockAvailabilityDateKeyboardInput" @paste.prevent @blur="finishNativeDatePickerInteraction" @change="finishNativeDatePickerInteraction($event); changeAvailabilityDate()">
+          </span>
+        </div>
 
         <p v-if="availabilityLoading" class="muted">Chargement des disponibilités avec ton compte 4escape…</p>
 
         <form v-else class="availability-form" @submit.prevent="saveAvailability">
           <div class="availability-time-grid">
-            <label class="field">
-              <span>Heure début</span>
-              <input v-model="availabilityStartsOn" type="time" step="300" required>
-            </label>
-            <label class="field">
-              <span>Heure fin</span>
-              <input v-model="availabilityEndsOn" type="time" step="300" required>
-            </label>
+            <div class="field availability-time-field" data-availability-time-field="start">
+              <span class="availability-picker-label" @pointerdown="closeAvailabilityTimePickerFromLabel('start', $event)">Heure début</span>
+              <div class="availability-time-input-wrap">
+                <input
+                  :value="availabilityStartsOn"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  maxlength="5"
+                  pattern="(?:[01]\d|2[0-3]):[0-5]\d"
+                  placeholder="HH:mm"
+                  aria-label="Heure début"
+                  required
+                  @input="handleAvailabilityTimeInput('start', $event)"
+                  @click="toggleAvailabilityTimePicker('start', $event)"
+                  @blur="finishAvailabilityTimeInput('start', $event)"
+                  @keydown.escape="activeAvailabilityTimePicker = null"
+                >
+                <div v-if="activeAvailabilityTimePicker === 'start'" class="availability-time-picker-popover" @pointerdown.stop>
+                  <select :value="getAvailabilityTimePart('start', 'hour')" aria-label="Heure de début" @change="setAvailabilityTimePart('start', 'hour', $event)">
+                    <option value="" disabled>HH</option>
+                    <option v-for="hour in availabilityHourOptions" :key="`start-hour-${hour}`" :value="hour">{{ hour }}</option>
+                  </select>
+                  <span aria-hidden="true">:</span>
+                  <select :value="getAvailabilityTimePart('start', 'minute')" aria-label="Minutes de début" @change="setAvailabilityTimePart('start', 'minute', $event)">
+                    <option value="" disabled>mm</option>
+                    <option v-for="minute in availabilityMinuteOptions" :key="`start-minute-${minute}`" :value="minute">{{ minute }}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="field availability-time-field" data-availability-time-field="end">
+              <span class="availability-picker-label" @pointerdown="closeAvailabilityTimePickerFromLabel('end', $event)">Heure fin</span>
+              <div class="availability-time-input-wrap">
+                <input
+                  :value="availabilityEndsOn"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  maxlength="5"
+                  pattern="(?:[01]\d|2[0-3]):[0-5]\d"
+                  placeholder="HH:mm"
+                  aria-label="Heure fin"
+                  required
+                  @input="handleAvailabilityTimeInput('end', $event)"
+                  @click="toggleAvailabilityTimePicker('end', $event)"
+                  @blur="finishAvailabilityTimeInput('end', $event)"
+                  @keydown.escape="activeAvailabilityTimePicker = null"
+                >
+                <div v-if="activeAvailabilityTimePicker === 'end'" class="availability-time-picker-popover" @pointerdown.stop>
+                  <select :value="getAvailabilityTimePart('end', 'hour')" aria-label="Heure de fin" @change="setAvailabilityTimePart('end', 'hour', $event)">
+                    <option value="" disabled>HH</option>
+                    <option v-for="hour in availabilityHourOptions" :key="`end-hour-${hour}`" :value="hour">{{ hour }}</option>
+                  </select>
+                  <span aria-hidden="true">:</span>
+                  <select :value="getAvailabilityTimePart('end', 'minute')" aria-label="Minutes de fin" @change="setAvailabilityTimePart('end', 'minute', $event)">
+                    <option value="" disabled>mm</option>
+                    <option v-for="minute in availabilityMinuteOptions" :key="`end-minute-${minute}`" :value="minute">{{ minute }}</option>
+                  </select>
+                </div>
+              </div>
+            </div>
           </div>
 
           <label class="field">
             <span>Tâche</span>
-            <select v-model="availabilityTaskId" required>
+            <select v-model="availabilityTaskId" required @change="rememberAvailabilityChoices">
               <option value="" disabled>Sélectionner une tâche</option>
               <option v-for="task in availabilityResponse?.catalog.tasks || []" :key="task.id" :value="task.id">{{ task.name }}</option>
             </select>
@@ -1516,7 +1923,7 @@ onUnmounted(() => {
 
           <label class="field">
             <span>Type de disponibilité</span>
-            <select v-model="availabilityAccountStatus" required>
+            <select v-model="availabilityAccountStatus" required @change="rememberAvailabilityChoices">
               <option value="" disabled>Sélectionner un type</option>
               <option v-for="status in availabilityResponse?.catalog.statuses || []" :key="status.id" :value="status.name">{{ status.name }}</option>
             </select>
@@ -1531,7 +1938,9 @@ onUnmounted(() => {
 
           <div class="availability-save-row">
             <button class="button button-primary" type="submit" :disabled="availabilitySaving || availabilityDeleting">
-              {{ availabilitySaving ? 'Enregistrement…' : 'Sauvegarder' }}
+              {{ availabilitySaving
+                ? (availabilityResponse?.slot ? 'Modification…' : 'Création…')
+                : (availabilityResponse?.slot ? 'Modifier' : 'Créer') }}
             </button>
           </div>
 

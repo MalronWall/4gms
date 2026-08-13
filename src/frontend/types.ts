@@ -164,13 +164,24 @@ export interface AvailabilityResponse {
   }
 }
 
+export type AdminOtherSyncUnit = 'months' | 'weeks' | 'days' | 'hours' | 'minutes' | 'cron'
+export type AdminOtherSyncWeekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+export interface AdminOtherSyncSchedule {
+  unit: AdminOtherSyncUnit
+  every: number
+  dayOfMonth: number
+  weekday: AdminOtherSyncWeekday
+  time: string
+  cron: string
+}
+
 export interface AdminOtherSyncSetting {
-  key: 'gmMembers' | 'availabilityCatalog'
+  key: 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
   label: string
   description: string
-  intervalMinutes: number
-  defaultIntervalMinutes: number
-  defaultSchedule: string
+  schedule: AdminOtherSyncSchedule
+  defaultSchedule: AdminOtherSyncSchedule
 }
 
 
@@ -223,7 +234,6 @@ export interface AppSettingsResponse {
     planningSyncIntervalMinutes: number
     statsSyncIntervalMinutes: number
     syncIntervalSuggestions: number[]
-    otherSyncIntervalSuggestions: number[]
     otherSyncs: AdminOtherSyncSetting[]
     notificationTemplates: NotificationTemplates
   }

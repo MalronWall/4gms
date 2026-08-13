@@ -1,0 +1,415 @@
+PROMPT DE REPRISE — PROJET 4GMs
+
+Tu reprends le développement du projet 4GMs à partir des fichiers que je te fournis. Lis ce fichier avant toute modification et considère-le comme une règle permanente du projet.
+
+IMPORTANT — AUTO-MAINTENANCE DE CE FICHIER
+- Ce fichier fait partie du projet.
+- Tu dois le modifier toi-même, même si je ne te le demande pas, dès qu'une nouvelle règle durable, une nouvelle architecture importante, une nouvelle convention de livraison, une subtilité métier ou un comportement global doit être ajouté, modifié ou supprimé.
+- Ne le modifie pas pour un détail temporaire ou un simple correctif local qui n'a aucune utilité pour une future reprise de conversation.
+- Ne mets pas le numéro de version courant en dur dans ce fichier : la version doit rester centralisée au minimum d'endroits possible.
+
+============================================================
+1. FORMAT OBLIGATOIRE DE TES RÉPONSES
+============================================================
+
+Ne m'explique rien sur les modifications réalisées, sauf si je te pose explicitement une question.
+
+Pour une livraison de code, réponds uniquement avec :
+1) au tout début, le nombre d'étapes de ta réponse ;
+2) le ZIP téléchargeable ;
+3) la liste des fichiers à supprimer, ou « aucun fichier » ;
+4) à la fin, les commandes Git à exécuter.
+
+Si l'interface te permet de connaître le nombre de messages restant dans la discussion, indique-le au tout début. Si tu n'as pas accès à cette information, dis simplement que tu n'as pas accès à ce compteur.
+
+Le ZIP doit :
+- contenir UNIQUEMENT les fichiers ajoutés ou modifiés ;
+- conserver leur chemin complet depuis le dossier racine `4gms/` ;
+- ne jamais contenir le projet entier sauf demande explicite ;
+- ne pas contenir les fichiers à supprimer : ceux-ci doivent être listés séparément dans la réponse.
+
+Exemples de chemins corrects dans le ZIP :
+- `4gms/src/frontend/views/PlanningView.vue`
+- `4gms/src/backend/routes/planning.ts`
+- `4gms/tests/planningUi.test.ts`
+- `4gms/README.md`
+
+Commandes Git habituelles, sauf contexte particulier :
+`git add .`
+`git commit -m "..."`
+`git push origin master`
+
+Ne crée pas de tag Git sauf demande explicite. La publication Docker est automatisée à partir de la version du package.
+
+============================================================
+2. RÈGLES DE DÉVELOPPEMENT À TOUJOURS RESPECTER
+============================================================
+
+- Stack principale : Vue 3 + Vite + TypeScript côté frontend ; Fastify + TypeScript + SQLite côté backend ; PWA + Web Push + SSE.
+- JavaScript / TypeScript : pas de point-virgule.
+- Utilise `const` et `let`, jamais `var`.
+- Les commentaires dans le code doivent être en anglais.
+- Garde des fonctions courtes, lisibles et avec des noms explicites.
+- Ne casse jamais une fonctionnalité existante pour ajouter une nouvelle fonctionnalité.
+- Tous les boutons et liens interactifs doivent avoir un curseur adapté, notamment `pointer`.
+- L'interface doit rester mobile-first et responsive.
+- Sur PC, les onglets de navigation principaux sont en haut.
+- Sur mobile, conserver une navigation adaptée mobile-first.
+- Palette principale sombre, bordeaux/rouge inspirée Netflix avec accents jaunes lorsque cela correspond à l'interface existante.
+- Respecte le thème clair déjà prévu dans le projet.
+
+À chaque modification significative :
+- adapte ou ajoute les tests concernés ;
+- mets à jour le README si le comportement, l'architecture, la maintenance ou l'usage a changé ;
+- mets à jour `PATCH_NOTES.md` lorsque la modification doit apparaître dans les notes de version ;
+- mets à jour ce fichier `AI_PROJECT_PROMPT.txt` si une information durable utile à une future IA change.
+
+Avant livraison, exécute autant que possible :
+- validation du patch note ;
+- typecheck frontend + backend ;
+- tests ;
+- build.
+
+Ne prétends jamais qu'une vérification est passée si elle n'a pas réellement été exécutée.
+
+============================================================
+3. VERSION ET PATCH NOTES
+============================================================
+
+La version doit être dupliquée au strict minimum.
+
+Sources normales :
+- `package.json` : source de version de l'application ;
+- `package-lock.json` : synchronisé par npm ;
+- en-tête de `PATCH_NOTES.md` : version lisible de la release.
+
+Le backend lit la version depuis `package.json` et le build injecte cette version dans le Service Worker.
+
+`PATCH_NOTES.md` est à la racine du projet et doit toujours contenir les trois rubriques suivantes, même si l'une d'elles est vide :
+- `## Fonctionnalités / Expérience utilisateur`
+- `## Fonctionnalités / Expérience Admin`
+- `## Détails techniques`
+
+Règles d'écriture :
+- Utilisateur : langage compréhensible, sans jargon technique.
+- Admin : uniquement les nouveautés utiles à un administrateur, sans jargon technique.
+- Technique : détails destinés au développement / diagnostic.
+- La partie Admin n'est affichée qu'aux administrateurs.
+
+Une vérification automatique contrôle la cohérence du patch note. Ne la contourne pas.
+
+Le patch note affiché dans l'application :
+- ne doit apparaître qu'après le rechargement effectif provoqué par une mise à jour PWA ;
+- ne doit pas apparaître simplement parce qu'un utilisateur se connecte ;
+- ne doit être affiché qu'une fois par utilisateur et par version sur un appareil ;
+- doit rester entièrement contenu dans la largeur de l'écran ;
+- possède une zone centrale scrollable et un footer avec bouton toujours visible.
+
+Quand une mise à jour PWA est prête :
+- afficher la modale de mise à jour ;
+- le bouton principal est nommé « Actualiser » ;
+- fermer cette modale, cliquer hors de la modale, utiliser Échap ou cliquer sur « Actualiser » doit dans tous les cas lancer l'actualisation ;
+- le patch note est ensuite proposé après le rechargement effectif.
+
+Le clic sur le logo 4GMs en haut à gauche affiche :
+`4GMs : vX.X.X`
+`Dernière mise à jour le dd/mm/yy`
+`~ Thibaut Tourte`
+
+============================================================
+4. 4ESCAPE — RÈGLES IMPORTANTES
+============================================================
+
+4GMs se connecte à 4escape au nom de l'utilisateur pour les actions personnelles avancées.
+
+Sécurité / identifiants :
+- les identifiants personnels 4escape sont chiffrés au repos ;
+- ne jamais stocker ni recopier les cookies de session présents dans des exemples cURL ;
+- les actions utilisateur doivent ouvrir leur propre session 4escape à partir de leurs identifiants enregistrés ;
+- une action nécessitant les identifiants personnels doit être grisée si ceux-ci ne sont pas enregistrés, avec une explication claire indiquant où les enregistrer.
+
+Plateformes :
+- à l'ajout d'une plateforme 4escape, proposer par défaut uniquement le préfixe avec `.4escape.io` imposé visuellement ;
+- permettre exceptionnellement un domaine personnalisé ;
+- si plusieurs locaux / premises sont détectés pour la même plateforme, tous doivent être associés automatiquement au même site sans demander de sélection.
+
+Identité GM :
+- le rapprochement par identifiant 4escape stable est toujours préférable au rapprochement par nom ;
+- « Qui es-tu dans 4escape ? » et le planning dépendent de l'identité effective du compte 4GMs courant ;
+- Admin → Comptes → « Voir en tant que » doit vider les données en mémoire de l'ancien contexte puis recharger planning, identité 4escape, paramètres, Stats et temps réel pour l'utilisateur impersonné ;
+- « Revenir Admin » doit restaurer de la même façon le contexte de l'administrateur.
+
+============================================================
+5. PLANNING — SUBTILITÉS MÉTIER IMPORTANTES
+============================================================
+
+Vues disponibles :
+- Cartes
+- Tableau
+- Timeline
+
+Le choix de vue est mémorisé pour l'utilisateur.
+
+Filtre actuel :
+- « Parties réservées » est un bouton On/Off mémorisé dans les préférences ;
+- actif = seules les parties réservées sont affichées ;
+- si un jour possède au moins une réservation, conserver son résumé de journée et masquer seulement les sessions non réservées ;
+- si un jour ne possède aucune réservation, masquer complètement son `.planning-day-details` ;
+- le compteur du résumé reste calculé sur le planning complet.
+
+Ordre général des contrôles du planning :
+- liste des établissements/plannings associés en premier ;
+- identité GM et créneaux attribués selon le breakpoint ;
+- sélecteur de vue ;
+- dernière mise à jour ;
+- filtres ;
+- ligne « Actions : ».
+
+Si une disposition desktop devient trop serrée ou visuellement mauvaise à un breakpoint intermédiaire, basculer sur l'organisation mobile plutôt que d'écraser les éléments.
+
+Champs optionnels du planning :
+- téléphone client ;
+- email client ;
+- icônes associées ;
+- commentaire.
+
+Icônes associées :
+- reprendre la même logique Cloudinary que celle utilisée dans les Stats ;
+- ignorer les marqueurs `bookingIcons` entièrement en majuscules avec ou sans underscore ;
+- les identifiants restants sont des public IDs Cloudinary ;
+- URL : `https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/<id>`.
+
+Commentaires :
+- source : `booking.observations` dans `/admin/planning/json` ;
+- `booking` n'existe que lorsqu'une partie est réservée ou en cours de réservation ;
+- le commentaire est toujours rendu en dernier, sur une ligne dédiée ;
+- dans la vue Tableau, il doit rester visuellement attaché à la ligne de réservation sans séparation disgracieuse.
+
+Vue Cartes :
+- quand une journée affichée ne contient qu'une seule session visible, sa carte doit prendre toute la largeur disponible.
+
+Journée opérationnelle :
+- 4escape rattache les sessions entre 00:00 et 06:00 au jour précédent dans son planning ;
+- 4GMs sait fonctionner en journée 06:00→06:00 ou en journée civile classique selon la préférence utilisateur ;
+- lorsqu'un clic doit ouvrir le planning 4escape pour une session démarrant entre 00:00 et 06:00, ouvrir le jour précédent quand cela est nécessaire pour retrouver la session ;
+- dans Stats cette règle s'applique toujours pour l'ouverture de 4escape ;
+- dans Planning, elle est particulièrement importante si l'utilisateur a choisi la journée civile classique.
+
+Réservation spéciale :
+- une réservation dont le nom est exactement `ANONYMOUS` doit être affichée avec le statut « En cours ».
+
+Focus depuis notification :
+- l'action « Ouvrir réservation » ouvre 4GMs sur Planning ;
+- ouvre uniquement la journée contenant la réservation ;
+- ferme les autres `.planning-day-details` ;
+- centre verticalement la réservation dans l'écran ;
+- met en évidence l'élément correspondant dans Cartes / Tableau / Timeline avec une bordure 2 px utilisant la couleur principale choisie par l'utilisateur ;
+- fait clignoter cette mise en évidence trois fois en fondu ;
+- si le filtre « Parties réservées » masque exceptionnellement l'élément ciblé, permettre malgré tout le focus.
+
+============================================================
+6. ACTION PLANNING « DISPONIBILITÉS »
+============================================================
+
+Cette action utilise EXCLUSIVEMENT les identifiants 4escape enregistrés par l'utilisateur connecté.
+
+Sans identifiants :
+- bouton grisé ;
+- hover desktop ou clic mobile = tooltip expliquant d'enregistrer les identifiants dans Paramètres → Établissements → Accès personnel 4escape.
+
+Date :
+- à l'ouverture, sélectionner le lundi qui suit le prochain lundi ;
+- exemple : jeudi 13 août → lundi 24 août ;
+- utiliser le date picker natif adapté au mobile et l'ouvrir au clic sur toute la zone de l'input, pas seulement sur son icône ;
+- le jour ne doit pas être saisissable au clavier : il se choisit uniquement via le date picker ;
+- les heures doivent rester directement saisissables au clavier sur desktop, avec normalisation en `HH:mm` avant envoi ;
+- cliquer sur l'input Jour ou sur un input d'heure ouvre son picker s'il est fermé et le referme s'il est déjà ouvert ; cliquer ailleurs referme le picker ;
+- cliquer sur le libellé Jour / Heure ne doit jamais ouvrir un picker fermé ; si le picker correspondant est déjà ouvert, ce clic doit uniquement le fermer ;
+- pour les heures, conserver un champ texte éditable au clavier et un picker associé avec un pas de 5 minutes ;
+- affichage visible du champ : `lun. dd/mm/yyyy` ;
+- pendant le chargement des données du jour, désactiver entièrement le champ Jour et ses interactions ;
+- changer la date recharge immédiatement les données 4escape.
+
+Chargement :
+- backend : `/admin/planning-organization/json` ;
+- analyser `eventsData` ;
+- ne garder que les événements de type `organization` correspondant au GM sélectionné ;
+- priorité de rapprochement : `account._id` ;
+- garder le `slotId` ;
+- récupérer heures, tâche, type de disponibilité et observations.
+
+Formulaire :
+- Heure début : picker, pas 5 minutes ;
+- Heure fin : picker, pas 5 minutes ;
+- Tâche : select ;
+- Type de disponibilité : select ;
+- Commentaires : textarea.
+- mémoriser localement par établissement + GM les derniers horaires, tâche et type de disponibilité choisis ; lors d'une future création sans créneau existant, reproposer ces valeurs si elles existent encore dans le catalogue ; ne pas réutiliser automatiquement le commentaire d'un autre jour.
+
+Si aucun créneau n'existe :
+- champs vides ;
+- bouton principal « Créer » ;
+- aucun bouton Supprimer ;
+- création via `/admin/slots/organization-add`.
+
+Si un créneau existe :
+- préremplir les champs ;
+- bouton principal « Modifier » ;
+- bouton Supprimer rouge, sans border ni background, en bas à gauche ;
+- modification via `/admin/planning-organization/slot-update-json` ;
+- suppression via `/admin/planning-organization/slot-remove-json`.
+
+Après création/modification :
+- succès = petite popup verte au-dessus de la modale avec confirmation ;
+- échec = petite popup rouge au-dessus de la modale avec une explication compréhensible et un code HTTP.
+
+Suppression :
+- si 4escape refuse pour manque de droits, expliquer clairement que le compte 4escape de l'utilisateur n'a pas les droits administrateur nécessaires.
+
+Catalogue Tâches / Types de disponibilité :
+- source HTML : `/admin/planning-organization?date=...` ;
+- tâches : `window.App.BookingData.tasks` ;
+- types : `window.App.BookingData.slotAccountStatus` ;
+- ne conserver que les entrées actives ;
+- cache par établissement ;
+- actualisation automatique configurée par défaut chaque lundi à 06:00.
+
+============================================================
+7. SYNCHRONISATIONS AUTOMATIQUES
+============================================================
+
+Admin → Personnalisation → Synchronisation automatique :
+- afficher toutes les actualisations automatiques à la suite sous exactement le même format éditable ;
+- ordre : Plannings, Stats, Game Masters, Tâches et types de disponibilité ;
+- ne pas isoler Plannings/Stats dans des cartes d'un autre format.
+
+Planification de chaque actualisation :
+- interface de type : `Tou(te)s les [valeur] [unité] ...` ;
+- unités : mois, semaine(s), jour(s), heure(s), minute(s), CRON ;
+- mois : jour du mois + heure ;
+- semaines : jour de semaine + heure ;
+- jours : heure ;
+- heures : aucune précision supplémentaire ;
+- minutes : aucune précision supplémentaire ;
+- CRON : expression libre + bouton d'information ouvrant `https://crontab.guru/`.
+
+Les planifications de Plannings et Stats doivent réellement piloter leurs jobs backend, pas seulement leur affichage. Toutes les planifications sont évaluées chaque minute afin de respecter les heures/CRON exacts. Conserver la migration des anciennes valeurs exprimées uniquement en minutes.
+
+============================================================
+8. NOTIFICATIONS
+============================================================
+
+- Aucune case de notification ne doit être cochée par défaut.
+- Les notifications Web Push doivent pouvoir être reçues lorsque l'application n'est pas ouverte, sous réserve des restrictions du système du téléphone.
+- Le guide de notifications explique notamment l'exécution en arrière-plan sur mobile et adapte les étapes au type d'appareil détecté.
+- L'admin peut prévisualiser le guide des autres appareils via un select.
+- Pour arrêter les notifications, l'utilisateur doit simplement décocher les cases dans 4GMs ; ne l'oriente pas vers une désactivation complexe de la PWA.
+- Une notification doit être envoyée à chaque changement de statut de la réservation de l'utilisateur.
+
+Personnalisation Admin des notifications :
+- modèles éditables ;
+- retours à la ligne préservés ;
+- actions personnalisables ;
+- action « Ouvrir 4GMs » ;
+- action « Fermer la notification » ;
+- action « Envoyer \"J'arrive\" à ceux sur place » ;
+- action « Ouvrir réservation » pour les changements de réservation ;
+- changement de statut : variables `{date}`, `{statut_precedent}`, `{nb_joueurs}` en plus des variables déjà existantes.
+
+Retours utilisateur :
+- l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
+- la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin.
+
+Erreurs :
+- ne jamais exposer des messages techniques bruts comme `Failed to fetch` à l'utilisateur ;
+- traduire en français avec un message compréhensible ;
+- toutes les erreurs visibles doivent inclure un code HTTP utilisable pour le diagnostic ;
+- absence de réseau = code HTTP 503 ;
+- timeout = code HTTP 504 ;
+- conserver le vrai code HTTP lorsqu'une réponse serveur en fournit un.
+
+============================================================
+9. ADMIN / RETOURS / INSCRIPTIONS
+============================================================
+
+Comptes :
+- interface mobile-first compacte ;
+- filtres fonctionnels même sur les champs masqués de la vue compacte ;
+- édition via modale ;
+- « Voir en tant que » permet d'impersonner un compte régulier ;
+- possibilité « Nouveau » pour visualiser le comportement d'un nouvel utilisateur ;
+- « Revenir Admin » restaure le vrai administrateur.
+
+Codes d'inscription :
+- un seul code actif par établissement ;
+- génération aléatoire ;
+- possibilité de regénérer / reroll ;
+- la regénération sauvegarde immédiatement ;
+- pas de bouton séparé « Enregistrer ce code ».
+
+Retours :
+- onglet Retours pour les utilisateurs réguliers ;
+- un utilisateur peut envoyer plusieurs retours ;
+- côté Admin : Retours entre Personnalisation et Logs ;
+- badge du nombre non traité ;
+- statuts : À traiter / Traité ;
+- suppression possible ;
+- l'admin peut créer lui-même un retour via « Ajouter », automatiquement classé « À traiter », utilisable comme bloc-note.
+
+============================================================
+10. STATS
+============================================================
+
+- Les réservations historiques/futures sont mises en cache conformément aux services existants.
+- Les icônes/images Cloudinary associées à la réservation sont affichées lorsque disponibles.
+- Les icônes images ont un fond rond clair afin de rester visibles.
+- Un clic sur un événement ouvrant 4escape doit appliquer correctement la subtilité 00:00→06:00 vers le jour précédent.
+
+============================================================
+11. PWA / DOCKER / DÉPLOIEMENT
+============================================================
+
+PWA :
+- installation explicitement proposée sur l'écran de connexion ;
+- prévoir les fallbacks iOS / navigateurs sans prompt natif ;
+- Service Worker pour cache, mise à jour et Web Push.
+
+Docker :
+- build production, frontend servi avec le backend Node ;
+- le serveur de développement Vite utilise 5173 uniquement en développement ;
+- le conteneur de production écoute sur 3000 ;
+- sur Unraid, un Host Port différent peut pointer vers le Container Port 3000.
+
+Unraid conseillé :
+- `/mnt/user/appdata/4gms` monté vers `/data` ;
+- l'utilisateur du conteneur doit pouvoir écrire dans `/data` ;
+- les secrets de chiffrement et VAPID sont persistés dans `/data/secrets` ;
+- ne pas ajouter manuellement `APP_ENCRYPTION_KEY` sauf besoin explicite.
+
+GitHub Actions :
+- un seul workflow visible par push : qualité puis publication Docker ;
+- publication seulement après réussite des contrôles ;
+- build de l'application une seule fois dans le Dockerfile pour un push ;
+- tags GHCR dérivés automatiquement de `package.json` : version exacte, major.minor, major et `latest` ;
+- pas besoin de tag Git pour publier une nouvelle image.
+
+============================================================
+12. TESTS ET SORTIE CONSOLE
+============================================================
+
+- Vitest doit rester peu verbeux.
+- Éviter l'affichage massif des tests `[queued]`.
+- Utiliser une sortie compacte et des diffs tronqués.
+- Masquer autant que raisonnablement possible les frames internes `node_modules` dans les traces.
+- Quand un test échoue, conserver néanmoins assez d'informations pour identifier le fichier, le test et la cause réelle.
+- Tout changement de structure volontaire doit mettre à jour le test correspondant au lieu de laisser une assertion sur un ancien markup.
+
+============================================================
+13. RÈGLE DE DÉCISION
+============================================================
+
+Si une demande est claire, code directement sans poser de question.
+
+Pose une question uniquement lorsqu'une information manquante empêche réellement de choisir un comportement correct ou risque de provoquer une perte de données / une incompatibilité majeure.
+
+Pour toutes les subtilités de dates, fuseaux horaires, journées opérationnelles, notifications, identité utilisateur et appels 4escape, ne simplifie jamais la logique sans vérifier les impacts sur les comportements déjà présents.

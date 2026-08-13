@@ -31,7 +31,12 @@ import {
   setPlanningSyncInterval
 } from '../services/planningSettings.js'
 import { getStatsSyncInterval, setStatsSyncInterval } from '../services/statsSettings.js'
-import { getOtherSyncSettings, OTHER_SYNC_INTERVAL_SUGGESTIONS, setOtherSyncInterval, type OtherSyncKey } from '../services/maintenanceSettings.js'
+import {
+  getOtherSyncSettings,
+  setOtherSyncInterval,
+  setOtherSyncSchedule,
+  type OtherSyncKey
+} from '../services/maintenanceSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { getNotificationTemplates, setNotificationTemplates } from '../services/notificationSettings.js'
@@ -137,7 +142,6 @@ export const registerSettingsRoutes = (
             planningSyncIntervalMinutes: getPlanningSyncInterval(database),
             statsSyncIntervalMinutes: getStatsSyncInterval(database),
             syncIntervalSuggestions: PLANNING_SYNC_INTERVAL_SUGGESTIONS,
-            otherSyncIntervalSuggestions: OTHER_SYNC_INTERVAL_SUGGESTIONS,
             otherSyncs: getOtherSyncSettings(database),
             notificationTemplates: getNotificationTemplates(database)
           }
@@ -336,6 +340,7 @@ export const registerSettingsRoutes = (
     try {
       const body = request.body as { intervalMinutes?: unknown }
       const intervalMinutes = setPlanningSyncInterval(database, body.intervalMinutes)
+      setOtherSyncInterval(database, 'planning', intervalMinutes)
       logService.write('ok', 'settings', 'Intervalle de synchronisation du planning modifié', { intervalMinutes })
       realtimeService.publish({ type: 'settings-updated' })
       return { success: true, intervalMinutes }
@@ -354,6 +359,7 @@ export const registerSettingsRoutes = (
     try {
       const body = request.body as { intervalMinutes?: unknown }
       const intervalMinutes = setStatsSyncInterval(database, body.intervalMinutes)
+      setOtherSyncInterval(database, 'stats', intervalMinutes)
       logService.write('ok', 'settings', 'Intervalle de synchronisation des statistiques modifié', { intervalMinutes })
       realtimeService.publish({ type: 'settings-updated' })
       return { success: true, intervalMinutes }
@@ -369,18 +375,18 @@ export const registerSettingsRoutes = (
     }
 
     try {
-      const allowedKeys = new Set<OtherSyncKey>(['gmMembers', 'availabilityCatalog'])
+      const allowedKeys = new Set<OtherSyncKey>(['planning', 'stats', 'gmMembers', 'availabilityCatalog'])
       const key = request.params.key as OtherSyncKey
 
       if (!allowedKeys.has(key)) {
         return reply.code(404).send({ message: 'Actualisation automatique introuvable' })
       }
 
-      const body = request.body as { intervalMinutes?: unknown }
-      const intervalMinutes = setOtherSyncInterval(database, key, body.intervalMinutes)
-      logService.write('ok', 'settings', 'Intervalle d’une actualisation automatique modifié', { key, intervalMinutes })
+      const body = request.body as { schedule?: unknown }
+      const schedule = setOtherSyncSchedule(database, key, body.schedule)
+      logService.write('ok', 'settings', 'Planification d’une actualisation automatique modifiée', { key, unit: schedule.unit })
       realtimeService.publish({ type: 'settings-updated' })
-      return { success: true, intervalMinutes, otherSyncs: getOtherSyncSettings(database) }
+      return { success: true, schedule, otherSyncs: getOtherSyncSettings(database) }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Intervalle invalide'
       return reply.code(400).send({ message })

@@ -112,15 +112,21 @@ describe('v1.0 UX regressions', () => {
     expect(styles).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.admin-account-modal-actions > \.button-row \{[\s\S]*?grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/)
   })
 
-  it('keeps synchronization intervals editable with selectable suggestions and removes obsolete helper text', () => {
+  it('keeps every automatic synchronization editable with the unified schedule controls', () => {
     const admin = read('src/frontend/views/AdminView.vue')
 
-    expect(admin).toContain('list="admin-sync-suggestions"')
-    expect(admin).toContain("@pointerdown=\"clearSyncIntervalInput('planning', $event)\"")
-    expect(admin).toContain("@pointerdown=\"clearSyncIntervalInput('stats', $event)\"")
-    expect(admin).toContain('<datalist id="admin-sync-suggestions">')
-    expect(admin).toContain(':value="`${value} minutes`"')
-    expect(admin).not.toContain('{{ value }} minutes')
+    expect(admin).toContain('v-for="setting in otherSyncs"')
+    expect(admin).toContain('class="admin-other-sync-prefix">Tou(te)s les</span>')
+    expect(admin).toContain('v-model.number="setting.schedule.every"')
+    expect(admin).toContain('v-model="setting.schedule.unit"')
+    expect(admin).toContain("setting.schedule.unit === 'months'")
+    expect(admin).toContain("setting.schedule.unit === 'weeks'")
+    expect(admin).toContain("setting.schedule.unit === 'days'")
+    expect(admin).toContain("setting.schedule.unit === 'cron'")
+    expect(admin).toContain('href="https://crontab.guru/"')
+    expect(admin).toContain('@click="saveOtherSyncSchedule(setting)"')
+    expect(admin).not.toContain('list="admin-sync-suggestions"')
+    expect(admin).not.toContain('<datalist id="admin-sync-suggestions">')
     expect(admin).not.toContain('Suggestions :')
     expect(admin).not.toContain('Par défaut 30 min.')
   })

@@ -11,9 +11,9 @@ La version courante enrichit les commandes du planning et fiabilise les messages
 - le filtre `Parties réservées` est maintenant mémorisé pour chaque compte, comme le choix `Cartes / Tableau / Timeline`
 - l'en-tête du planning est réorganisé selon la largeur disponible : établissements en premier, identité GM et créneaux attribués, puis type de vue, dernière mise à jour et filtres ; les tablettes basculent vers la disposition mobile dès que la ligne devient trop dense
 - une nouvelle ligne `Actions` propose `Disponibilités` ; cette action utilise exclusivement les identifiants personnels 4escape enregistrés par l'utilisateur et reste grisée avec une aide explicite tant qu'ils ne sont pas disponibles
-- la modale `Disponibilités` s'ouvre par défaut sur le lundi suivant le prochain lundi, recharge automatiquement la journée choisie et permet de créer, modifier ou supprimer le créneau du GM actuellement sélectionné dans 4GMs
+- la modale `Disponibilités` s'ouvre par défaut sur le lundi suivant le prochain lundi, ouvre le picker natif au clic sur toute la zone des champs date/heure, mémorise les derniers horaires/tâche/type choisis et permet de créer, modifier ou supprimer le créneau du GM actuellement sélectionné dans 4GMs
 - les erreurs provenant des appels à 4GMs sont normalisées en français et affichent systématiquement leur code HTTP ; les erreurs réseau comme `Failed to fetch` deviennent notamment un message de connexion compréhensible
-- `Admin > Personnalisation > Synchronisation automatique` liste désormais les autres actualisations serveur, actuellement la liste des Game Masters et le catalogue des tâches/types de disponibilité, avec une fréquence modifiable
+- `Admin > Personnalisation > Synchronisation automatique` affiche désormais Plannings, Stats, Game Masters et Tâches/types de disponibilité à la suite, avec le même éditeur flexible de fréquence pour chaque actualisation
 - `Admin > Personnalisation > Notifications > Changement de statut d'une réservation` accepte la variable `{nb_joueurs}`
 - `Voir en tant que` recharge désormais immédiatement le planning, l'identité 4escape, les paramètres et les Stats du compte simulé ; `Revenir Admin` recharge de la même façon le contexte administrateur précédent
 - les tests utilisent un rendu terminal compact : plus de rafale de fichiers `queued`, diffs volumineux tronqués et piles `node_modules` masquées lorsque ce n'est pas utile
@@ -253,6 +253,8 @@ npm run dev
 
 Si une vérification échoue, le serveur de développement ne démarre pas.
 
+`npm run dev` supervise le frontend et le backend. Un `Ctrl+C` arrête proprement Fastify, les tâches planifiées et SQLite, puis coupe Vite. Si un watcher refuse de s'arrêter, une seconde pression sur `Ctrl+C` force la fermeture de tout l'arbre de processus afin de ne laisser aucun backend ou watcher actif en arrière-plan. Sous Windows, les sous-processus npm sont lancés explicitement via `cmd.exe /d /s /c` afin de rester compatibles avec Node.js 24+ et d'éviter les erreurs `spawn EINVAL` liées au lancement direct de `npm.cmd`.
+
 Interface :
 
 ```text
@@ -432,42 +434,25 @@ Exemple au lundi 10 août 2026 :
 
 ### Synchronisation automatique
 
-Valeur par défaut :
+Dans `Admin > Personnalisation > Synchronisation automatique`, **toutes** les actualisations sont présentées à la suite avec le même éditeur :
 
-```text
-30 minutes
-```
-
-L'administrateur peut la modifier dans `Admin > Personnalisation`.
-
-Suggestions proposées :
-
-```text
-5 / 10 / 15 / 30 / 45 / 60 / 75 / 90 minutes
-```
-
-Le champ reste éditable pour une valeur personnalisée entre 5 et 1440 minutes.
-
-Le scheduler vérifie les établissements toutes les 5 minutes. Une synchronisation automatique réelle ne démarre donc que sur des horaires propres comme :
-
-```text
-10:00
-10:05
-10:10
-10:15
-...
-```
-
-Une actualisation manuelle peut partir à n'importe quelle minute, mais uniquement depuis un compte administrateur.
-
-La date de dernière synchronisation réussie et la dernière erreur éventuelle sont conservées en base.
-
-Dans `Admin > Personnalisation > Synchronisation automatique`, une carte séparée répertorie aussi les actualisations automatiques qui ne sont ni le Planning ni les Stats :
-
+- `Plannings` : par défaut toutes les `30 minutes`
+- `Stats` : par défaut toutes les `30 minutes`
 - `Game Masters` : par défaut tous les jours à `06:00`
 - `Tâches et types de disponibilité` : par défaut chaque lundi à `06:00`
 
-Ces deux fréquences sont modifiables. Lorsqu'une valeur personnalisée est utilisée, le scheduler vérifie toutes les cinq minutes si l'intervalle configuré est arrivé à échéance.
+Pour chaque ligne, l'administrateur peut choisir :
+
+- tous les `N mois`, avec jour du mois et heure
+- toutes les `N semaines`, avec jour de la semaine et heure
+- tous les `N jours`, avec heure
+- toutes les `N heures`
+- toutes les `N minutes`
+- une expression `CRON` standard à 5 champs, avec un lien d'aide vers crontab.guru
+
+Les quatre tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
+
+Une actualisation manuelle du Planning reste disponible pour l'administrateur indépendamment de sa planification automatique. La date de dernière synchronisation réussie et la dernière erreur éventuelle restent conservées en base.
 
 ## Vues du planning
 
@@ -518,6 +503,10 @@ L'action `Disponibilités` :
 - recharge immédiatement la journée à chaque changement de date
 - recherche le GM actuellement sélectionné dans 4GMs en priorité grâce à son identifiant 4escape, avec le nom normalisé comme repli
 - permet de modifier l'heure de début et de fin par pas de 5 minutes, la tâche, le type de disponibilité et les commentaires
+- affiche la date sous la forme `lun. jj/mm/aaaa` et ouvre le picker natif lorsque l'utilisateur clique n'importe où dans le champ, comme pour les deux champs d'heure
+- mémorise localement, par établissement et par GM, les derniers horaires, la dernière tâche et le dernier type de disponibilité choisis afin de les reproposer lors d'une future création ; une disponibilité existante reste toujours prioritaire
+- affiche `Créer` lorsqu'aucun créneau n'existe et `Modifier` lorsqu'une disponibilité est déjà présente
+- affiche une confirmation verte après une création/modification réussie et une alerte rouge avec explication en cas d'échec
 - crée un créneau si aucun n'existe, met à jour le `slotId` existant sinon, et propose sa suppression uniquement lorsqu'un créneau existe déjà
 - signale explicitement un refus de suppression lié aux droits administrateur du compte 4escape utilisé
 
@@ -527,7 +516,7 @@ Les listes `Tâche` et `Type de disponibilité` sont extraites de `window.App.Bo
 
 Chaque journée est repliable. Toutes sont fermées au chargement sauf la journée Game Master courante ou la prochaine qui contient des créneaux. La journée métier va par défaut de 06:00 à 05:59 le lendemain, de sorte qu’une partie à 01:00 reste rattachée à la veille. L’utilisateur peut repasser à une journée civile démarrant à minuit depuis Paramètres.
 
-La vue Cartes utilise 2 colonnes sur mobile, 3 sur tablette et 4 sur desktop.
+La vue Cartes utilise 2 colonnes sur mobile, 3 sur tablette et 4 sur desktop. Lorsqu'une journée ne contient qu'une seule session visible, cette carte occupe toute la largeur disponible, quel que soit le breakpoint.
 
 ## Paramètres utilisateur
 
@@ -803,6 +792,8 @@ Date : 13/08/2026
 
 Le fichier contient toujours les trois sections suivantes, dans cet ordre : `Fonctionnalités / Expérience utilisateur`, `Fonctionnalités / Expérience Admin` et `Détails techniques`. Une section reste simplement vide lorsqu'il n'y a rien à annoncer pour cette catégorie. La partie utilisateur doit rester compréhensible sans vocabulaire technique. La partie Admin n'est affichée qu'aux administrateurs. La partie technique peut utiliser le vocabulaire du projet.
 
+La modale de patch note n'est pas ouverte lors d'une simple connexion. Elle est armée au moment où une mise à jour PWA est effectivement appliquée, puis affichée après le rechargement de l'application. Sa largeur reste contenue dans l'écran, son contenu central est scrollable et son footer reste visible en permanence. La modale de mise à jour utilise le bouton `Actualiser` et toute fermeture de cette modale (bouton, clic extérieur ou touche Échap) applique également la mise à jour.
+
 Lorsqu'une version change, `scripts/check-patch-notes.mjs` vérifie que le numéro du patch note correspond à `package.json`, que la date est présente et que le fichier n'est pas identique à celui de la version précédente. Cette vérification fait partie de `npm run check` et de la CI.
 
 Pour activer aussi la vérification directement avant chaque commit sur une copie locale du dépôt :
@@ -835,6 +826,12 @@ Réponse attendue :
 ## Messages d'erreur HTTP
 
 Les erreurs issues d'un appel API affichées dans l'interface sont centralisées par `src/frontend/api.ts`. Le texte technique ou anglophone d'un navigateur (`Failed to fetch`, erreur réseau, timeout, etc.) est remplacé par une formulation française compréhensible. Le message présenté conserve toujours un code HTTP, y compris pour une panne de transport (`503`) ou un délai dépassé (`504`), afin de faciliter le diagnostic.
+
+## Prompt de reprise IA
+
+Le fichier `AI_PROJECT_PROMPT.txt` à la racine sert de contexte de reprise lorsqu'une nouvelle discussion IA doit continuer le développement de 4GMs. Il centralise les règles de livraison, conventions de code, subtilités 4escape, comportements Planning/Stats/Notifications/PWA, règles de version et points de vigilance qui doivent survivre à une nouvelle conversation.
+
+Ce fichier est auto-maintenu : lors d'une modification qui introduit, change ou supprime une règle durable du projet, l'IA doit mettre à jour `AI_PROJECT_PROMPT.txt` même si la demande courante ne le mentionne pas. Il ne doit pas contenir le numéro de version courant afin de ne pas recréer une source de version supplémentaire.
 
 ## Tests
 

@@ -28,6 +28,7 @@ import {
 import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
 import { getPlanningWindow } from '../services/planningWindow.js'
 import { getPlanningSyncInterval } from '../services/planningSettings.js'
+import { getOtherSyncSchedule } from '../services/maintenanceSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
 
 interface LocationIdParams {
@@ -134,6 +135,7 @@ export const registerPlanningRoutes = (
 
     return {
       planningSyncIntervalMinutes: getPlanningSyncInterval(database),
+      planningSyncSchedule: getOtherSyncSchedule(database, 'planning'),
       locations: sortLocationsForUser(database, user.id, listLocations(database)
         .filter(location => userCanAccessLocation(database, user, location.id)))
         .map(location => ({

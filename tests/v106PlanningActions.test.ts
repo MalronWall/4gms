@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { getSecondUpcomingMonday } from '../src/frontend/planningAvailability.js'
+import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../src/frontend/planningAvailability.js'
 import {
   parsePlanningOrganizationAvailability,
   parsePlanningOrganizationCatalogFromHtml
@@ -87,7 +87,58 @@ describe('planning actions and availability', () => {
     expect(planning).toContain('Disponibilités')
     expect(planning).toContain(':aria-disabled="!selectedLocation.hasStoredCredentials"')
     expect(planning).toContain('Paramètres → Établissements → Accès personnel 4escape')
+    expect(planning).toContain("'single-session': group.visibleSchedule.length === 1")
+    expect(styles).toContain('.day-cards-grid.single-session {')
     expect(styles).toContain('@media (max-width: 979px)')
+  })
+
+  it('keeps the date picker click-only while time fields stay keyboard-editable with a toggleable picker', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(planning).toContain('formatAvailabilityWeekday')
+    expect(planning).toContain('availability-date-weekday')
+    expect(planning).toContain('type="date" aria-label="Jour de disponibilité"')
+    expect(planning).toContain('@pointerdown="toggleNativeDatePickerOnPointerDown"')
+    expect(planning).toContain('@click="openNativeDatePickerOnClick"')
+    expect(planning).toContain('@keydown="blockAvailabilityDateKeyboardInput"')
+    expect(planning).toContain('@paste.prevent')
+    expect(planning).toContain('@pointerdown="closeNativeDatePickerFromLabel"')
+    expect(planning).toContain(':disabled="availabilityLoading"')
+    expect(planning).toContain('input.showPicker()')
+    expect(planning).toContain('type="text"')
+    expect(planning).toContain('inputmode="numeric"')
+    expect(planning).toContain('pattern="(?:[01]\\d|2[0-3]):[0-5]\\d"')
+    expect(planning).toContain(`@input="handleAvailabilityTimeInput('start', $event)"`)
+    expect(planning).toContain(`@input="handleAvailabilityTimeInput('end', $event)"`)
+    expect(planning).toContain(`@click="toggleAvailabilityTimePicker('start', $event)"`)
+    expect(planning).toContain(`@click="toggleAvailabilityTimePicker('end', $event)"`)
+    expect(planning).toContain(`@pointerdown="closeAvailabilityTimePickerFromLabel('start', $event)"`)
+    expect(planning).toContain(`@pointerdown="closeAvailabilityTimePickerFromLabel('end', $event)"`)
+    expect(planning).toContain("activeAvailabilityTimePicker.value = activeAvailabilityTimePicker.value === field ? null : field")
+    expect(planning).toContain("document.addEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)")
+    expect(planning).toContain("document.removeEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)")
+    expect(planning).not.toContain('@keydown.capture="prepareNativePickerKeyboardInput"')
+    expect(planning).not.toContain('type="time" step="300"')
+    expect(planning).toContain("availabilityResponse?.slot ? 'Modifier' : 'Créer'")
+    expect(planning).toContain("availabilityResponse?.slot ? 'Modification…' : 'Création…'")
+    expect(planning).toContain("showAvailabilityNotice('success', isUpdate ? 'Disponibilité modifiée avec succès.' : 'Disponibilité créée avec succès.')")
+    expect(planning).toContain("showAvailabilityNotice('error', getApiErrorMessage")
+    expect(styles).toContain('.availability-result-toast {')
+    expect(styles).toContain('.availability-result-success {')
+    expect(styles).toContain('.availability-result-error {')
+    expect(styles).toContain('.availability-date-field.is-disabled {')
+    expect(styles).toContain('pointer-events: none;')
+    expect(styles).toContain('.availability-time-picker-popover {')
+  })
+
+  it('normalizes keyboard-entered availability times before sending them to 4escape', () => {
+    expect(normalizeAvailabilityTimeValue('930')).toBe('09:30')
+    expect(normalizeAvailabilityTimeValue('0930')).toBe('09:30')
+    expect(normalizeAvailabilityTimeValue('9:30')).toBe('09:30')
+    expect(normalizeAvailabilityTimeValue('14:05')).toBe('14:05')
+    expect(normalizeAvailabilityTimeValue('2400')).toBe('')
+    expect(normalizeAvailabilityTimeValue('12:72')).toBe('')
   })
 
   it('keeps availability actions on the connected user personal 4escape credentials', () => {
@@ -102,4 +153,61 @@ describe('planning actions and availability', () => {
     expect(routes).toContain('hasUserEscapeCredentials(database, user.id, locationId)')
     expect(routes).toContain('ton compte 4escape n’a pas les droits administrateur nécessaires')
   })
+  it('keeps the desktop view switcher compact while letting the sync text use its full width', () => {
+    const styles = read('src/frontend/styles.css')
+
+    expect(styles).toContain('.planning-view-sync {')
+    expect(styles).toContain('width: fit-content;')
+    expect(styles).toContain('.planning-view-sync .view-switcher {')
+    expect(styles).toContain('width: max-content;')
+  })
+
+  it('renders every automatic refresh in the same flexible schedule list including CRON help', () => {
+    const admin = read('src/frontend/views/AdminView.vue')
+    const maintenance = read('src/backend/services/maintenanceSettings.ts')
+    const planningJob = read('src/backend/jobs/planningSync.ts')
+    const statsJob = read('src/backend/jobs/statsSync.ts')
+
+    expect(admin).toContain('class="admin-other-sync-list admin-all-sync-list"')
+    expect(admin).not.toContain('class="admin-sync-grid"')
+    expect(admin).toContain('Tou(te)s les')
+    expect(admin).toContain("setting.schedule.unit === 'months'")
+    expect(admin).toContain("setting.schedule.unit === 'weeks'")
+    expect(admin).toContain("setting.schedule.unit === 'days'")
+    expect(admin).toContain("setting.schedule.unit === 'cron'")
+    expect(admin).toContain('https://crontab.guru/')
+    expect(maintenance).toContain("key: 'planning'")
+    expect(maintenance).toContain("key: 'stats'")
+    expect(maintenance).toContain("key: 'gmMembers'")
+    expect(maintenance).toContain("key: 'availabilityCatalog'")
+    expect(maintenance).toContain('isOtherSyncScheduleDue')
+    expect(planningJob).toContain("getOtherSyncSchedule(database, 'planning')")
+    expect(statsJob).toContain("getOtherSyncSchedule(database, 'stats')")
+    expect(planningJob).toContain("cron.schedule('* * * * *'")
+    expect(statsJob).toContain("cron.schedule('* * * * *'")
+  })
+
+  it('remembers reusable availability choices per establishment and selected Game Master', () => {
+    const values = new Map<string, string>()
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value)
+    }
+
+    writeAvailabilityFormMemory(storage, 7, 'gm-123', {
+      startsOn: '14:00',
+      endsOn: '22:00',
+      taskId: 'task-1',
+      accountStatus: 'Disponibilité AE'
+    })
+
+    expect(readAvailabilityFormMemory(storage, 7, 'gm-123')).toEqual({
+      startsOn: '14:00',
+      endsOn: '22:00',
+      taskId: 'task-1',
+      accountStatus: 'Disponibilité AE'
+    })
+    expect(readAvailabilityFormMemory(storage, 7, 'gm-other')).toBeNull()
+  })
+
 })

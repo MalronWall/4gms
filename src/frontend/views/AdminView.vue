@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { Eye, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
+import { Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
@@ -8,6 +8,8 @@ import { generateRegistrationCode as createRegistrationCode } from '../registrat
 import type {
   AdminLocation,
   AdminOtherSyncSetting,
+  AdminOtherSyncUnit,
+  AdminOtherSyncWeekday,
   AdminUser,
   AdminUserLocation,
   AppLogEntry,
@@ -71,14 +73,25 @@ const savingLogSettings = ref(false)
 const logRetentionValue = ref(1)
 const logRetentionUnit = ref<LogRetentionUnit>('hours')
 const loadingSyncSettings = ref(false)
-const savingPlanningSync = ref(false)
-const savingStatsSync = ref(false)
-const planningSyncIntervalMinutes = ref<number | string>(30)
-const statsSyncIntervalMinutes = ref<number | string>(30)
 const otherSyncs = ref<AdminOtherSyncSetting[]>([])
-const otherSyncIntervalSuggestions = ref([60, 180, 360, 720, 1440, 2880, 4320, 10080])
 const savingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
-const syncIntervalSuggestions = ref([5, 10, 15, 30, 45, 60, 75, 90])
+const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
+  { value: 'months', label: 'mois' },
+  { value: 'weeks', label: 'semaine(s)' },
+  { value: 'days', label: 'jour(s)' },
+  { value: 'hours', label: 'heure(s)' },
+  { value: 'minutes', label: 'minute(s)' },
+  { value: 'cron', label: 'CRON' }
+]
+const otherSyncWeekdayOptions: Array<{ value: AdminOtherSyncWeekday; label: string }> = [
+  { value: 'mon', label: 'lundi' },
+  { value: 'tue', label: 'mardi' },
+  { value: 'wed', label: 'mercredi' },
+  { value: 'thu', label: 'jeudi' },
+  { value: 'fri', label: 'vendredi' },
+  { value: 'sat', label: 'samedi' },
+  { value: 'sun', label: 'dimanche' }
+]
 const savingNotificationTemplates = ref(false)
 const feedbackEntries = ref<FeedbackEntry[]>([])
 const loadingFeedback = ref(false)
@@ -760,20 +773,18 @@ const formatStoredSyncError = (value: string) => getApiErrorMessage(
   502
 )
 
-// Clear one interval before focus so the native datalist immediately exposes every suggestion.
-const clearSyncIntervalInput = (kind: 'planning' | 'stats', event: Event) => {
-  const input = event.currentTarget as HTMLInputElement
-  input.value = ''
-
-  if (kind === 'planning') {
-    planningSyncIntervalMinutes.value = ''
-  } else {
-    statsSyncIntervalMinutes.value = ''
+// Format one maintenance schedule for the small default-summary line.
+const formatOtherSyncSchedule = (schedule: AdminOtherSyncSetting['schedule']) => {
+  if (schedule.unit === 'cron') return `CRON ${schedule.cron}`
+  if (schedule.unit === 'months') return `Tou(te)s les ${schedule.every} mois le ${schedule.dayOfMonth} à ${schedule.time}`
+  if (schedule.unit === 'weeks') {
+    const weekday = otherSyncWeekdayOptions.find(option => option.value === schedule.weekday)?.label || schedule.weekday
+    return `Tou(te)s les ${schedule.every} semaine(s) le ${weekday} à ${schedule.time}`
   }
+  if (schedule.unit === 'days') return `Tou(te)s les ${schedule.every} jour(s) à ${schedule.time}`
+  if (schedule.unit === 'hours') return `Tou(te)s les ${schedule.every} heure(s)`
+  return `Tou(te)s les ${schedule.every} minute(s)`
 }
-
-// Parse a numeric interval from either a typed value or a native datalist label such as "30 minutes".
-const parseSyncIntervalMinutes = (value: number | string) => Number.parseInt(String(value), 10)
 
 // Clone notification templates before editing so a cancelled API request never mutates a shared response object.
 const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
@@ -845,11 +856,11 @@ const loadPersonalizationSettings = async () => {
     const response = await apiRequest<AppSettingsResponse>('/api/settings')
 
     if (response.admin) {
-      planningSyncIntervalMinutes.value = response.admin.planningSyncIntervalMinutes
-      statsSyncIntervalMinutes.value = response.admin.statsSyncIntervalMinutes
-      syncIntervalSuggestions.value = [...response.admin.syncIntervalSuggestions]
-      otherSyncIntervalSuggestions.value = [...response.admin.otherSyncIntervalSuggestions]
-      otherSyncs.value = response.admin.otherSyncs.map(setting => ({ ...setting }))
+      otherSyncs.value = response.admin.otherSyncs.map(setting => ({
+        ...setting,
+        schedule: { ...setting.schedule },
+        defaultSchedule: { ...setting.defaultSchedule }
+      }))
       notificationTemplates.value = cloneNotificationTemplates(response.admin.notificationTemplates)
     }
   } catch (caughtError) {
@@ -881,62 +892,26 @@ const saveNotificationTemplates = async () => {
   }
 }
 
-// Persist the automatic planning synchronization interval.
-const savePlanningSyncInterval = async () => {
-  savingPlanningSync.value = true
-  error.value = ''
-  message.value = ''
-
-  try {
-    const response = await apiRequest<{ intervalMinutes: number }>('/api/admin/settings/planning-sync', {
-      method: 'PUT',
-      body: JSON.stringify({ intervalMinutes: parseSyncIntervalMinutes(planningSyncIntervalMinutes.value) })
-    })
-    planningSyncIntervalMinutes.value = response.intervalMinutes
-    message.value = 'Intervalle de synchronisation des plannings enregistré.'
-  } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Intervalle de planning invalide')
-  } finally {
-    savingPlanningSync.value = false
-  }
-}
-
-// Persist the independent automatic Stats synchronization interval.
-const saveStatsSyncInterval = async () => {
-  savingStatsSync.value = true
-  error.value = ''
-  message.value = ''
-
-  try {
-    const response = await apiRequest<{ intervalMinutes: number }>('/api/admin/settings/stats-sync', {
-      method: 'PUT',
-      body: JSON.stringify({ intervalMinutes: parseSyncIntervalMinutes(statsSyncIntervalMinutes.value) })
-    })
-    statsSyncIntervalMinutes.value = response.intervalMinutes
-    message.value = 'Intervalle de synchronisation des Stats enregistré.'
-  } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Intervalle de Stats invalide')
-  } finally {
-    savingStatsSync.value = false
-  }
-}
-
-// Persist one maintenance refresh interval other than Planning and Stats.
-const saveOtherSyncInterval = async (setting: AdminOtherSyncSetting) => {
+// Persist one automatic background refresh schedule.
+const saveOtherSyncSchedule = async (setting: AdminOtherSyncSetting) => {
   savingOtherSyncKey.value = setting.key
   error.value = ''
   message.value = ''
 
   try {
-    const response = await apiRequest<{ intervalMinutes: number; otherSyncs: AdminOtherSyncSetting[] }>(`/api/admin/settings/other-syncs/${setting.key}`, {
+    const response = await apiRequest<{ schedule: AdminOtherSyncSetting['schedule']; otherSyncs: AdminOtherSyncSetting[] }>(`/api/admin/settings/other-syncs/${setting.key}`, {
       method: 'PUT',
-      body: JSON.stringify({ intervalMinutes: Number.parseInt(String(setting.intervalMinutes), 10) })
+      body: JSON.stringify({ schedule: setting.schedule })
     })
-    setting.intervalMinutes = response.intervalMinutes
-    otherSyncs.value = response.otherSyncs.map(item => ({ ...item }))
-    message.value = `Intervalle « ${setting.label} » enregistré.`
+    setting.schedule = { ...response.schedule }
+    otherSyncs.value = response.otherSyncs.map(item => ({
+      ...item,
+      schedule: { ...item.schedule },
+      defaultSchedule: { ...item.defaultSchedule }
+    }))
+    message.value = `Planification « ${setting.label} » enregistrée.`
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Intervalle invalide (code HTTP 500)')
+    error.value = getApiErrorMessage(caughtError, 'Planification invalide (code HTTP 400)', 400)
   } finally {
     savingOtherSyncKey.value = null
   }
@@ -1462,7 +1437,7 @@ onUnmounted(() => {
         <div class="panel-heading">
           <div>
             <h2>Synchronisation automatique</h2>
-            <p class="muted">Les vérifications sont déclenchées sur des minutes se terminant par 0 ou 5. Le cache existant reste visible pendant chaque mise à jour.</p>
+            <p class="muted">Toutes les actualisations sont vérifiées chaque minute afin de respecter précisément la fréquence choisie. Le cache existant reste visible pendant chaque mise à jour.</p>
           </div>
           <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadPersonalizationSettings">
             <RefreshCw :size="16" :class="{ spinning: loadingSyncSettings }" />
@@ -1470,78 +1445,63 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div class="admin-sync-grid">
-          <section class="admin-sync-card">
-            <h3>Plannings</h3>
-            <p class="muted compact">Actualise les 2/3 semaines de planning mises en cache pour tous les GMs de chaque établissement.</p>
-            <label class="field">
-              <span>Intervalle en minutes</span>
+        <div class="admin-other-sync-list admin-all-sync-list">
+          <div v-for="setting in otherSyncs" :key="setting.key" class="admin-other-sync-row">
+            <div class="admin-other-sync-copy">
+              <strong>{{ setting.label }}</strong>
+              <span>{{ setting.description }}</span>
+              <small>Par défaut : {{ formatOtherSyncSchedule(setting.defaultSchedule) }}</small>
+            </div>
+
+            <div class="admin-other-sync-schedule">
+              <span class="admin-other-sync-prefix">Tou(te)s les</span>
               <input
-                v-model.number="planningSyncIntervalMinutes"
-                type="text"
-                inputmode="numeric"
-                autocomplete="off"
-                list="admin-sync-suggestions"
-                @pointerdown="clearSyncIntervalInput('planning', $event)"
-                @focus="clearSyncIntervalInput('planning', $event)"
+                v-if="setting.schedule.unit !== 'cron'"
+                v-model.number="setting.schedule.every"
+                class="admin-other-sync-count"
+                type="number"
+                min="1"
+                step="1"
+                aria-label="Fréquence"
               >
-            </label>
-            <button class="button button-primary" type="button" :disabled="savingPlanningSync" @click="savePlanningSyncInterval">
-              {{ savingPlanningSync ? 'Enregistrement…' : 'Enregistrer' }}
-            </button>
-          </section>
+              <select v-model="setting.schedule.unit" class="admin-other-sync-unit" aria-label="Unité de fréquence">
+                <option v-for="option in otherSyncUnitOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
 
-          <section class="admin-sync-card">
-            <h3>Stats</h3>
-            <p class="muted compact">Après le premier remplissage mensuel, seuls la journée civile en cours et les éventuels jours non finalisés sont resynchronisés.</p>
-            <label class="field">
-              <span>Intervalle en minutes</span>
-              <input
-                v-model.number="statsSyncIntervalMinutes"
-                type="text"
-                inputmode="numeric"
-                autocomplete="off"
-                list="admin-sync-suggestions"
-                @pointerdown="clearSyncIntervalInput('stats', $event)"
-                @focus="clearSyncIntervalInput('stats', $event)"
-              >
-            </label>
-            <button class="button button-primary" type="button" :disabled="savingStatsSync" @click="saveStatsSyncInterval">
-              {{ savingStatsSync ? 'Enregistrement…' : 'Enregistrer' }}
-            </button>
-          </section>
-        </div>
+              <template v-if="setting.schedule.unit === 'months'">
+                <span>le</span>
+                <input v-model.number="setting.schedule.dayOfMonth" class="admin-other-sync-day-number" type="number" min="1" max="31" step="1" aria-label="Jour du mois">
+                <span>à</span>
+                <input v-model="setting.schedule.time" class="admin-other-sync-time" type="time" step="60" aria-label="Heure">
+              </template>
 
-        <section class="admin-other-sync-card">
-          <div>
-            <h3>Autres actualisations automatiques</h3>
-            <p class="muted compact">Toutes les mises à jour automatiques autres que Plannings et Stats. Les horaires indiqués restent les valeurs par défaut ; un intervalle personnalisé est ensuite vérifié toutes les 5 minutes.</p>
-          </div>
+              <template v-else-if="setting.schedule.unit === 'weeks'">
+                <span>le</span>
+                <select v-model="setting.schedule.weekday" class="admin-other-sync-weekday" aria-label="Jour de la semaine">
+                  <option v-for="option in otherSyncWeekdayOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <span>à</span>
+                <input v-model="setting.schedule.time" class="admin-other-sync-time" type="time" step="60" aria-label="Heure">
+              </template>
 
-          <div class="admin-other-sync-list">
-            <div v-for="setting in otherSyncs" :key="setting.key" class="admin-other-sync-row">
-              <div class="admin-other-sync-copy">
-                <strong>{{ setting.label }}</strong>
-                <span>{{ setting.description }}</span>
-                <small>{{ setting.defaultSchedule }}</small>
-              </div>
-              <label class="field admin-other-sync-interval">
-                <span>Intervalle en minutes</span>
-                <input v-model.number="setting.intervalMinutes" type="number" min="60" max="43200" step="5" list="admin-other-sync-suggestions">
-              </label>
-              <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key" @click="saveOtherSyncInterval(setting)">
+              <template v-else-if="setting.schedule.unit === 'days'">
+                <span>à</span>
+                <input v-model="setting.schedule.time" class="admin-other-sync-time" type="time" step="60" aria-label="Heure">
+              </template>
+
+              <template v-else-if="setting.schedule.unit === 'cron'">
+                <input v-model="setting.schedule.cron" class="admin-other-sync-cron" type="text" autocomplete="off" spellcheck="false" placeholder="0 6 * * 1" aria-label="Expression CRON">
+                <a class="admin-other-sync-cron-help" href="https://crontab.guru/" target="_blank" rel="noreferrer" title="Aide pour écrire une expression CRON" aria-label="Ouvrir l’aide CRON">
+                  <Info :size="16" />
+                </a>
+              </template>
+
+              <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key" @click="saveOtherSyncSchedule(setting)">
                 {{ savingOtherSyncKey === setting.key ? 'Enregistrement…' : 'Enregistrer' }}
               </button>
             </div>
           </div>
-        </section>
-
-        <datalist id="admin-sync-suggestions">
-          <option v-for="value in syncIntervalSuggestions" :key="value" :value="`${value} minutes`"></option>
-        </datalist>
-        <datalist id="admin-other-sync-suggestions">
-          <option v-for="value in otherSyncIntervalSuggestions" :key="value" :value="value"></option>
-        </datalist>
+        </div>
       </article>
 
       <article class="panel admin-notification-customization">

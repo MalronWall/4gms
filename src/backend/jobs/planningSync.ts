@@ -2,10 +2,10 @@ import cron from 'node-cron'
 import { listLocations, type AppDatabase } from '../lib/database.js'
 import { LogService } from '../services/logService.js'
 import { NotificationService } from '../services/notificationService.js'
-import { getPlanningSyncInterval } from '../services/planningSettings.js'
+import { getOtherSyncSchedule, isOtherSyncScheduleDue } from '../services/maintenanceSettings.js'
 import { syncLocationPlanning } from '../services/planningSyncService.js'
 
-// Determine whether the last successful sync is old enough for the configured interval.
+// Keep the legacy interval helper available for focused tests and compatibility callers.
 export const isPlanningSyncDue = (lastSyncAt: string | null, intervalMinutes: number, now = new Date()) => {
   if (!lastSyncAt) {
     return true
@@ -30,12 +30,13 @@ export const syncDuePlanningLocations = async (
   timezone: string,
   logService: LogService,
   notificationService: NotificationService,
-  trigger: 'automatic' | 'startup' = 'automatic'
+  trigger: 'automatic' | 'startup' = 'automatic',
+  now = new Date()
 ) => {
-  const intervalMinutes = getPlanningSyncInterval(database)
+  const schedule = getOtherSyncSchedule(database, 'planning')
 
   for (const location of listLocations(database)) {
-    if (!isPlanningSyncDue(location.lastPlanningSyncAt, intervalMinutes)) {
+    if (!isOtherSyncScheduleDue(schedule, location.lastPlanningSyncAt, now, timezone)) {
       continue
     }
 
@@ -55,14 +56,14 @@ export const syncDuePlanningLocations = async (
   }
 }
 
-// Run automatic planning synchronization only on clean five-minute clock boundaries.
+// Check Planning synchronization every minute so calendar and CRON schedules run at the configured minute.
 export const schedulePlanningSync = (
   database: AppDatabase,
   encryptionKey: Buffer,
   timezone: string,
   logService: LogService,
   notificationService: NotificationService
-) => cron.schedule('*/5 * * * *', async () => {
+) => cron.schedule('* * * * *', async () => {
   await syncDuePlanningLocations(database, encryptionKey, timezone, logService, notificationService, 'automatic')
 }, {
   timezone,

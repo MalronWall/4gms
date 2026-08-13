@@ -128,8 +128,8 @@ describe('planning UI structure', () => {
 
     expect(adminSource).toContain("activeAdminTab === 'personalization'")
     expect(adminSource).toContain('Synchronisation automatique')
-    expect(adminSource).toContain('/api/admin/settings/planning-sync')
-    expect(adminSource).toContain('/api/admin/settings/stats-sync')
+    expect(adminSource).toContain('/api/admin/settings/other-syncs/${setting.key}')
+    expect(adminSource).toContain('class="admin-other-sync-list admin-all-sync-list"')
     expect(settingsSource).not.toContain('planning-sync-suggestions')
     expect(styles).toContain('.admin-tabs {\n  flex-wrap: wrap;\n  justify-content: center;')
   })
@@ -159,7 +159,7 @@ describe('planning realtime and reservation UX', () => {
     expect(planningView).toContain('formatReservedCount')
     expect(planningView).toContain("créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}")
     expect(planningView).toContain('Paramètres → Établissements → Accès personnel 4escape')
-    expect(planningView).toContain('(MAJ toutes les ${planningSyncIntervalMinutes.value} min)')
+    expect(planningView).toContain('formatPlanningSyncCadence()')
   })
 })
 

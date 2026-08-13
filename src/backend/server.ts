@@ -59,6 +59,31 @@ app.addHook('onClose', async () => {
   statsSyncTask.stop()
 })
 
+let shutdownStarted = false
+
+// Close Fastify, scheduled jobs and SQLite cleanly when the development supervisor or OS stops the backend.
+const shutdown = async () => {
+  if (shutdownStarted) return
+
+  shutdownStarted = true
+
+  try {
+    await app.close()
+  } catch (error) {
+    app.log.error(error)
+    process.exitCode = 1
+  }
+}
+
+// Keep repeated Ctrl+C presses from interrupting an in-progress graceful shutdown.
+process.on('SIGINT', () => {
+  void shutdown()
+})
+
+process.on('SIGTERM', () => {
+  void shutdown()
+})
+
 try {
   await app.listen({
     host: config.host,

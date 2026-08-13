@@ -27,6 +27,7 @@ const activeTab = ref<AppTab>(getDefaultAppTab())
 const updateAvailable = ref(false)
 const patchNotesOpen = ref(false)
 const brandTooltipOpen = ref(false)
+const patchNotesAfterUpdateKey = '4gms-patch-notes-after-update'
 const patchNotesShortDate = currentPatchNotes.date.replace(/^(\d{2}\/\d{2}\/)\d{2}(\d{2})$/, '$1$2')
 const adminFeedbackCount = ref(0)
 const alertModalOpen = ref(false)
@@ -92,9 +93,15 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
-// Open the current release note once per authenticated user and device.
-const maybeShowPatchNotes = (authenticatedUser: User) => {
+// Open the current release note only after the PWA has actually reloaded into a new version.
+const maybeShowPatchNotesAfterUpdate = (authenticatedUser: User) => {
   try {
+    if (window.sessionStorage.getItem(patchNotesAfterUpdateKey) !== '1') {
+      patchNotesOpen.value = false
+      return
+    }
+
+    window.sessionStorage.removeItem(patchNotesAfterUpdateKey)
     patchNotesOpen.value = shouldShowCurrentPatchNotes(authenticatedUser.id)
   } catch {
     patchNotesOpen.value = false
@@ -119,7 +126,7 @@ const setAuthenticatedUser = (authenticatedUser: User) => {
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
-  maybeShowPatchNotes(authenticatedUser)
+  maybeShowPatchNotesAfterUpdate(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
   startRealtimeUpdates()
@@ -270,6 +277,26 @@ const showUpdatePrompt = () => {
   updateAvailable.value = true
 }
 
+// Apply the ready update whenever the update dialog is dismissed, including outside-click and close-button paths.
+const requestPwaUpdate = () => {
+  try {
+    window.sessionStorage.setItem(patchNotesAfterUpdateKey, '1')
+  } catch {
+    // The update still proceeds when session storage is unavailable.
+  }
+
+  updateAvailable.value = false
+  applyPwaUpdate()
+}
+
+// Treat Escape as another dismissal path so leaving the update dialog always refreshes the application.
+const handleUpdateDialogKeydown = (event: KeyboardEvent) => {
+  if (updateAvailable.value && event.key === 'Escape') {
+    event.preventDefault()
+    requestPwaUpdate()
+  }
+}
+
 // Apply live theme changes emitted from Settings without reloading the application shell.
 const handleThemeChanged = (event: Event) => {
   const detail = (event as CustomEvent<{ primaryColor?: ThemePrimaryColor; background?: ThemeBackground }>).detail
@@ -305,6 +332,7 @@ watch(alertLocationId, (locationId, previousLocationId) => {
 
 onMounted(() => {
   window.addEventListener('4gms-pwa-update-available', showUpdatePrompt)
+  window.addEventListener('keydown', handleUpdateDialogKeydown)
   window.addEventListener('4gms-theme-changed', handleThemeChanged)
   window.addEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.addEventListener('4gms-realtime', handleRealtimeFeedback)
@@ -314,6 +342,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopRealtimeUpdates()
   window.removeEventListener('4gms-pwa-update-available', showUpdatePrompt)
+  window.removeEventListener('keydown', handleUpdateDialogKeydown)
   window.removeEventListener('4gms-theme-changed', handleThemeChanged)
   window.removeEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
@@ -540,11 +569,21 @@ onUnmounted(() => {
     </article>
   </div>
 
-  <div v-if="updateAvailable" class="pwa-update-overlay" role="dialog" aria-modal="true" aria-labelledby="pwa-update-title">
+  <div
+    v-if="updateAvailable"
+    class="pwa-update-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="pwa-update-title"
+    @click.self="requestPwaUpdate"
+  >
     <article class="pwa-update-card">
-      <h2 id="pwa-update-title">Mise à jour disponible</h2>
+      <div class="modal-heading">
+        <h2 id="pwa-update-title">Mise à jour disponible</h2>
+        <button class="icon-button" type="button" aria-label="Fermer et actualiser" @click="requestPwaUpdate"><X :size="20" /></button>
+      </div>
       <p class="muted">Une nouvelle version de 4GMs est prête. La mise à jour va recharger l’application.</p>
-      <button class="button button-primary" type="button" @click="applyPwaUpdate">Mettre à jour</button>
+      <button class="button button-primary" type="button" @click="requestPwaUpdate">Actualiser</button>
     </article>
   </div>
 
@@ -557,30 +596,35 @@ onUnmounted(() => {
         </div>
         <button class="icon-button" type="button" aria-label="Fermer" @click="closePatchNotes"><X :size="20" /></button>
       </div>
-      <p class="muted compact">Voici ce qui a changé dans cette version.</p>
 
-      <section v-if="currentPatchNotes.user.length" class="patch-notes-section">
-        <h3>Fonctionnalités / Expérience utilisateur</h3>
-        <ul>
-          <li v-for="item in currentPatchNotes.user" :key="`user-${item}`">{{ item }}</li>
-        </ul>
-      </section>
+      <div class="patch-notes-scroll">
+        <p class="muted compact">Voici ce qui a changé dans cette version.</p>
 
-      <section v-if="user.isAdmin && currentPatchNotes.admin.length" class="patch-notes-section patch-notes-admin">
-        <h3>Fonctionnalités / Expérience Admin</h3>
-        <ul>
-          <li v-for="item in currentPatchNotes.admin" :key="`admin-${item}`">{{ item }}</li>
-        </ul>
-      </section>
+        <section v-if="currentPatchNotes.user.length" class="patch-notes-section">
+          <h3>Fonctionnalités / Expérience utilisateur</h3>
+          <ul>
+            <li v-for="item in currentPatchNotes.user" :key="`user-${item}`">{{ item }}</li>
+          </ul>
+        </section>
 
-      <section v-if="currentPatchNotes.technical.length" class="patch-notes-section">
-        <h3>Détails techniques</h3>
-        <ul>
-          <li v-for="item in currentPatchNotes.technical" :key="`technical-${item}`">{{ item }}</li>
-        </ul>
-      </section>
+        <section v-if="user.isAdmin && currentPatchNotes.admin.length" class="patch-notes-section patch-notes-admin">
+          <h3>Fonctionnalités / Expérience Admin</h3>
+          <ul>
+            <li v-for="item in currentPatchNotes.admin" :key="`admin-${item}`">{{ item }}</li>
+          </ul>
+        </section>
 
-      <button class="button button-primary button-block" type="button" @click="closePatchNotes">Continuer</button>
+        <section v-if="currentPatchNotes.technical.length" class="patch-notes-section">
+          <h3>Détails techniques</h3>
+          <ul>
+            <li v-for="item in currentPatchNotes.technical" :key="`technical-${item}`">{{ item }}</li>
+          </ul>
+        </section>
+      </div>
+
+      <footer class="patch-notes-footer">
+        <button class="button button-primary button-block" type="button" @click="closePatchNotes">Continuer</button>
+      </footer>
     </article>
   </div>
 </template>
