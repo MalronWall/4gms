@@ -2,9 +2,9 @@
 
 4GMs est une PWA mobile-first destinée aux Game Masters utilisant 4escape.
 
-Version actuelle : **1.0.6**
+Version actuelle : **1.0.5**
 
-## État de la v1.0.6
+## État de la v1.0.5
 
 La v1.0.6 ajoute un filtre rapide directement dans le planning :
 
@@ -728,7 +728,7 @@ Le conteneur :
 À chaque push sur `master` ou `main`, `.github/workflows/ci.yml` exécute les contrôles qualité puis, uniquement s'ils réussissent, construit le `Dockerfile` et publie automatiquement sur GHCR :
 
 ```text
-ghcr.io/<propriétaire-github>/<repository>:1.0.6
+ghcr.io/<propriétaire-github>/<repository>:1.0.5
 ghcr.io/<propriétaire-github>/<repository>:1.0
 ghcr.io/<propriétaire-github>/<repository>:1
 ghcr.io/<propriétaire-github>/<repository>:latest
@@ -752,7 +752,7 @@ Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la 
 Le fichier `PATCH_NOTES.md` à la racine est volontairement simple à modifier. Son en-tête doit toujours correspondre à la version de `package.json` :
 
 ```text
-# 4GMs v1.0.6
+# 4GMs v1.0.5
 
 Date : 13/08/2026
 
@@ -790,7 +790,7 @@ Réponse attendue :
 {
   "app": "4GMs",
   "status": "ok",
-  "version": "1.0.6"
+  "version": "1.0.5"
 }
 ```
 
