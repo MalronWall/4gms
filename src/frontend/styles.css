@@ -1840,6 +1840,10 @@ h3 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .view-choice-grid.view-choice-grid-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .field-checkbox-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2023,70 +2027,6 @@ h3 {
   margin: 0;
 }
 
-.patch-notes-card {
-  width: min(620px, calc(100vw - 24px));
-  max-width: calc(100vw - 24px);
-  max-height: min(88dvh, 760px);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
-
-.patch-notes-card > .modal-heading {
-  flex: 0 0 auto;
-  padding: 18px 18px 12px;
-}
-
-.patch-notes-scroll {
-  min-height: 0;
-  display: grid;
-  gap: 16px;
-  padding: 0 18px 18px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.patch-notes-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  flex: 0 0 auto;
-  padding: 12px 18px 18px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-raised);
-}
-
-.patch-notes-section {
-  display: grid;
-  gap: 8px;
-  padding: 13px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
-.patch-notes-section h3 {
-  margin: 0;
-  color: var(--text);
-}
-
-.patch-notes-section ul {
-  margin: 0;
-  padding-left: 20px;
-  color: var(--text-muted);
-}
-
-.patch-notes-section li + li {
-  margin-top: 7px;
-}
-
-.patch-notes-admin {
-  border-color: color-mix(in srgb, var(--warning) 34%, var(--border));
-  background: color-mix(in srgb, var(--warning-bg) 55%, var(--surface));
-}
 
 @media (min-width: 720px) {
   .day-cards-grid {
@@ -2485,9 +2425,8 @@ h3 {
 }
 
 .settings-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-bottom: 14px;
   padding: 4px;
@@ -2497,9 +2436,9 @@ h3 {
 }
 
 .settings-tabs button {
+  min-width: 0;
   min-height: 40px;
-  flex: 1 1 150px;
-  max-width: 250px;
+  width: 100%;
   padding: 8px 13px;
   border: 0;
   border-radius: 10px;
@@ -2517,6 +2456,12 @@ h3 {
 .settings-tabs button.active {
   background: var(--primary);
   color: var(--button-text);
+}
+
+@media (max-width: 760px) {
+  .settings-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .admin-tabs {

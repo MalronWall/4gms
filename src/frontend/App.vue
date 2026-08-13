@@ -6,7 +6,6 @@ import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrima
 import { getDefaultAppTab, type AppTab } from './navigation'
 import { readLastPlanningLocationId } from './planningStorage'
 import { applyPwaUpdate } from './pwa'
-import { currentPatchNotes, markCurrentPatchNotesSeen, shouldShowCurrentPatchNotes } from './patchNotes'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
 import SetupView from './views/SetupView.vue'
@@ -18,6 +17,9 @@ import SettingsView from './views/SettingsView.vue'
 import AdminView from './views/AdminView.vue'
 import FeedbackView from './views/FeedbackView.vue'
 
+declare const __APP_VERSION__: string
+declare const __APP_BUILD_TIMESTAMP__: string
+
 type AuthScreen = 'login' | 'register'
 const booting = ref(true)
 const needsSetup = ref(false)
@@ -25,10 +27,13 @@ const user = ref<User | null>(null)
 const authScreen = ref<AuthScreen>('login')
 const activeTab = ref<AppTab>(getDefaultAppTab())
 const updateAvailable = ref(false)
-const patchNotesOpen = ref(false)
 const brandTooltipOpen = ref(false)
-const patchNotesAfterUpdateKey = '4gms-patch-notes-after-update'
-const patchNotesShortDate = currentPatchNotes.date.replace(/^(\d{2}\/\d{2}\/)\d{2}(\d{2})$/, '$1$2')
+const appVersion = __APP_VERSION__
+const buildDateShort = new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: '2-digit',
+  year: '2-digit'
+}).format(new Date(__APP_BUILD_TIMESTAMP__))
 const adminFeedbackCount = ref(0)
 const alertModalOpen = ref(false)
 const alertLocations = ref<PlanningLocation[]>([])
@@ -93,40 +98,12 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
-// Open the current release note only after the PWA has actually reloaded into a new version.
-const maybeShowPatchNotesAfterUpdate = (authenticatedUser: User) => {
-  try {
-    if (window.sessionStorage.getItem(patchNotesAfterUpdateKey) !== '1') {
-      patchNotesOpen.value = false
-      return
-    }
-
-    window.sessionStorage.removeItem(patchNotesAfterUpdateKey)
-    patchNotesOpen.value = shouldShowCurrentPatchNotes(authenticatedUser.id)
-  } catch {
-    patchNotesOpen.value = false
-  }
-}
-
-// Close the release note and remember that this user has acknowledged the current version.
-const closePatchNotes = () => {
-  if (user.value) {
-    try {
-      markCurrentPatchNotesSeen(user.value.id)
-    } catch {
-      // Keep the dialog dismissible even when storage is unavailable.
-    }
-  }
-
-  patchNotesOpen.value = false
-}
 
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
-  maybeShowPatchNotesAfterUpdate(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
   startRealtimeUpdates()
@@ -191,7 +168,6 @@ const logout = async () => {
   } finally {
     stopRealtimeUpdates()
     user.value = null
-    patchNotesOpen.value = false
     brandTooltipOpen.value = false
     adminFeedbackCount.value = 0
     authScreen.value = 'login'
@@ -279,12 +255,6 @@ const showUpdatePrompt = () => {
 
 // Apply the ready update whenever the update dialog is dismissed, including outside-click and close-button paths.
 const requestPwaUpdate = () => {
-  try {
-    window.sessionStorage.setItem(patchNotesAfterUpdateKey, '1')
-  } catch {
-    // The update still proceeds when session storage is unavailable.
-  }
-
   updateAvailable.value = false
   applyPwaUpdate()
 }
@@ -385,8 +355,8 @@ onUnmounted(() => {
           <img class="brand-logo brand-logo-header brand-logo-dark" src="/logo.svg" alt="4GMs">
           <img class="brand-logo brand-logo-header brand-logo-light" src="/logo-light.svg" alt="4GMs">
           <span v-show="brandTooltipOpen" id="brand-version-tooltip" class="brand-version-tooltip" role="tooltip">
-            <strong>4GMs : v{{ currentPatchNotes.version }}</strong>
-            <span>Dernière mise à jour le {{ patchNotesShortDate }}</span>
+            <strong>4GMs : v{{ appVersion }}</strong>
+            <span>Dernière mise à jour le {{ buildDateShort }}</span>
             <span>~ Thibaut Tourte</span>
           </span>
         </button>
@@ -587,44 +557,4 @@ onUnmounted(() => {
     </article>
   </div>
 
-  <div v-if="patchNotesOpen && user" class="modal-overlay patch-notes-overlay" role="dialog" aria-modal="true" aria-labelledby="patch-notes-title">
-    <article class="modal-card patch-notes-card">
-      <div class="modal-heading">
-        <div>
-          <p class="eyebrow">4GMs v{{ currentPatchNotes.version }}</p>
-          <h2 id="patch-notes-title">Mise à jour effectuée</h2>
-        </div>
-        <button class="icon-button" type="button" aria-label="Fermer" @click="closePatchNotes"><X :size="20" /></button>
-      </div>
-
-      <div class="patch-notes-scroll">
-        <p class="muted compact">Voici ce qui a changé dans cette version.</p>
-
-        <section v-if="currentPatchNotes.user.length" class="patch-notes-section">
-          <h3>Fonctionnalités / Expérience utilisateur</h3>
-          <ul>
-            <li v-for="item in currentPatchNotes.user" :key="`user-${item}`">{{ item }}</li>
-          </ul>
-        </section>
-
-        <section v-if="user.isAdmin && currentPatchNotes.admin.length" class="patch-notes-section patch-notes-admin">
-          <h3>Fonctionnalités / Expérience Admin</h3>
-          <ul>
-            <li v-for="item in currentPatchNotes.admin" :key="`admin-${item}`">{{ item }}</li>
-          </ul>
-        </section>
-
-        <section v-if="currentPatchNotes.technical.length" class="patch-notes-section">
-          <h3>Détails techniques</h3>
-          <ul>
-            <li v-for="item in currentPatchNotes.technical" :key="`technical-${item}`">{{ item }}</li>
-          </ul>
-        </section>
-      </div>
-
-      <footer class="patch-notes-footer">
-        <button class="button button-primary button-block" type="button" @click="closePatchNotes">Continuer</button>
-      </footer>
-    </article>
-  </div>
 </template>

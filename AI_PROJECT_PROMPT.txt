@@ -61,11 +61,9 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 À chaque modification significative :
 - adapte ou ajoute les tests concernés ;
 - mets à jour le README si le comportement, l'architecture, la maintenance ou l'usage a changé ;
-- mets à jour `PATCH_NOTES.md` lorsque la modification doit apparaître dans les notes de version ;
 - mets à jour ce fichier `AI_PROJECT_PROMPT.txt` si une information durable utile à une future IA change.
 
 Avant livraison, exécute autant que possible :
-- validation du patch note ;
 - typecheck frontend + backend ;
 - tests ;
 - build.
@@ -73,48 +71,29 @@ Avant livraison, exécute autant que possible :
 Ne prétends jamais qu'une vérification est passée si elle n'a pas réellement été exécutée.
 
 ============================================================
-3. VERSION ET PATCH NOTES
+3. VERSION ET MISES À JOUR PWA
 ============================================================
 
 La version doit être dupliquée au strict minimum.
 
 Sources normales :
-- `package.json` : source de version de l'application ;
-- `package-lock.json` : synchronisé par npm ;
-- en-tête de `PATCH_NOTES.md` : version lisible de la release.
+- `package.json` : unique source de version maintenue manuellement ;
+- `package-lock.json` : synchronisé par npm.
 
-Le backend lit la version depuis `package.json` et le build injecte cette version dans le Service Worker.
-
-`PATCH_NOTES.md` est à la racine du projet et doit toujours contenir les trois rubriques suivantes, même si l'une d'elles est vide :
-- `## Fonctionnalités / Expérience utilisateur`
-- `## Fonctionnalités / Expérience Admin`
-- `## Détails techniques`
-
-Règles d'écriture :
-- Utilisateur : langage compréhensible, sans jargon technique.
-- Admin : uniquement les nouveautés utiles à un administrateur, sans jargon technique.
-- Technique : détails destinés au développement / diagnostic.
-- La partie Admin n'est affichée qu'aux administrateurs.
-
-Une vérification automatique contrôle la cohérence du patch note. Ne la contourne pas.
-
-Le patch note affiché dans l'application :
-- ne doit apparaître qu'après le rechargement effectif provoqué par une mise à jour PWA ;
-- ne doit pas apparaître simplement parce qu'un utilisateur se connecte ;
-- ne doit être affiché qu'une fois par utilisateur et par version sur un appareil ;
-- doit rester entièrement contenu dans la largeur de l'écran ;
-- possède une zone centrale scrollable et un footer avec bouton toujours visible.
+Le backend lit la version depuis `package.json`. Le build Vite réutilise cette même version pour le frontend et l'injecte dans le Service Worker. Ne crée pas de fichier de patch notes, de validation de patch notes ni de logique d'affichage de notes de version.
 
 Quand une mise à jour PWA est prête :
 - afficher la modale de mise à jour ;
 - le bouton principal est nommé « Actualiser » ;
 - fermer cette modale, cliquer hors de la modale, utiliser Échap ou cliquer sur « Actualiser » doit dans tous les cas lancer l'actualisation ;
-- le patch note est ensuite proposé après le rechargement effectif.
+- aucune modale de patch note ne doit être affichée après le rechargement.
 
 Le clic sur le logo 4GMs en haut à gauche affiche :
 `4GMs : vX.X.X`
 `Dernière mise à jour le dd/mm/yy`
 `~ Thibaut Tourte`
+
+La date de dernière mise à jour affichée dans ce tooltip correspond à la date du build injectée par Vite, pas à un fichier de release séparé.
 
 ============================================================
 4. 4ESCAPE — RÈGLES IMPORTANTES
@@ -143,12 +122,14 @@ Identité GM :
 5. PLANNING — SUBTILITÉS MÉTIER IMPORTANTES
 ============================================================
 
-Vues disponibles :
+Vues disponibles, dans cet ordre :
+- Timeline
 - Cartes
 - Tableau
-- Timeline
 
 Le choix de vue est mémorisé pour l'utilisateur.
+- La vue Tableau n'est proposée que sur un viewport d'au moins 980 px, dans Planning comme dans Paramètres.
+- Si Tableau était mémorisé et que le viewport passe sous 980 px, sélectionner et persister automatiquement Timeline.
 
 Filtre actuel :
 - « Parties réservées » est un bouton On/Off mémorisé dans les préférences ;
@@ -167,11 +148,16 @@ Ordre général des contrôles du planning :
 
 Si une disposition desktop devient trop serrée ou visuellement mauvaise à un breakpoint intermédiaire, basculer sur l'organisation mobile plutôt que d'écraser les éléments.
 
-Champs optionnels du planning :
-- téléphone client ;
-- email client ;
-- icônes associées ;
-- commentaire.
+Paramètres :
+- les quatre boutons de `.settings-tabs` sont sur une seule ligne quand l'espace le permet ;
+- dès que quatre boutons ne tiennent plus proprement, afficher directement deux boutons par ligne, jamais une disposition 3 + 1.
+
+Champs du planning :
+- date, heure de début et salle sont toujours affichées ;
+- ordre des cases dans Paramètres : État de la réservation, Nom de la réservation, Paiement, Nombre de joueurs, Téléphone de la réservation, Icônes associées, Commentaire, Adresse mail de la réservation, Heure de fin ;
+- pour un nouveau compte, cocher par défaut : état, nom de réservation, paiement, nombre de joueurs, téléphone, icônes et commentaire ;
+- pour un nouveau compte, laisser décochés par défaut : email et heure de fin ;
+- le lien vers le planning 4escape est une fonctionnalité implicite : ne jamais exposer de case `Lien vers le planning`, ne pas stocker de préférence `bookingLink`, et rendre le lien de salle disponible automatiquement.
 
 Icônes associées :
 - reprendre la même logique Cloudinary que celle utilisée dans les Stats ;
@@ -360,6 +346,9 @@ Retours :
 10. STATS
 ============================================================
 
+- Dans les listes de parties, trier du plus récent au plus ancien : les anciennes parties du mois restent en bas.
+- En vue Jour par jour, seule la journée la plus récente, placée tout en haut, est ouverte par défaut ; les autres sont repliées et l'utilisateur peut ensuite modifier leur état.
+- À l'intérieur d'une journée ou d'une salle, trier également les sessions de la plus récente à la plus ancienne.
 - Les réservations historiques/futures sont mises en cache conformément aux services existants.
 - Les icônes/images Cloudinary associées à la réservation sont affichées lorsque disponibles.
 - Les icônes images ont un fond rond clair afin de rester visibles.

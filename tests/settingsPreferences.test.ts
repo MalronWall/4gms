@@ -29,7 +29,13 @@ describe('user planning preferences', () => {
       const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
       const secondLocationId = insertLocation(database, { label: 'Second', baseUrl: 'https://second.4escape.io' })
 
-      expect(getUserPlanningPreferences(database, userId)).toMatchObject({ view: 'cards', dayStartHour: 6, reservedOnly: false })
+      expect(getUserPlanningPreferences(database, userId)).toEqual({
+        view: 'cards',
+        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments'],
+        dayStartHour: 6,
+        reservedOnly: false,
+        locationOrder: []
+      })
       expect(getUserPrimaryColor(database, userId)).toBe('red')
       expect(getUserThemeBackground(database, userId)).toBe('dark')
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
@@ -40,7 +46,7 @@ describe('user planning preferences', () => {
       })
       setUserPlanningPreferences(database, userId, {
         view: 'timeline',
-        fields: ['status', 'phone', 'email', 'icons', 'comments', 'bookingLink'],
+        fields: ['status', 'phone', 'email', 'icons', 'comments'],
         dayStartHour: 0,
         reservedOnly: true
       })
@@ -55,7 +61,7 @@ describe('user planning preferences', () => {
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'timeline',
-        fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'icons', 'comments', 'bookingLink'],
+        fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'icons', 'comments'],
         dayStartHour: 0,
         reservedOnly: true,
         locationOrder: [secondLocationId, locationId]

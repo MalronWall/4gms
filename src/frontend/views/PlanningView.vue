@@ -5,7 +5,7 @@ import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
-import { PLANNING_VIEW_OPTIONS } from '../planningPreferences'
+import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
@@ -43,9 +43,10 @@ const credentialPassword = ref('')
 const savePersonalCredentials = ref(false)
 const error = ref('')
 const viewMode = ref<PlanningViewMode>('cards')
-const visibleFields = ref<PlanningField[]>(['date', 'start', 'room', 'status', 'players', 'customer', 'payment', 'bookingLink'])
+const visibleFields = ref<PlanningField[]>([...DEFAULT_PLANNING_FIELDS])
 const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
+const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
 const availabilityModalOpen = ref(false)
 const availabilityDate = ref(getSecondUpcomingMonday())
 const availabilityLoading = ref(false)
@@ -83,6 +84,7 @@ const planningMemory = new Map<number, PlanningMemoryEntry>()
 
 const selectedLocation = computed(() => locations.value.find(location => location.id === selectedLocationId.value) ?? null)
 const visibleFieldSet = computed(() => new Set(visibleFields.value))
+const availablePlanningViews = computed(() => PLANNING_VIEW_OPTIONS.filter(view => view.value !== 'table' || tableViewAvailable.value))
 
 const locationGridClass = computed(() => {
   const count = locations.value.length + (props.isAdmin ? 0 : 1)
@@ -141,9 +143,9 @@ const orderedVisibleFields = computed<PlanningField[]>(() => {
   return [...standardFields, ...trailingFields]
 })
 
-const tableFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'bookingLink', 'comments'].includes(field)))
+const tableFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'comments'].includes(field)))
 
-const cardDetailFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'bookingLink', 'comments'].includes(field)))
+const cardDetailFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'comments'].includes(field)))
 
 // Persist the active 4escape platform locally without storing sensitive information.
 const rememberSelectedLocation = (locationId: number) => {
@@ -277,10 +279,15 @@ const loadInitialData = async () => {
     ])
     locations.value = locationsResponse.locations
     planningSyncSchedule.value = { ...locationsResponse.planningSyncSchedule }
-    viewMode.value = settingsResponse.planning.view
+    const savedView = settingsResponse.planning.view
+    viewMode.value = getResponsivePlanningView(savedView, window.innerWidth)
     visibleFields.value = [...settingsResponse.planning.fields]
     dayStartHour.value = settingsResponse.planning.dayStartHour
     reservedOnly.value = settingsResponse.planning.reservedOnly
+
+    if (viewMode.value !== savedView) {
+      await changeView(viewMode.value)
+    }
 
     const rememberedId = readRememberedLocationId()
     const requestedLocation = Number.isInteger(requestedLocationId)
@@ -562,12 +569,13 @@ const refreshPlanning = async () => {
 
 // Persist a quick view change while preserving all other planning preferences.
 const changeView = async (mode: PlanningViewMode) => {
-  viewMode.value = mode
+  const responsiveMode = getResponsivePlanningView(mode, window.innerWidth)
+  viewMode.value = responsiveMode
 
   try {
     await apiRequest('/api/settings/planning', {
       method: 'PUT',
-      body: JSON.stringify({ view: mode, fields: visibleFields.value, dayStartHour: dayStartHour.value, reservedOnly: reservedOnly.value })
+      body: JSON.stringify({ view: responsiveMode, fields: visibleFields.value, dayStartHour: dayStartHour.value, reservedOnly: reservedOnly.value })
     })
   } catch {
     // Keep the local choice responsive even if persistence temporarily fails.
@@ -1210,7 +1218,6 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'icons': return ''
     case 'comments': return item.isBooked ? item.observations || '' : ''
     case 'payment': return formatPayment(item)
-    case 'bookingLink': return item.bookingId ? 'Ouvrir' : '—'
   }
 }
 
@@ -1228,7 +1235,6 @@ const getFieldLabel = (field: PlanningField) => ({
   icons: 'Icônes associées',
   comments: 'Commentaire',
   payment: 'Paiement',
-  bookingLink: 'Réservation',
   reference: 'Référence',
   source: 'Origine'
 }[field])
@@ -1273,10 +1279,15 @@ const handlePlanningPreferencesChanged = (event: Event) => {
   }
 
   const dayBoundaryChanged = dayStartHour.value !== detail.dayStartHour
-  viewMode.value = detail.view
+  const responsiveView = getResponsivePlanningView(detail.view, window.innerWidth)
+  viewMode.value = responsiveView
   visibleFields.value = [...detail.fields]
   dayStartHour.value = detail.dayStartHour
   reservedOnly.value = detail.reservedOnly
+
+  if (responsiveView !== detail.view) {
+    void changeView(responsiveView)
+  }
 
   if (dayBoundaryChanged) {
     openDefaultPlanningDay()
@@ -1345,6 +1356,18 @@ const handleAffiliationChanged = (event: Event) => {
   }
 }
 
+// Keep the dense table view unavailable on tablet/mobile and immediately fall back to Timeline when needed.
+const handlePlanningViewportResize = () => {
+  const available = isPlanningTableViewAvailable(window.innerWidth)
+
+  if (available === tableViewAvailable.value) return
+  tableViewAvailable.value = available
+
+  if (!available && viewMode.value === 'table') {
+    void changeView('timeline')
+  }
+}
+
 // Drop every cached planning and identity value when Admin switches the effective authenticated user.
 const handleUserContextChanged = async () => {
   planningMemory.clear()
@@ -1391,6 +1414,7 @@ onMounted(async () => {
   cacheRefreshTimer = window.setInterval(refreshVisibleCache, 30_000)
   document.addEventListener('visibilitychange', refreshVisibleCache)
   document.addEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)
+  window.addEventListener('resize', handlePlanningViewportResize)
   window.addEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.addEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
@@ -1409,6 +1433,7 @@ onUnmounted(() => {
 
   document.removeEventListener('visibilitychange', refreshVisibleCache)
   document.removeEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)
+  window.removeEventListener('resize', handlePlanningViewportResize)
   window.removeEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.removeEventListener('4gms-location-selected', handleSharedLocationSelected)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
@@ -1568,7 +1593,7 @@ onUnmounted(() => {
             <div class="planning-view-sync">
               <div class="view-switcher" aria-label="Vue du planning">
                 <button
-                  v-for="view in PLANNING_VIEW_OPTIONS"
+                  v-for="view in availablePlanningViews"
                   :key="view.value"
                   type="button"
                   :class="{ active: viewMode === view.value }"
@@ -1655,7 +1680,6 @@ onUnmounted(() => {
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
                     <a
-                      v-if="visibleFieldSet.has('bookingLink')"
                       class="booking-link"
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"
@@ -1663,7 +1687,6 @@ onUnmounted(() => {
                       rel="noopener noreferrer"
                       @click="handleBookingClick(item, $event)"
                     >{{ item.roomName }}</a>
-                    <span v-else>{{ item.roomName }}</span>
                   </div>
                   <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
                     {{ formatReservationStatus(item) }}
@@ -1729,7 +1752,7 @@ onUnmounted(() => {
                       <td v-for="field in tableFields" :key="field">
                         <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
                         <a
-                          v-else-if="field === 'room' && visibleFieldSet.has('bookingLink')"
+                          v-else-if="field === 'room'"
                           class="booking-link"
                           :href="getBookingUrl(item)"
                           :title="getBookingTitle()"
@@ -1780,7 +1803,7 @@ onUnmounted(() => {
                 <div class="timeline-content">
                   <div class="timeline-main">
                     <a
-                      v-if="visibleFieldSet.has('room') && visibleFieldSet.has('bookingLink')"
+                      v-if="visibleFieldSet.has('room')"
                       class="booking-link"
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"

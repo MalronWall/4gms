@@ -58,6 +58,7 @@ const compensationDraft = ref<CompensationResponse | null>(null)
 const compensationModalOpen = ref(false)
 const savingCompensation = ref(false)
 const bulkRoomRate = ref(20)
+const openStatsDayKeys = ref<Set<string>>(new Set())
 
 const selectedLocation = computed(() => locations.value.find(location => location.id === selectedLocationId.value) ?? null)
 
@@ -101,7 +102,11 @@ const roomStats = computed(() => {
   }
 
   return [...groups.entries()]
-    .map(([roomName, sessions]) => ({ roomName, sessions, count: sessions.length }))
+    .map(([roomName, sessions]) => ({
+      roomName,
+      sessions: [...sessions].sort((a, b) => b.start.localeCompare(a.start)),
+      count: sessions.length
+    }))
     .sort((a, b) => b.count - a.count || a.roomName.localeCompare(b.roomName, 'fr'))
 })
 
@@ -116,10 +121,10 @@ const dayStats = computed(() => {
   }
 
   return [...groups.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => right.localeCompare(left))
     .map(([date, sessions]) => ({
       date,
-      sessions: [...sessions].sort((a, b) => a.start.localeCompare(b.start))
+      sessions: [...sessions].sort((a, b) => b.start.localeCompare(a.start))
     }))
 })
 
@@ -144,8 +149,28 @@ const loadCompensation = async () => {
   }
 }
 
+// Open only the most recent Stats day by default while letting the user change details state afterwards.
+const resetOpenStatsDay = () => {
+  const latestDay = dayStats.value[0]
+  openStatsDayKeys.value = new Set(latestDay ? [latestDay.date] : [])
+}
+
+// Keep the native details state in Vue so background cache refreshes do not reopen every day.
+const handleStatsDayToggle = (date: string, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  const next = new Set(openStatsDayKeys.value)
+
+  if (details.open) {
+    next.add(date)
+  } else {
+    next.delete(date)
+  }
+
+  openStatsDayKeys.value = next
+}
+
 // Load Stats from SQLite immediately; a missing month backfill is started asynchronously by the backend.
-const loadStats = async (showLoader = true) => {
+const loadStats = async (showLoader = true, resetOpenDay = false) => {
   if (!selectedLocationId.value || !selectedLocation.value?.verifiedAt) {
     return
   }
@@ -162,6 +187,10 @@ const loadStats = async (showLoader = true) => {
     historyReady.value = response.historyReady
     syncPending.value = response.syncPending
     lastSyncAt.value = response.lastSyncAt
+
+    const visibleDays = new Set(dayStats.value.map(day => day.date))
+    const hasOpenVisibleDay = [...openStatsDayKeys.value].some(day => visibleDays.has(day))
+    if (resetOpenDay || !hasOpenVisibleDay) resetOpenStatsDay()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les statistiques')
   } finally {
@@ -195,13 +224,13 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
     return
   }
 
-  await loadStats()
+  await loadStats(true, true)
 }
 
 // Select one of the current/M-1/M-2 months and immediately display whatever is already cached.
 const changeMonth = async (monthKey: string) => {
   selectedMonth.value = monthKey
-  await loadStats()
+  await loadStats(true, true)
 }
 
 // Force a Stats refresh for the selected month when the signed-in user is an administrator.
@@ -397,6 +426,7 @@ const handleUserContextChanged = () => {
   compensation.value = null
   lastSyncAt.value = null
   bookingAccessMessage.value = ''
+  openStatsDayKeys.value = new Set()
   void loadInitialData()
 }
 
@@ -566,7 +596,13 @@ onUnmounted(() => {
         </div>
 
         <div v-else-if="items.length" class="stats-day-list">
-          <details v-for="day in dayStats" :key="day.date" class="planning-day-details" open>
+          <details
+            v-for="day in dayStats"
+            :key="day.date"
+            class="planning-day-details"
+            :open="openStatsDayKeys.has(day.date)"
+            @toggle="handleStatsDayToggle(day.date, $event)"
+          >
             <summary class="planning-day-summary">
               <strong>{{ formatDay(day.date) }}</strong>
               <span>{{ day.sessions.length }} partie{{ day.sessions.length > 1 ? 's' : '' }}</span>

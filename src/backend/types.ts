@@ -113,7 +113,6 @@ export type PlanningField =
   | 'icons'
   | 'comments'
   | 'payment'
-  | 'bookingLink'
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'

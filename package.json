@@ -1,13 +1,13 @@
 {
   "name": "4gms",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "npm run check && node scripts/dev.mjs",
+    "dev": "npm run check && concurrently -k -n backend,frontend \"npm:dev:backend\" \"npm:dev:frontend\"",
     "dev:backend": "tsx watch src/backend/server.ts",
     "dev:frontend": "vite --config vite.config.ts",
     "typecheck": "vue-tsc --noEmit -p tsconfig.frontend.json && tsc --noEmit -p tsconfig.backend.json",
@@ -15,9 +15,8 @@
     "build": "npm run build:frontend && npm run build:backend",
     "build:frontend": "vite build --config vite.config.ts",
     "build:backend": "tsc -p tsconfig.backend.json",
-    "check": "npm run patch-notes:check && npm run typecheck && npm run test && npm run build",
-    "start": "node dist/backend/server.js",
-    "patch-notes:check": "node scripts/check-patch-notes.mjs"
+    "check": "npm run typecheck && npm run test && npm run build",
+    "start": "node dist/backend/server.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.0",

@@ -1,10 +1,17 @@
 import type { PlanningField, PlanningViewMode } from './types'
 
+export const PLANNING_TABLE_MIN_WIDTH = 980
+
 export const PLANNING_VIEW_OPTIONS: Array<{
   value: PlanningViewMode
   label: string
   description: string
 }> = [
+  {
+    value: 'timeline',
+    label: 'Timeline',
+    description: 'Une ligne chronologique compacte par journée avec les infos essentielles.'
+  },
   {
     value: 'cards',
     label: 'Cartes',
@@ -14,11 +21,6 @@ export const PLANNING_VIEW_OPTIONS: Array<{
     value: 'table',
     label: 'Tableau',
     description: 'Une vue dense avec colonnes, pratique pour comparer rapidement.'
-  },
-  {
-    value: 'timeline',
-    label: 'Timeline',
-    description: 'Une ligne chronologique compacte par journée avec les infos essentielles.'
   }
 ]
 
@@ -26,16 +28,15 @@ export const PLANNING_FIELD_OPTIONS: Array<{
   value: PlanningField
   label: string
 }> = [
-  { value: 'end', label: 'Heure de fin' },
-  { value: 'status', label: 'État de réservation' },
-  { value: 'players', label: 'Nombre de joueurs' },
+  { value: 'status', label: 'État de la réservation' },
   { value: 'customer', label: 'Nom de la réservation' },
-  { value: 'phone', label: 'Téléphone de la réservation' },
-  { value: 'email', label: 'Adresse mail de la réservation' },
   { value: 'payment', label: 'Paiement' },
-  { value: 'bookingLink', label: 'Lien vers le planning' },
+  { value: 'players', label: 'Nombre de joueurs' },
+  { value: 'phone', label: 'Téléphone de la réservation' },
   { value: 'icons', label: 'Icônes associées' },
-  { value: 'comments', label: 'Commentaire' }
+  { value: 'comments', label: 'Commentaire' },
+  { value: 'email', label: 'Adresse mail de la réservation' },
+  { value: 'end', label: 'Heure de fin' }
 ]
 
 export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
@@ -43,8 +44,18 @@ export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'start',
   'room',
   'status',
-  'players',
   'customer',
   'payment',
-  'bookingLink'
+  'players',
+  'phone',
+  'icons',
+  'comments'
 ]
+
+// Keep the table layout restricted to viewports where all columns remain usable.
+export const isPlanningTableViewAvailable = (viewportWidth: number) => viewportWidth >= PLANNING_TABLE_MIN_WIDTH
+
+// Fall back to Timeline when a saved table preference is opened on a smaller screen.
+export const getResponsivePlanningView = (view: PlanningViewMode, viewportWidth: number): PlanningViewMode => (
+  view === 'table' && !isPlanningTableViewAvailable(viewportWidth) ? 'timeline' : view
+)

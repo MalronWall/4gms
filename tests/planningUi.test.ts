@@ -67,7 +67,7 @@ describe('planning UI structure', () => {
 
     expect(preferences).not.toContain("value: 'teams'")
     expect(preferences).not.toContain("value: 'remainingDue'")
-    expect(preferences).toContain("value: 'bookingLink'")
+    expect(preferences).not.toContain("value: 'bookingLink'")
     expect(preferences).toContain("value: 'payment', label: 'Paiement'")
   })
 
@@ -145,10 +145,13 @@ describe('planning UI structure', () => {
     expect(passwordSource).toContain('Eye')
   })
 
-  it('keeps booking links visible by default', () => {
+  it('keeps planning links implicit instead of exposing a display checkbox', () => {
+    const planning = readFrontendFile('src/frontend/views/PlanningView.vue')
     const preferences = readFrontendFile('src/frontend/planningPreferences.ts')
 
-    expect(preferences).toContain("'bookingLink'")
+    expect(preferences).not.toContain('bookingLink')
+    expect(planning).not.toContain('bookingLink')
+    expect(planning).toContain("v-else-if=\"field === 'room'\"")
   })
 })
 

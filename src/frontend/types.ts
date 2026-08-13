@@ -127,7 +127,6 @@ export type PlanningField =
   | 'icons'
   | 'comments'
   | 'payment'
-  | 'bookingLink'
 
 export interface UserPlanningPreferences {
   view: PlanningViewMode

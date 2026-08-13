@@ -11,6 +11,7 @@ const frontendOutDir = fileURLToPath(new URL('./dist/frontend', import.meta.url)
 const packageMetadata = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 ) as PackageMetadata
+const buildTimestamp = new Date().toISOString()
 
 // Inject the package version into the built service worker without duplicating it in source files.
 const serviceWorkerVersionPlugin = () => ({
@@ -32,6 +33,10 @@ const serviceWorkerVersionPlugin = () => ({
 export default defineConfig({
   root: fileURLToPath(new URL('./src/frontend', import.meta.url)),
   plugins: [vue(), serviceWorkerVersionPlugin()],
+  define: {
+    __APP_VERSION__: JSON.stringify(packageMetadata.version),
+    __APP_BUILD_TIMESTAMP__: JSON.stringify(buildTimestamp)
+  },
   publicDir: fileURLToPath(new URL('./public', import.meta.url)),
   build: {
     outDir: frontendOutDir,

@@ -6,18 +6,28 @@ La version applicative est lue automatiquement depuis `package.json`.
 
 ## État de la version courante
 
-La version courante enrichit les commandes du planning et fiabilise les messages d'erreur :
+La version courante affine l'affichage du planning, les réglages par défaut et les Stats :
 
-- le filtre `Parties réservées` est maintenant mémorisé pour chaque compte, comme le choix `Cartes / Tableau / Timeline`
+- les vues sont proposées dans l'ordre `Timeline`, `Cartes`, `Tableau`
+- `Tableau` n'est disponible qu'à partir de 980 px ; si cette vue était mémorisée et que l'écran devient plus petit, 4GMs repasse automatiquement sur `Timeline`
+- les nouveaux comptes affichent par défaut l'état, le nom de réservation, le paiement, le nombre de joueurs, le téléphone, les icônes associées et le commentaire ; l'email et l'heure de fin restent désactivés par défaut
+- le lien vers le planning 4escape devient implicite et n'apparaît plus comme une case à cocher
+- les Stats sont triées des parties les plus récentes vers les plus anciennes et seule la journée la plus récente est ouverte au chargement
+- les quatre onglets de Paramètres restent sur une ligne lorsque l'espace le permet, sinon ils passent directement à une grille de deux boutons par ligne
+
+## État de la v1.0.6
+
+La v1.0.6 enrichit les commandes du planning et fiabilise les messages d'erreur :
+
+- le filtre `Parties réservées` est maintenant mémorisé pour chaque compte, comme le choix de vue
 - l'en-tête du planning est réorganisé selon la largeur disponible : établissements en premier, identité GM et créneaux attribués, puis type de vue, dernière mise à jour et filtres ; les tablettes basculent vers la disposition mobile dès que la ligne devient trop dense
 - une nouvelle ligne `Actions` propose `Disponibilités` ; cette action utilise exclusivement les identifiants personnels 4escape enregistrés par l'utilisateur et reste grisée avec une aide explicite tant qu'ils ne sont pas disponibles
-- la modale `Disponibilités` s'ouvre par défaut sur le lundi suivant le prochain lundi, ouvre le picker natif au clic sur toute la zone des champs date/heure, mémorise les derniers horaires/tâche/type choisis et permet de créer, modifier ou supprimer le créneau du GM actuellement sélectionné dans 4GMs
+- la modale `Disponibilités` s'ouvre par défaut sur le lundi suivant le prochain lundi, mémorise les derniers horaires/tâche/type choisis et permet de créer, modifier ou supprimer le créneau du GM actuellement sélectionné dans 4GMs
 - les erreurs provenant des appels à 4GMs sont normalisées en français et affichent systématiquement leur code HTTP ; les erreurs réseau comme `Failed to fetch` deviennent notamment un message de connexion compréhensible
-- `Admin > Personnalisation > Synchronisation automatique` affiche désormais Plannings, Stats, Game Masters et Tâches/types de disponibilité à la suite, avec le même éditeur flexible de fréquence pour chaque actualisation
+- `Admin > Personnalisation > Synchronisation automatique` affiche Plannings, Stats, Game Masters et Tâches/types de disponibilité à la suite, avec le même éditeur flexible de fréquence pour chaque actualisation
 - `Admin > Personnalisation > Notifications > Changement de statut d'une réservation` accepte la variable `{nb_joueurs}`
-- `Voir en tant que` recharge désormais immédiatement le planning, l'identité 4escape, les paramètres et les Stats du compte simulé ; `Revenir Admin` recharge de la même façon le contexte administrateur précédent
-- les tests utilisent un rendu terminal compact : plus de rafale de fichiers `queued`, diffs volumineux tronqués et piles `node_modules` masquées lorsque ce n'est pas utile
-- le numéro de version est centralisé : `package.json` pilote le backend et le Service Worker, tandis que `PATCH_NOTES.md` reste la seconde source lisible de la release
+- `Voir en tant que` recharge immédiatement le planning, l'identité 4escape, les paramètres et les Stats du compte simulé ; `Revenir Admin` recharge de la même façon le contexte administrateur précédent
+- les tests utilisent un rendu terminal compact et le numéro de version est centralisé au minimum de fichiers
 
 ## État de la v1.0.5
 
@@ -37,10 +47,6 @@ La v1.0.5 enrichit les informations affichables dans le planning et ajoute le fi
 La v1.0.4 rend les mises à jour plus lisibles pour les utilisateurs et plus difficiles à publier sans documentation :
 
 - un clic sur le logo 4GMs du header affiche la version installée, la date de dernière mise à jour et la signature du développeur
-- après le passage à une nouvelle version, une modale de patch note résume les changements ; la partie Admin n'est affichée qu'aux administrateurs lorsqu'elle existe
-- `PATCH_NOTES.md`, à la racine du projet, devient la source facilement éditable du résumé de version affiché dans l'application
-- le patch note contient la version et la date de livraison, puis jusqu'à trois sections : expérience utilisateur, expérience Admin et détails techniques
-- `npm run check`, la CI et le hook Git local peuvent refuser une version lorsque le patch note ne correspond pas à `package.json` ou n'a pas évolué avec le changement de version
 
 ## État de la v1.0.3
 
@@ -253,8 +259,6 @@ npm run dev
 
 Si une vérification échoue, le serveur de développement ne démarre pas.
 
-`npm run dev` supervise le frontend et le backend. Un `Ctrl+C` arrête proprement Fastify, les tâches planifiées et SQLite, puis coupe Vite. Si un watcher refuse de s'arrêter, une seconde pression sur `Ctrl+C` force la fermeture de tout l'arbre de processus afin de ne laisser aucun backend ou watcher actif en arrière-plan. Sous Windows, les sous-processus npm sont lancés explicitement via `cmd.exe /d /s /c` afin de rester compatibles avec Node.js 24+ et d'éviter les erreurs `spawn EINVAL` liées au lancement direct de `npm.cmd`.
-
 Interface :
 
 ```text
@@ -346,7 +350,7 @@ Les credentials 4escape administrateur utilisés pour la synchronisation globale
 
 Chaque utilisateur doit également vérifier une première fois son affiliation avec son propre compte 4escape avant de consulter le planning d’une plateforme. Ces identifiants personnels ne sont **pas conservés par défaut**. Si l’utilisateur coche explicitement `Sauvegarder mes identifiants`, ils sont chiffrés en AES-256-GCM et restent récupérables par le backend uniquement pour les actions lancées par cet utilisateur, par exemple reconnecter son navigateur à 4escape et ouvrir le planning à la date d’une réservation. Comme ils doivent pouvoir être déchiffrés pour reconnecter 4escape, ils ne peuvent pas être hashés.
 
-Lorsque `Lien vers le planning` est activé, 4GMs utilise les identifiants personnels enregistrés par l’utilisateur pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`. Comme 4escape range les sessions de `00:00` à `05:59` dans le planning de la veille, cette date est automatiquement reculée d’un jour pour ces sessions, aussi bien depuis Plannings que depuis Stats. Aucun helper navigateur et aucun clic automatique sur un événement 4escape ne sont utilisés.
+Lorsqu'un utilisateur ouvre un lien de salle vers le planning 4escape, 4GMs utilise les identifiants personnels enregistrés pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`. Comme 4escape range les sessions de `00:00` à `05:59` dans le planning de la veille, cette date est automatiquement reculée d’un jour pour ces sessions, aussi bien depuis Plannings que depuis Stats. Aucun helper navigateur et aucun clic automatique sur un événement 4escape ne sont utilisés.
 
 La clé de chiffrement est soit fournie via `APP_ENCRYPTION_KEY`, soit générée dans :
 
@@ -456,42 +460,27 @@ Une actualisation manuelle du Planning reste disponible pour l'administrateur in
 
 ## Vues du planning
 
-Trois vues sont disponibles :
+Trois vues existent, dans cet ordre :
 
-- `Cartes` : lecture détaillée mobile-first
-- `Tableau` : comparaison dense, avec défilement horizontal si nécessaire
 - `Timeline` : lecture chronologique compacte par journée
+- `Cartes` : lecture détaillée mobile-first
+- `Tableau` : comparaison dense réservée aux écrans d'au moins 980 px
 
-Les trois boutons sont également disponibles directement dans l'en-tête du planning.
+Le choix est persisté pour le compte. Si `Tableau` était la dernière vue choisie et que l'utilisateur ouvre 4GMs sur un écran inférieur à 980 px, ou réduit ensuite la fenêtre sous ce seuil, 4GMs sélectionne et mémorise automatiquement `Timeline`. Le bouton `Parties réservées` est lui aussi persisté.
 
-Le choix est persisté pour le compte. Le bouton `Parties réservées` est lui aussi persisté : un utilisateur retrouve donc son filtre actif ou inactif à sa prochaine ouverture.
+La date, l'heure de début et la salle sont toujours affichées. Les cases configurables sont proposées dans cet ordre :
 
-Les champs configurables sont :
+- état de la réservation — activé par défaut
+- nom de la réservation — activé par défaut
+- paiement — activé par défaut
+- nombre de joueurs — activé par défaut
+- téléphone de la réservation — activé par défaut, avec appel direct via `tel:` lorsqu'il est disponible
+- icônes associées — activé par défaut
+- commentaire — activé par défaut
+- adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
+- heure de fin — désactivée par défaut
 
-- date
-- heure de début
-- heure de fin
-- salle
-- état de réservation
-- joueurs
-- nom de réservation
-- téléphone de la réservation, avec appel direct via `tel:` lorsqu'il est disponible
-- adresse mail de la réservation, avec ouverture directe via `mailto:` lorsqu'elle est disponible
-- paiement (`payé/total`)
-- lien vers le planning 4escape
-- icônes associées
-- commentaire
-
-Par défaut :
-
-- date
-- heure de début
-- salle
-- état
-- joueurs
-- réservation
-- paiement
-- lien vers le planning 4escape
+L'ouverture du planning 4escape n'est plus une option d'affichage : le lien est toujours disponible implicitement sur la salle lorsque l'utilisateur dispose de ses identifiants personnels.
 
 ### Actions du planning
 
@@ -589,8 +578,8 @@ Le mois courant est sélectionné par défaut. Le titre `mois/année` est accomp
 
 Deux vues sont disponibles :
 
-- `Par salle` : nombre de parties salle par salle avec la liste des dates et heures
-- `Jour par jour` : chaque journée civile liste les salles et leur nombre de passages
+- `Par salle` : nombre de parties salle par salle avec les sessions les plus récentes en premier
+- `Jour par jour` : les journées civiles sont triées de la plus récente à la plus ancienne, les sessions d'une journée suivent le même ordre, et seule la journée la plus récente est ouverte par défaut
 
 Chaque ligne de réservation affiche aussi les photos associées renvoyées par 4escape. La source prioritaire est `bookingIcons` du JSON Planning : les marqueurs entièrement en majuscules sont ignorés et chaque autre valeur est utilisée comme identifiant public Cloudinary. Les avatars et visuels non liés à la réservation restent volontairement exclus.
 
@@ -772,38 +761,13 @@ La version Docker est entièrement dérivée de `package.json`. Il n'est donc pa
 Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la même version avant de publier.
 
 
-### Patch notes de version
+### Version et mise à jour PWA
 
-Le numéro de version n'est plus recopié manuellement dans le backend, le Service Worker ou le README. Pour une release, les seules sources à maintenir sont `package.json` et l'en-tête de `PATCH_NOTES.md` ; `package-lock.json` est synchronisé automatiquement par npm. Le backend lit directement `package.json` et le build injecte cette même version dans le Service Worker.
+Le numéro de version n'est plus recopié manuellement dans le backend, le frontend, le Service Worker ou le README. `package.json` est l'unique source maintenue manuellement ; `package-lock.json` est synchronisé par npm. Le backend lit directement `package.json`, Vite expose la même version au frontend et le build l'injecte dans le Service Worker.
 
-Le fichier `PATCH_NOTES.md` à la racine est volontairement simple à modifier. Son en-tête doit toujours correspondre à la version de `package.json` :
+Le clic sur le logo affiche la version issue de `package.json` ainsi que la date du build injectée par Vite. Il n'existe plus de fichier, de validation ni de modale de patch notes.
 
-```text
-# 4GMs v<version>
-
-Date : 13/08/2026
-
-## Fonctionnalités / Expérience utilisateur
-
-## Fonctionnalités / Expérience Admin
-
-## Détails techniques
-```
-
-Le fichier contient toujours les trois sections suivantes, dans cet ordre : `Fonctionnalités / Expérience utilisateur`, `Fonctionnalités / Expérience Admin` et `Détails techniques`. Une section reste simplement vide lorsqu'il n'y a rien à annoncer pour cette catégorie. La partie utilisateur doit rester compréhensible sans vocabulaire technique. La partie Admin n'est affichée qu'aux administrateurs. La partie technique peut utiliser le vocabulaire du projet.
-
-La modale de patch note n'est pas ouverte lors d'une simple connexion. Elle est armée au moment où une mise à jour PWA est effectivement appliquée, puis affichée après le rechargement de l'application. Sa largeur reste contenue dans l'écran, son contenu central est scrollable et son footer reste visible en permanence. La modale de mise à jour utilise le bouton `Actualiser` et toute fermeture de cette modale (bouton, clic extérieur ou touche Échap) applique également la mise à jour.
-
-Lorsqu'une version change, `scripts/check-patch-notes.mjs` vérifie que le numéro du patch note correspond à `package.json`, que la date est présente et que le fichier n'est pas identique à celui de la version précédente. Cette vérification fait partie de `npm run check` et de la CI.
-
-Pour activer aussi la vérification directement avant chaque commit sur une copie locale du dépôt :
-
-```bash
-git config core.hooksPath .githooks
-git update-index --chmod=+x .githooks/pre-commit
-```
-
-Le hook `.githooks/pre-commit` lance uniquement la validation du patch note et bloque le commit si la version courante n'est pas correctement documentée.
+La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement.
 
 Le package GHCR doit être public pour un pull anonyme depuis Unraid. S'il reste privé, Unraid doit être configuré avec des identifiants GitHub disposant du droit de lecture des packages.
 
@@ -844,8 +808,7 @@ npm run check
 Elle exécute :
 
 ```text
-validation du patch note
-→ typecheck
+typecheck
 → tests
 → build
 ```

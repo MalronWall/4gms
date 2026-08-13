@@ -54,8 +54,7 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'email',
   'icons',
   'comments',
-  'payment',
-  'bookingLink'
+  'payment'
 ])
 
 interface LocationIdParams {

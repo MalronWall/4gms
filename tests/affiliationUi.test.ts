@@ -10,8 +10,8 @@ describe('escape affiliations and alerts UI', () => {
     expect(planning).toContain('location-add-tile')
     expect(planning).toContain('Ajouter un escape')
     expect(planning).toContain("'/api/settings/affiliations'")
-    expect(planning).toContain("field === 'room' && visibleFieldSet.has('bookingLink')")
-    expect(planning).not.toContain("field === 'customer' && visibleFieldSet.has('bookingLink')")
+    expect(planning).toContain("v-else-if=\"field === 'room'\"")
+    expect(planning).not.toContain('bookingLink')
   })
 
   it('exposes the header alerts button, room selector and both alert actions', () => {

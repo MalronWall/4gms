@@ -540,31 +540,6 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV6MigrationKey, 'done', new Date().toISOString())
   }
 
-  const bookingLinkMigrationKey = 'migration_booking_link_default_v1'
-  const bookingLinkMigration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(bookingLinkMigrationKey) as { value: string } | undefined
-
-  if (!bookingLinkMigration) {
-    const rows = database.prepare('SELECT user_id AS userId, planning_fields_json AS fieldsJson FROM user_preferences').all() as Array<{ userId: number; fieldsJson: string }>
-    const update = database.prepare('UPDATE user_preferences SET planning_fields_json = ?, updated_at = ? WHERE user_id = ?')
-
-    for (const row of rows) {
-      try {
-        const fields = JSON.parse(row.fieldsJson) as unknown
-
-        if (Array.isArray(fields) && !fields.includes('bookingLink')) {
-          update.run(JSON.stringify([...fields, 'bookingLink']), new Date().toISOString(), row.userId)
-        }
-      } catch {
-        // Invalid legacy preferences are repaired by the normal preference fallback.
-      }
-    }
-
-    database.prepare(`
-      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `).run(bookingLinkMigrationKey, 'done', new Date().toISOString())
-  }
-
   // Migrate any location created by an earlier schema to the multi-premise table.
   database.prepare(`
     INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)
@@ -1252,10 +1227,12 @@ const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'start',
   'room',
   'status',
-  'players',
   'customer',
   'payment',
-  'bookingLink'
+  'players',
+  'phone',
+  'icons',
+  'comments'
 ]
 
 const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
@@ -1270,8 +1247,7 @@ const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
   'email',
   'icons',
   'comments',
-  'payment',
-  'bookingLink'
+  'payment'
 ])
 
 interface PlanningCacheRow {

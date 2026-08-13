@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
 import PasswordField from '../components/PasswordField.vue'
-import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS } from '../planningPreferences'
+import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
 import { isPwaInstalled } from '../pwa'
 import { THEME_BACKGROUND_OPTIONS, THEME_PRIMARY_OPTIONS } from '../theme'
@@ -37,6 +37,7 @@ const selectedView = ref<PlanningViewMode>('cards')
 const selectedFields = ref<PlanningField[]>([])
 const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
+const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
 const primaryColor = ref<ThemePrimaryColor>('red')
 const backgroundTheme = ref<ThemeBackground>('dark')
 const openLocationIds = ref<Set<number>>(new Set())
@@ -54,6 +55,7 @@ const pushSecureContext = typeof window === 'undefined'
   || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
 
 const selectedFieldSet = computed(() => new Set(selectedFields.value))
+const availablePlanningViews = computed(() => PLANNING_VIEW_OPTIONS.filter(view => view.value !== 'table' || tableViewAvailable.value))
 const anyNotificationEnabled = computed(() => settings.value?.locations.some(location =>
   location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled
 ) ?? false)
@@ -92,7 +94,8 @@ const loadSettings = async (preserveOpenState = true) => {
   try {
     const response = await apiRequest<AppSettingsResponse>('/api/settings')
     settings.value = response
-    selectedView.value = response.planning.view
+    const savedView = response.planning.view
+    selectedView.value = getResponsivePlanningView(savedView, window.innerWidth)
     selectedFields.value = [...response.planning.fields]
     dayStartHour.value = response.planning.dayStartHour
     reservedOnly.value = response.planning.reservedOnly
@@ -108,6 +111,10 @@ const loadSettings = async (preserveOpenState = true) => {
     } else {
       const validIds = new Set(response.locations.map(location => location.id))
       openLocationIds.value = new Set([...openLocationIds.value].filter(id => validIds.has(id)))
+    }
+
+    if (selectedView.value !== savedView) {
+      void savePlanningPreferences(false)
     }
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les paramètres')
@@ -160,7 +167,7 @@ const broadcastPlanningPreferences = () => {
 }
 
 // Persist planning preferences after every interaction while keeping the interface instant.
-const savePlanningPreferences = async () => {
+const savePlanningPreferences = async (showSuccessMessage = true) => {
   if (selectedFields.value.length === 0) {
     error.value = 'Choisis au moins un champ à afficher'
     return
@@ -183,7 +190,7 @@ const savePlanningPreferences = async () => {
       })
     })
 
-    if (sequence === planningSaveSequence.value) {
+    if (sequence === planningSaveSequence.value && showSuccessMessage) {
       message.value = 'Préférences enregistrées.'
     }
   } catch (caughtError) {
@@ -199,7 +206,7 @@ const savePlanningPreferences = async () => {
 
 // Select a planning view and persist it immediately.
 const selectPlanningView = (view: PlanningViewMode) => {
-  selectedView.value = view
+  selectedView.value = getResponsivePlanningView(view, window.innerWidth)
   void savePlanningPreferences()
 }
 
@@ -462,6 +469,19 @@ const toggleField = (field: PlanningField, checked: boolean) => {
   void savePlanningPreferences()
 }
 
+// Hide the dense table choice on tablet/mobile and persist Timeline when the viewport becomes too small.
+const handlePlanningViewportResize = () => {
+  const available = isPlanningTableViewAvailable(window.innerWidth)
+
+  if (available === tableViewAvailable.value) return
+  tableViewAvailable.value = available
+
+  if (!available && selectedView.value === 'table') {
+    selectedView.value = 'timeline'
+    void savePlanningPreferences(false)
+  }
+}
+
 // Refresh the mounted Settings view when an administrator changes the shared establishment catalog.
 const handleLocationsChanged = () => {
   void loadSettings(true)
@@ -504,6 +524,7 @@ const handleUserContextChanged = () => {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', handlePlanningViewportResize)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
@@ -511,6 +532,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', handlePlanningViewportResize)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
@@ -725,9 +747,9 @@ onUnmounted(() => {
           <p class="muted">Le changement est enregistré et appliqué immédiatement à l’onglet Plannings.</p>
         </div>
 
-        <div class="view-choice-grid">
+        <div class="view-choice-grid" :class="{ 'view-choice-grid-two': !tableViewAvailable }">
           <button
-            v-for="view in PLANNING_VIEW_OPTIONS"
+            v-for="view in availablePlanningViews"
             :key="view.value"
             class="view-choice"
             :class="{ 'view-choice-active': selectedView === view.value }"
