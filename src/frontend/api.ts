@@ -1,3 +1,13 @@
+import {
+  SERVICE_COMMUNICATION_FALLBACK,
+  SERVICE_COMMUNICATION_MESSAGE,
+  buildServiceCommunicationMessage,
+  clearServiceCommunicationAlertAfterSuccess,
+  showServiceCommunicationAlert
+} from './alerts'
+
+export { SERVICE_COMMUNICATION_FALLBACK, SERVICE_COMMUNICATION_MESSAGE } from './alerts'
+
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
@@ -22,9 +32,9 @@ const buildUserFacingApiMessage = (status: number, rawMessage?: string) => {
     409: 'Cette action n’est pas possible dans l’état actuel',
     429: 'Trop de demandes ont été envoyées, réessaie dans un instant',
     500: 'Le serveur 4GMs a rencontré une erreur',
-    502: '4GMs n’arrive pas à communiquer correctement avec le service distant',
-    503: 'Aucune connexion au serveur 4GMs',
-    504: 'Le serveur a mis trop de temps à répondre'
+    502: `${SERVICE_COMMUNICATION_MESSAGE}\n${SERVICE_COMMUNICATION_FALLBACK}`,
+    503: `${SERVICE_COMMUNICATION_MESSAGE}\n${SERVICE_COMMUNICATION_FALLBACK}`,
+    504: `${SERVICE_COMMUNICATION_MESSAGE}\n${SERVICE_COMMUNICATION_FALLBACK}`
   }
   const looksTechnicalEnglish = /failed to fetch|networkerror|network error|fetch failed|load failed|request failed|connection failed|connection refused|\bfailed\b|\bfailure\b|\berror\b|internal server error|bad gateway|service unavailable|gateway timeout|unauthorized|forbidden|not found|bad request|too many requests|request aborted|socket|econn|timeout|unexpected token/.test(normalized)
   const base = looksTechnicalEnglish || !trimmed
@@ -56,6 +66,28 @@ const inferHttpStatusFromError = (error: Error, fallbackStatus: number) => {
   return fallbackStatus
 }
 
+// Identify failures that prevent 4GMs from reliably reaching its backend or the remote 4escape service.
+export const getServiceCommunicationErrorStatus = (error: unknown) => {
+  const status = error instanceof ApiError
+    ? error.status
+    : error instanceof Error
+      ? inferHttpStatusFromError(error, 503)
+      : 503
+
+  return status === 502 || status === 503 || status === 504 ? status : null
+}
+
+// Build the prominent fallback message used when users should temporarily return to 4escape.
+export const getServiceCommunicationErrorMessage = (error: unknown) => {
+  const status = error instanceof ApiError
+    ? error.status
+    : error instanceof Error
+      ? inferHttpStatusFromError(error, 503)
+      : 503
+
+  return buildServiceCommunicationMessage(status)
+}
+
 // Return a user-facing French error for catches that may also receive non-API exceptions.
 export const getApiErrorMessage = (error: unknown, fallback: string, fallbackStatus = 500) => {
   if (error instanceof ApiError) {
@@ -72,6 +104,7 @@ export const getApiErrorMessage = (error: unknown, fallback: string, fallbackSta
 
 const pendingButtonRequests = new WeakMap<HTMLButtonElement, number>()
 let currentActionButton: HTMLButtonElement | null = null
+let apiActivitySequence = 0
 
 // Track only the button from the click currently being dispatched, including mobile browsers that do not focus tapped buttons.
 if (typeof document !== 'undefined') {
@@ -131,6 +164,7 @@ const endActiveButtonLoading = (button: HTMLButtonElement | null) => {
 
 // Send a same-origin request to the 4GMs backend and normalize API errors.
 export const apiRequest = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
+  const requestStartedSequence = ++apiActivitySequence
   const activeButton = beginActiveButtonLoading()
   const headers = new Headers(options.headers)
 
@@ -150,7 +184,9 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
     } catch (error) {
       const isTimeout = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
       const status = isTimeout ? 504 : 503
-      throw new ApiError(status, buildUserFacingApiMessage(status, error instanceof Error ? error.message : ''), {})
+      const failureSequence = ++apiActivitySequence
+      showServiceCommunicationAlert(status, 'backend', path, failureSequence)
+      throw new ApiError(status, buildServiceCommunicationMessage(status), {})
     }
 
     let payload: unknown = null
@@ -164,9 +200,20 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
     if (!response.ok) {
       const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
       const rawMessage = typeof data.message === 'string' ? data.message : ''
+      const isCommunicationFailure = response.status === 502 || response.status === 503 || response.status === 504 || (response.status >= 500 && payload === null)
+
+      if (isCommunicationFailure) {
+        const failureSequence = ++apiActivitySequence
+        const scope = payload === null ? 'backend' : 'remote'
+        showServiceCommunicationAlert(response.status, scope, path, failureSequence)
+        throw new ApiError(response.status, buildServiceCommunicationMessage(response.status), data)
+      }
+
+      clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)
       throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data)
     }
 
+    clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)
     return payload as T
   } finally {
     endActiveButtonLoading(activeButton)

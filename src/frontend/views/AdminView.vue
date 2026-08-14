@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
@@ -1152,8 +1153,8 @@ onUnmounted(() => {
       </button>
     </nav>
 
-    <p v-if="message" class="alert alert-success">{{ message }}</p>
-    <p v-if="error" class="alert alert-error">{{ error }}</p>
+    <AppAlert v-if="message" type="success" :message="message" />
+    <AppAlert v-if="error" type="error" :message="error" />
 
     <template v-if="activeAdminTab === 'locations'">
       <article class="panel">
@@ -1264,9 +1265,7 @@ onUnmounted(() => {
               <div><dt>Dernière MAJ GM</dt><dd>{{ formatDateTime(location.lastMembersSyncAt) }}</dd></div>
             </dl>
 
-            <p v-if="location.lastMembersSyncError" class="alert alert-error compact-alert">
-              {{ formatStoredSyncError(location.lastMembersSyncError) }}
-            </p>
+            <AppAlert v-if="location.lastMembersSyncError" type="error" compact :message="formatStoredSyncError(location.lastMembersSyncError)" />
 
             <section class="admin-location-registration">
               <div class="card-title-row">

@@ -20,7 +20,6 @@ Pour une livraison de code, réponds uniquement avec :
 3) la liste des fichiers à supprimer, ou « aucun fichier » ;
 4) à la fin, les commandes Git à exécuter.
 
-Si l'interface te permet de connaître le nombre de messages restant dans la discussion, indique-le au tout début. Si tu n'as pas accès à cette information, dis simplement que tu n'as pas accès à ce compteur.
 
 Le ZIP doit :
 - contenir UNIQUEMENT les fichiers ajoutés ou modifiés ;
@@ -36,8 +35,15 @@ Exemples de chemins corrects dans le ZIP :
 
 Commandes Git habituelles, sauf contexte particulier :
 `git add .`
-`git commit -m "..."`
+`git commit -m "Release vx.x.x: description concise"`
 `git push origin master`
+
+Conventions de livraison :
+- les commits de livraison utilisent toujours le format `Release vx.x.x: concise description` ;
+- le descriptif du commit doit toujours être rédigé en anglais ;
+- le ZIP de livraison reprend le nom du projet puis le nom du commit, en remplaçant uniquement les caractères incompatibles avec un nom de fichier ; son nom doit donc lui aussi être en anglais ;
+- lorsqu'une demande constitue un correctif de la version courante, conserve cette même version même si quelques ajustements supplémentaires sont ajoutés à la demande ; n'incrémente la version que lorsqu'il s'agit réellement d'une nouvelle release.
+- lors de correctifs successifs sur une même version, le descriptif du nouveau commit doit reprendre le descriptif du commit précédent et le combiner avec le nouveau sujet afin de former un libellé cumulatif ; le nom du ZIP doit suivre ce nouveau nom de commit cumulé.
 
 Ne crée pas de tag Git sauf demande explicite. La publication Docker est automatisée à partir de la version du package.
 
@@ -318,7 +324,13 @@ Erreurs :
 - toutes les erreurs visibles doivent inclure un code HTTP utilisable pour le diagnostic ;
 - absence de réseau = code HTTP 503 ;
 - timeout = code HTTP 504 ;
-- conserver le vrai code HTTP lorsqu'une réponse serveur en fournit un.
+- conserver le vrai code HTTP lorsqu'une réponse serveur en fournit un ;
+- toutes les alertes de l'interface doivent apparaître depuis le haut de l'écran, au-dessus des autres éléments, dans une pile harmonisée et lisible avec des fonds opaques ou quasi opaques et des couleurs cohérentes selon succès / avertissement / erreur ;
+- dès que le frontend ne peut plus communiquer correctement avec le backend, quel que soit l'onglet ou l'action en cours, afficher globalement au premier plan : `4GMs n’arrive pas à communiquer correctement avec le service distant`, puis sur la ligne suivante `Veuillez utiliser 4escape en attendant !`, tout en conservant le code HTTP visible ;
+- appliquer le même message pour les erreurs de communication avec le service distant 4escape (`502` / `503` / `504`) afin de conserver une expérience cohérente.
+- l'alerte globale de perte de communication doit proposer une croix de fermeture en haut à droite, avec une zone tactile d'au moins 44 x 44 px afin de rester facilement utilisable sur mobile ; une fois fermée, les tentatives automatiques encore en échec ne doivent pas la rouvrir immédiatement, mais une nouvelle panne après rétablissement doit pouvoir la réafficher ;
+- toute autre alerte persistante de l'interface doit également proposer une croix de fermeture facilement utilisable sur mobile ; une alerte temporaire déjà auto-masquée peut rester sans croix ;
+- les retours succès/erreur de la modale `Disponibilités` utilisent ce même système global d'alertes afin de rester lisibles au-dessus de la modale.
 
 ============================================================
 9. ADMIN / RETOURS / INSCRIPTIONS
@@ -380,7 +392,8 @@ Retours :
 PWA :
 - installation explicitement proposée sur l'écran de connexion ;
 - prévoir les fallbacks iOS / navigateurs sans prompt natif ;
-- Service Worker pour cache, mise à jour et Web Push.
+- Service Worker pour cache, mise à jour et Web Push ;
+- ne capturer / `preventDefault()` l'événement Chromium `beforeinstallprompt` que lorsque l'écran de connexion est réellement en mesure d'afficher l'action d'installation personnalisée, afin de ne pas supprimer inutilement le banner natif sur les autres écrans.
 
 Docker :
 - build production, frontend servi avec le backend Node ;

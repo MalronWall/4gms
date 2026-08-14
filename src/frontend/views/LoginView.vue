@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
-import { getPwaInstallState, promptPwaInstall, type PwaInstallState } from '../pwa'
+import { getPwaInstallState, promptPwaInstall, setPwaInstallPromptCaptureEnabled, type PwaInstallState } from '../pwa'
 import type { User } from '../types'
+
+const props = withDefaults(defineProps<{
+  initialError?: string
+}>(), {
+  initialError: ''
+})
 
 const emit = defineEmits<{
   loggedIn: [user: User]
@@ -13,7 +20,7 @@ const emit = defineEmits<{
 const email = ref('')
 const password = ref('')
 const loading = ref(false)
-const error = ref('')
+const error = ref(props.initialError)
 const pwaInstallState = ref<PwaInstallState>(getPwaInstallState())
 const installingPwa = ref(false)
 const installMessage = ref('')
@@ -66,11 +73,13 @@ const submit = async () => {
 }
 
 onMounted(() => {
+  setPwaInstallPromptCaptureEnabled(true)
   window.addEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
   refreshPwaInstallState()
 })
 
 onUnmounted(() => {
+  setPwaInstallPromptCaptureEnabled(false)
   window.removeEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
 })
 </script>
@@ -107,7 +116,7 @@ onUnmounted(() => {
           Utilise l’option « Installer l’application » ou « Ajouter à l’écran d’accueil » dans le menu de ton navigateur.
         </p>
 
-        <p v-if="installMessage" class="pwa-install-message">{{ installMessage }}</p>
+        <AppAlert v-if="installMessage" type="warning" :message="installMessage" />
       </aside>
 
       <form class="stack" @submit.prevent="submit">
@@ -124,7 +133,7 @@ onUnmounted(() => {
           required
         />
 
-        <p v-if="error" class="alert alert-error">{{ error }}</p>
+        <AppAlert v-if="error" type="error" :message="error" />
 
         <button class="button button-primary button-block" :disabled="loading">
           {{ loading ? 'Connexion…' : 'Se connecter' }}

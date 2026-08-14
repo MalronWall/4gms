@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import type { User } from '../types'
 
@@ -77,7 +78,7 @@ const submit = async () => {
           required
         />
 
-        <p v-if="error" class="alert alert-error">{{ error }}</p>
+        <AppAlert v-if="error" type="error" :message="error" />
 
         <button class="button button-primary button-block" :disabled="loading">
           {{ loading ? 'Création…' : 'Créer 4GMs' }}

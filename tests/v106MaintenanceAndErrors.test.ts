@@ -77,7 +77,7 @@ describe('maintenance settings and readable errors', () => {
   })
 
   it('keeps API errors in French and always includes the HTTP code', async () => {
-    expect(getApiErrorMessage(new Error('Failed to fetch'), 'Erreur')).toBe('Aucune connexion au serveur 4GMs (code HTTP 503)')
+    expect(getApiErrorMessage(new Error('Failed to fetch'), 'Erreur')).toBe('4GMs n’arrive pas à communiquer correctement avec le service distant\nVeuillez utiliser 4escape en attendant ! (code HTTP 503)')
     expect(getApiErrorMessage(new Error('4escape a répondu HTTP 403 sur /login'), 'Erreur')).toContain('code HTTP 403')
     expect(getApiErrorMessage(new ApiError(403, 'Tu n’as pas les droits nécessaires (code HTTP 403)'), 'Erreur')).toContain('code HTTP 403')
 
@@ -87,7 +87,7 @@ describe('maintenance settings and readable errors', () => {
     try {
       await expect(apiRequest('/api/offline')).rejects.toMatchObject({
         status: 503,
-        message: 'Aucune connexion au serveur 4GMs (code HTTP 503)'
+        message: '4GMs n’arrive pas à communiquer correctement avec le service distant\nVeuillez utiliser 4escape en attendant ! (code HTTP 503)'
       })
     } finally {
       globalThis.fetch = originalFetch

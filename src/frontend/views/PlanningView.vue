@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Plus, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
@@ -1452,8 +1453,8 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <p v-if="error" class="alert alert-error">{{ error }}</p>
-    <p v-if="bookingAccessMessage" class="alert alert-warning">{{ bookingAccessMessage }}</p>
+    <AppAlert v-if="error" type="error" :message="error" />
+    <AppAlert v-if="bookingAccessMessage" type="warning" :message="bookingAccessMessage" />
 
     <div v-if="loadingInitial" class="location-selector location-selector-skeleton" aria-hidden="true">
       <div class="location-tile skeleton-tile"></div>
@@ -1559,7 +1560,7 @@ onUnmounted(() => {
             {{ savingProfile ? 'Enregistrement…' : 'Valider' }}
           </button>
         </div>
-        <p v-else class="alert alert-error">Aucun GM n’a été récupéré pour cet établissement.</p>
+        <AppAlert v-else type="error">Aucun GM n’a été récupéré pour cet établissement.</AppAlert>
       </article>
 
       <section v-if="selectedLocation && selectedLocation.verifiedAt && selectedLocation.selectedGmId" class="schedule-section">
@@ -1844,14 +1845,6 @@ onUnmounted(() => {
 
     <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="availabilityModalOpen = false">
       <article class="modal-card availability-modal-card">
-        <div
-          v-if="availabilityNotice"
-          class="availability-result-toast"
-          :class="availabilityNotice.type === 'success' ? 'availability-result-success' : 'availability-result-error'"
-          role="status"
-        >
-          {{ availabilityNotice.message }}
-        </div>
         <div class="modal-heading">
           <div>
             <p class="eyebrow">{{ selectedLocation?.label }}</p>
@@ -1859,6 +1852,13 @@ onUnmounted(() => {
           </div>
           <button class="icon-button" type="button" aria-label="Fermer" @click="availabilityModalOpen = false"><X :size="20" /></button>
         </div>
+
+        <AppAlert
+          v-if="availabilityNotice"
+          :type="availabilityNotice.type"
+          :message="availabilityNotice.message"
+          :persistent="false"
+        />
 
         <div class="field availability-date-field" :class="{ 'is-disabled': availabilityLoading }">
           <span class="availability-picker-label" @pointerdown="closeNativeDatePickerFromLabel">Jour</span>
@@ -1957,7 +1957,7 @@ onUnmounted(() => {
             <textarea v-model="availabilityObservations" rows="4" maxlength="2000"></textarea>
           </label>
 
-          <p v-if="error" class="alert alert-error">{{ error }}</p>
+          <AppAlert v-if="error" type="error" :message="error" />
 
           <div class="availability-save-row">
             <button class="button button-primary" type="submit" :disabled="availabilitySaving || availabilityDeleting">
@@ -1998,7 +1998,7 @@ onUnmounted(() => {
             hint="Tu peux saisir les 8 caractères à la suite."
             required
           />
-          <p v-if="affiliationMessage" class="alert alert-success">{{ affiliationMessage }}</p>
+          <AppAlert v-if="affiliationMessage" type="success" :message="affiliationMessage" />
           <button class="button button-primary" :disabled="addingAffiliation">
             {{ addingAffiliation ? 'Ajout…' : 'Ajouter cet escape' }}
           </button>

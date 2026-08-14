@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { Send } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 
 const message = ref('')
 const sending = ref(false)
@@ -50,8 +51,8 @@ const submitFeedback = async () => {
         <p class="muted">Décris simplement ce que tu as constaté ou ce que tu aimerais voir évoluer.</p>
       </div>
 
-      <p v-if="error" class="alert alert-error">{{ error }}</p>
-      <p v-if="success" class="alert alert-success">{{ success }}</p>
+      <AppAlert v-if="error" type="error" :message="error" />
+      <AppAlert v-if="success" type="success" :message="success" />
 
       <form class="stack" @submit.prevent="submitFeedback">
         <label class="field">

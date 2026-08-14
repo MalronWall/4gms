@@ -6,8 +6,11 @@ La version applicative est lue automatiquement depuis `package.json`.
 
 ## État de la version courante
 
-La version courante sépare les rafraîchissements du planning et renforce l'observabilité administrateur :
+La version courante sépare les rafraîchissements du planning, renforce l'observabilité administrateur et rend les indisponibilités de service immédiatement visibles :
 
+- lors d'un rechargement ou d'une tentative de connexion impossible à cause d'un problème de communication, l'écran de connexion affiche au premier plan `4GMs n’arrive pas à communiquer correctement avec le service distant`, puis `Veuillez utiliser 4escape en attendant !`, avec le code HTTP de diagnostic
+- le même message de repli est affiché au premier plan dans Planning lorsqu'une erreur `502` remonte depuis le service distant
+- les confirmations et erreurs de la modale `Disponibilités` sont affichées avec un fond opaque directement entre son en-tête et le champ `Jour`
 - la journée opérationnelle en cours (`06:00` → `06:00` le lendemain) est rafraîchie indépendamment, toutes les `10 minutes` par défaut
 - le cache planning multi-semaines de tous les GMs reste rafraîchi toutes les `30 minutes` par défaut
 - `Admin > Personnalisation > Synchronisation automatique` expose séparément ces deux fréquences, puis Stats, Game Masters et Tâches/types de disponibilité
@@ -781,6 +784,8 @@ Le clic sur le logo affiche la version issue de `package.json` ainsi que la date
 
 La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement.
 
+Sur Chromium, l'événement `beforeinstallprompt` n'est intercepté que lorsque l'écran de connexion est affiché et peut réellement proposer l'installation personnalisée. Sur les autres écrans, 4GMs ne bloque plus inutilement le comportement natif du navigateur, ce qui évite l'avertissement console indiquant qu'un banner a été supprimé sans appel à `prompt()`.
+
 Le package GHCR doit être public pour un pull anonyme depuis Unraid. S'il reste privé, Unraid doit être configuré avec des identifiants GitHub disposant du droit de lecture des packages.
 
 ## Healthcheck
@@ -802,6 +807,8 @@ Réponse attendue :
 ## Messages d'erreur HTTP
 
 Les erreurs issues d'un appel API affichées dans l'interface sont centralisées par `src/frontend/api.ts`. Le texte technique ou anglophone d'un navigateur (`Failed to fetch`, erreur réseau, timeout, etc.) est remplacé par une formulation française compréhensible. Le message présenté conserve toujours un code HTTP, y compris pour une panne de transport (`503`) ou un délai dépassé (`504`), afin de faciliter le diagnostic.
+
+Toutes les alertes utilisateur sont désormais rendues dans une pile globale fixée en haut de l'écran, au-dessus des modales et de la navigation, avec des fonds opaques et des couleurs harmonisées pour les succès, avertissements et erreurs. Une perte de communication frontend/backend ou une erreur de passerelle vers 4escape affiche globalement `4GMs n’arrive pas à communiquer correctement avec le service distant` puis `Veuillez utiliser 4escape en attendant !`, avec le code HTTP réel. Une réponse API réussie retire l'alerte globale de communication. Cette alerte de communication peut aussi être fermée manuellement via une croix en haut à droite, dimensionnée pour être facilement utilisable au toucher sur mobile. Une fois fermée, les retries encore en échec ne la rouvrent pas en boucle ; elle redevient affichable après un rétablissement puis une nouvelle panne. Les autres alertes persistantes utilisent la même fermeture tactile, tandis que les retours temporaires déjà auto-masqués peuvent rester sans croix.
 
 ## Prompt de reprise IA
 

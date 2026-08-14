@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Euro, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import { readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { PlanningLocation } from '../types'
 
@@ -481,8 +482,8 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <p v-if="error" class="alert alert-error">{{ error }}</p>
-    <p v-if="bookingAccessMessage" class="alert alert-warning">{{ bookingAccessMessage }}</p>
+    <AppAlert v-if="error" type="error" :message="error" />
+    <AppAlert v-if="bookingAccessMessage" type="warning" :message="bookingAccessMessage" />
 
     <div v-if="loading" class="panel muted">Chargement…</div>
 
@@ -547,12 +548,8 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <p v-if="!selectedLocation.verifiedAt" class="alert alert-warning">
-          Vérifie d’abord ton affiliation à cet escape depuis l’onglet Plannings.
-        </p>
-        <p v-else-if="!historyReady" class="alert alert-warning">
-          Première synchronisation de {{ formatMonth() }} en cours en arrière-plan. Les données déjà en cache restent affichées.
-        </p>
+        <AppAlert v-if="!selectedLocation.verifiedAt" type="warning">Vérifie d’abord ton affiliation à cet escape depuis l’onglet Plannings.</AppAlert>
+        <AppAlert v-else-if="!historyReady" type="warning">Première synchronisation de {{ formatMonth() }} en cours en arrière-plan. Les données déjà en cache restent affichées.</AppAlert>
 
         <div v-if="loadingStats && items.length === 0" class="schedule-skeleton" aria-hidden="true"><div class="skeleton-card"></div></div>
         <div v-else-if="selectedLocation.verifiedAt && items.length === 0" class="empty-state compact-empty">
@@ -672,9 +669,7 @@ onUnmounted(() => {
           </label>
         </div>
 
-        <p v-if="compensationDraft.rooms.length === 0" class="alert alert-warning">
-          Aucune salle n’est encore connue. Lance une synchronisation Stats ou Planning afin de charger le catalogue complet des salles.
-        </p>
+        <AppAlert v-if="compensationDraft.rooms.length === 0" type="warning">Aucune salle n’est encore connue. Lance une synchronisation Stats ou Planning afin de charger le catalogue complet des salles.</AppAlert>
 
         <div class="modal-actions">
           <button class="button button-secondary" type="button" @click="compensationModalOpen = false">Annuler</button>

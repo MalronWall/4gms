@@ -337,30 +337,115 @@ h3 {
   gap: 10px;
 }
 
+.global-alert-layer {
+  position: fixed;
+  z-index: 3200;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  width: min(620px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
 .alert {
+  width: 100%;
   margin: 0;
-  padding: 11px 13px;
+  padding: 12px 14px;
   border: 1px solid transparent;
   border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
   font-size: 0.9rem;
-  line-height: 1.35;
+  font-weight: 650;
+  line-height: 1.4;
+  text-align: center;
+  white-space: pre-line;
+  pointer-events: auto;
+  animation: global-alert-drop-in 180ms ease-out both;
 }
 
 .alert-error {
-  border-color: rgba(255, 139, 130, 0.14);
-  background: var(--danger-bg);
-  color: var(--danger);
+  border-color: #7c3940;
+  background: #35191d;
+  color: #ffd9d5;
 }
 
 .alert-success {
-  border-color: rgba(94, 224, 160, 0.14);
-  background: var(--success-bg);
-  color: var(--success);
+  border-color: #2e7656;
+  background: #173326;
+  color: #c9f7df;
+}
+
+.alert-warning {
+  border-color: #8a6929;
+  background: #392d16;
+  color: #ffe2a3;
+}
+
+.alert-dismissible,
+.service-communication-alert {
+  position: relative;
+  padding-right: 54px;
+}
+
+.service-communication-alert {
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 16px;
+  border-width: 2px;
+  font-weight: 800;
+}
+
+.service-communication-alert-message {
+  display: block;
+}
+
+.alert-close {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transform: translateY(-50%);
+  touch-action: manipulation;
+}
+
+.alert-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.alert-close:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.alert-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
 }
 
 .compact-alert {
-  margin-top: 12px;
   font-size: 0.82rem;
+}
+
+@keyframes global-alert-drop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .app-shell {
@@ -2753,11 +2838,6 @@ h3 {
   margin-left: auto;
 }
 
-.alert-warning {
-  border-color: rgba(245, 158, 11, 0.32);
-  background: rgba(245, 158, 11, 0.09);
-  color: #f1c66a;
-}
 
 .settings-location-card-open {
   grid-column: 1 / -1;
@@ -4894,37 +4974,8 @@ h3 {
   width: min(560px, calc(100vw - 24px));
 }
 
-.availability-result-toast {
-  position: absolute;
-  z-index: 5;
-  top: 12px;
-  left: 50%;
-  width: min(460px, calc(100% - 24px));
-  padding: 10px 13px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
-  transform: translateX(-50%);
-  font-size: 0.8rem;
-  font-weight: 750;
-  line-height: 1.4;
-  text-align: center;
-}
-
-.availability-result-success {
-  border-color: color-mix(in srgb, var(--success) 55%, transparent);
-  background: color-mix(in srgb, var(--success-bg) 92%, var(--surface-raised));
-  color: var(--success);
-}
-
-.availability-result-error {
-  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
-  background: color-mix(in srgb, var(--danger-bg) 92%, var(--surface-raised));
-  color: var(--danger);
-}
-
 .availability-date-field {
-  margin-top: 14px;
+  margin-top: 0;
 }
 
 .availability-date-field.is-disabled {
@@ -5294,4 +5345,22 @@ h3 {
   .log-toolbar {
     grid-template-columns: minmax(16rem, 1.25fr) minmax(12rem, auto) auto;
   }
+}
+
+:root[data-theme-background='light'] .alert-error {
+  border-color: #d8959c;
+  background: #fff0f1;
+  color: #7e1722;
+}
+
+:root[data-theme-background='light'] .alert-success {
+  border-color: #82bea1;
+  background: #edf9f3;
+  color: #075b35;
+}
+
+:root[data-theme-background='light'] .alert-warning {
+  border-color: #d8b66a;
+  background: #fff8e7;
+  color: #704500;
 }

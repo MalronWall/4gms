@@ -2,6 +2,8 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage } from './api'
+import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
+import AppAlert from './components/AppAlert.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
 import { getDefaultAppTab, type AppTab } from './navigation'
 import { readLastPlanningLocationId } from './planningStorage'
@@ -25,6 +27,7 @@ const booting = ref(true)
 const needsSetup = ref(false)
 const user = ref<User | null>(null)
 const authScreen = ref<AuthScreen>('login')
+const bootstrapError = ref('')
 const activeTab = ref<AppTab>(getDefaultAppTab())
 const updateAvailable = ref(false)
 const brandTooltipOpen = ref(false)
@@ -101,6 +104,7 @@ const refreshAdminFeedbackCount = async () => {
 
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
+  bootstrapError.value = ''
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
@@ -112,6 +116,7 @@ const setAuthenticatedUser = (authenticatedUser: User) => {
 // Determine whether initial setup is required and restore an existing session.
 const bootstrap = async () => {
   booting.value = true
+  bootstrapError.value = ''
 
   try {
     const setup = await apiRequest<{ needsSetup: boolean }>('/api/setup/status')
@@ -128,6 +133,7 @@ const bootstrap = async () => {
       }
     }
   } catch (error) {
+    bootstrapError.value = getApiErrorMessage(error, 'Impossible de charger 4GMs')
     console.error('Application bootstrap failed', error)
   } finally {
     booting.value = false
@@ -320,6 +326,20 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <div id="global-alert-layer" class="global-alert-layer" aria-live="polite" aria-atomic="false">
+    <div v-if="globalServiceCommunicationAlert" class="alert alert-error service-communication-alert" role="alert">
+      <span class="service-communication-alert-message">{{ globalServiceCommunicationAlert }}</span>
+      <button
+        class="alert-close"
+        type="button"
+        aria-label="Fermer l’alerte de communication"
+        @click="dismissServiceCommunicationAlert"
+      >
+        <X :size="22" aria-hidden="true" />
+      </button>
+    </div>
+  </div>
+
   <div v-if="booting" class="boot-screen">
     <img class="brand-logo brand-logo-auth brand-logo-dark" src="/logo.svg" alt="4GMs">
     <img class="brand-logo brand-logo-auth brand-logo-light" src="/logo-light.svg" alt="4GMs">
@@ -331,6 +351,7 @@ onUnmounted(() => {
   <template v-else-if="!user">
     <LoginView
       v-if="authScreen === 'login'"
+      :initial-error="bootstrapError"
       @logged-in="setAuthenticatedUser"
       @register="authScreen = 'register'"
     />
@@ -507,7 +528,7 @@ onUnmounted(() => {
         </select>
       </label>
       <p v-else-if="alertLocations.length === 1" class="alert-selected-location"><strong>{{ alertLocations[0]?.label }}</strong></p>
-      <p v-else class="alert alert-warning">Aucun escape disponible.</p>
+      <AppAlert v-else type="warning">Aucun escape disponible.</AppAlert>
 
       <label v-if="alertLocationId" class="field">
         <span>Salle</span>
@@ -519,8 +540,8 @@ onUnmounted(() => {
         <small v-else>La salle est sélectionnée automatiquement si tu es dans une game assignée, de 10 min avant son début à 10 min après sa fin.</small>
       </label>
 
-      <p v-if="alertError" class="alert alert-error">{{ alertError }}</p>
-      <p v-if="alertMessage" class="alert alert-success">{{ alertMessage }}</p>
+      <AppAlert v-if="alertError" type="error" :message="alertError" />
+      <AppAlert v-if="alertMessage" type="success" :message="alertMessage" />
 
       <div class="gm-alert-option-list">
         <button

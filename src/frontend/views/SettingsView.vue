@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
+import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
@@ -548,8 +549,8 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <p v-if="error" class="alert alert-error">{{ error }}</p>
-    <p v-if="message" class="alert alert-success">{{ message }}</p>
+    <AppAlert v-if="error" type="error" :message="error" />
+    <AppAlert v-if="message" type="success" :message="message" />
 
     <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
       <button type="button" :class="{ active: activeTab === 'locations' }" @click="activeTab = 'locations'">Établissements</button>
@@ -862,7 +863,7 @@ onUnmounted(() => {
         </div>
 
         <p class="muted">4GMs utilise un service qui peut recevoir une notification même lorsque l’application est fermée. Attention à bien autoriser l'application à tourner en arrière plan sur mobile !</p>
-        <p v-if="!pwaInstalled" class="alert alert-warning">Pour la meilleure fiabilité sur mobile, installe d’abord 4GMs comme application depuis la page de connexion.</p>
+        <AppAlert v-if="!pwaInstalled" type="warning">Pour la meilleure fiabilité sur mobile, installe d’abord 4GMs comme application depuis la page de connexion.</AppAlert>
         <label v-if="isAdmin" class="field notification-guide-device-selector">
           <span>Aperçu administrateur pour</span>
           <select :value="notificationGuideDevice" @change="onNotificationGuideDeviceChange">

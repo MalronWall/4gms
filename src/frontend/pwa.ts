@@ -10,6 +10,7 @@ export type PwaInstallState = 'installed' | 'prompt' | 'ios' | 'manual'
 
 let registration: ServiceWorkerRegistration | null = null
 let deferredInstallPrompt: DeferredPwaInstallPrompt | null = null
+let installPromptCaptureEnabled = false
 let reloadingForUpdate = false
 
 const notifyUpdateAvailable = () => {
@@ -19,6 +20,17 @@ const notifyUpdateAvailable = () => {
 // Notify the login screen whenever the browser install capability changes.
 const notifyInstallStateChanged = () => {
   window.dispatchEvent(new CustomEvent('4gms-pwa-install-state-changed'))
+}
+
+
+// Capture Chromium's install event only while the login screen can actually expose the custom install action.
+export const setPwaInstallPromptCaptureEnabled = (enabled: boolean) => {
+  installPromptCaptureEnabled = enabled
+
+  if (!enabled && deferredInstallPrompt) {
+    deferredInstallPrompt = null
+    notifyInstallStateChanged()
+  }
 }
 
 // Detect whether 4GMs is already running as an installed standalone application.
@@ -84,8 +96,12 @@ const inspectRegistration = (current: ServiceWorkerRegistration) => {
 }
 
 if (typeof window !== 'undefined') {
-  // Save Chromium's one-shot install event so the login screen can offer an explicit install button.
+  // Defer Chromium's native prompt only when the login screen is present to avoid suppressing a banner elsewhere.
   window.addEventListener('beforeinstallprompt', event => {
+    if (!installPromptCaptureEnabled) {
+      return
+    }
+
     event.preventDefault()
     deferredInstallPrompt = event as DeferredPwaInstallPrompt
     notifyInstallStateChanged()
