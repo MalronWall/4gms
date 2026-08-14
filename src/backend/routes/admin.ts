@@ -10,6 +10,8 @@ import {
   listAdminUsers,
   listGmMembers,
   listLocations,
+  listNotificationHistory,
+  listNotificationHistoryUsers,
   replaceUserLocationAffiliations,
   setLocationRegistrationCode,
   setUserAdmin,
@@ -303,6 +305,31 @@ export const registerAdminRoutes = (
         label: location.label,
         gms: listGmMembers(database, location.id)
       }))
+    }
+  })
+
+  app.get('/api/admin/notifications/history', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) {
+      return
+    }
+
+    const query = request.query as {
+      user?: unknown
+      direction?: unknown
+      status?: unknown
+    }
+    const userSearch = typeof query.user === 'string' ? query.user.trim().slice(0, 160) : ''
+    const direction = query.direction === 'sent' || query.direction === 'received' ? query.direction : 'all'
+    const status = query.status === 'ok' || query.status === 'error' ? query.status : 'all'
+
+    return {
+      entries: listNotificationHistory(database, {
+        userSearch,
+        direction,
+        status,
+        limit: 10
+      }),
+      users: listNotificationHistoryUsers(database)
     }
   })
 

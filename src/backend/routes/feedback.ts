@@ -55,9 +55,10 @@ export const registerFeedbackRoutes = (
       appUrl: '/?tab=admin&adminTab=feedback'
     })
     let notificationsSent = 0
+    const historyBatchId = `feedback-${id}`
 
     for (const adminId of adminIds) {
-      notificationsSent += await notificationService.sendToUser(adminId, notificationPayload)
+      notificationsSent += await notificationService.sendToUser(adminId, notificationPayload, { senderUserId: user.id, historyBatchId })
     }
 
     logService.write('info', 'feedback', 'Nouveau retour utilisateur', {

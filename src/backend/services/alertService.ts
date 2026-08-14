@@ -250,6 +250,7 @@ export const sendGmAlert = async (
   const { recipients, members } = getEligibleAlertRecipients(database, timezone, senderUserId, locationId)
   const senderName = getSenderGmName(database, senderUserId, locationId, members)
   let sent = 0
+  const historyBatchId = `gm-alert-${senderUserId}-${locationId}-${alertType}-${Date.now()}`
 
   for (const userId of recipients) {
     sent += await notificationService.sendToUser(userId, notificationService.buildTemplatePayload('gmAlert', {
@@ -262,7 +263,7 @@ export const sendGmAlert = async (
       tag: `gm-alert-${locationId}-${alertType}-${Date.now()}`,
       url: '/',
       alertContext: { locationId, roomId, alertType }
-    }))
+    }), { senderUserId, historyBatchId })
   }
 
   logService.write('ok', 'alerts', 'Alerte GM envoyée', {
@@ -292,6 +293,7 @@ export const sendGmArrivalAlert = async (
   const { recipients, members } = getEligibleAlertRecipients(database, timezone, senderUserId, locationId)
   const senderName = getSenderGmName(database, senderUserId, locationId, members)
   let sent = 0
+  const historyBatchId = `gm-arrival-${senderUserId}-${locationId}-${alertType}-${Date.now()}`
 
   for (const userId of recipients) {
     sent += await notificationService.sendToUser(userId, notificationService.buildTemplatePayload('gmArrival', {
@@ -303,7 +305,7 @@ export const sendGmArrivalAlert = async (
     }, {
       tag: `gm-arrival-${locationId}-${alertType}-${Date.now()}`,
       url: '/'
-    }))
+    }), { senderUserId, historyBatchId })
   }
 
   logService.write('ok', 'alerts', 'Réponse J’arrive envoyée', {

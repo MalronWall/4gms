@@ -71,6 +71,31 @@ export interface AdminUser {
   pushDevices: AdminPushDevice[]
 }
 
+export type NotificationHistoryDirection = 'sent' | 'received'
+export type NotificationHistoryStatus = 'ok' | 'error'
+
+export interface AdminNotificationHistoryRecipient {
+  userId: number
+  email: string
+  status: NotificationHistoryStatus
+  errorMessage: string | null
+}
+
+export interface AdminNotificationHistoryEntry {
+  id: number
+  userId: number
+  userEmail: string
+  direction: NotificationHistoryDirection
+  status: NotificationHistoryStatus
+  counterpartUserId: number | null
+  counterpartEmail: string | null
+  recipients: AdminNotificationHistoryRecipient[]
+  title: string
+  body: string
+  errorMessage: string | null
+  createdAt: string
+}
+
 export type PlanningPaymentStatus = 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
 
 export interface PlanningItem {

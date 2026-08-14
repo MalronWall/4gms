@@ -11,6 +11,7 @@ import type {
   AdminOtherSyncSetting,
   AdminOtherSyncUnit,
   AdminOtherSyncWeekday,
+  AdminNotificationHistoryEntry,
   AdminUser,
   AdminUserLocation,
   AppLogEntry,
@@ -18,6 +19,8 @@ import type {
   AppSettingsResponse,
   LogRetentionUnit,
   NotificationActionTarget,
+  NotificationHistoryDirection,
+  NotificationHistoryStatus,
   NotificationTemplate,
   NotificationTemplates,
   Premise,
@@ -37,12 +40,13 @@ interface UserDraft {
   profiles: Record<string, string>
 }
 
-type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'logs'
+type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'history' | 'logs'
 
 const FOUR_ESCAPE_SUFFIX = '.4escape.io'
 
 const requestedAdminTab = new URLSearchParams(window.location.search).get('adminTab')
-const activeAdminTab = ref<AdminTab>(requestedAdminTab === 'feedback' ? 'feedback' : 'locations')
+const ADMIN_TABS = new Set<AdminTab>(['locations', 'accounts', 'personalization', 'feedback', 'history', 'logs'])
+const activeAdminTab = ref<AdminTab>(ADMIN_TABS.has(requestedAdminTab as AdminTab) ? requestedAdminTab as AdminTab : 'locations')
 const locations = ref<AdminLocation[]>([])
 const loading = ref(true)
 const saving = ref(false)
@@ -101,6 +105,14 @@ const feedbackCreateOpen = ref(false)
 const feedbackDraft = ref('')
 const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
+const notificationHistoryEntries = ref<AdminNotificationHistoryEntry[]>([])
+const notificationHistoryUsers = ref<Array<{ id: number; email: string }>>([])
+const loadingNotificationHistory = ref(false)
+const notificationHistoryUser = ref('')
+const notificationHistoryDirection = ref<'all' | NotificationHistoryDirection>('all')
+const notificationHistoryStatus = ref<'all' | NotificationHistoryStatus>('all')
+const notificationHistoryRecipientsEntry = ref<AdminNotificationHistoryEntry | null>(null)
+let notificationHistorySearchTimer: number | null = null
 const notificationTemplates = ref<NotificationTemplates | null>(null)
 const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
   { value: 'app', label: 'Ouvrir 4GMs' },
@@ -720,6 +732,47 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
   }
 }
 
+// Load the ten newest Push history rows matching the administrator filters.
+const loadNotificationHistory = async () => {
+  loadingNotificationHistory.value = true
+  error.value = ''
+
+  try {
+    const query = new URLSearchParams({
+      user: notificationHistoryUser.value.trim(),
+      direction: notificationHistoryDirection.value,
+      status: notificationHistoryStatus.value
+    })
+    const response = await apiRequest<{
+      entries: AdminNotificationHistoryEntry[]
+      users: Array<{ id: number; email: string }>
+    }>(`/api/admin/notifications/history?${query.toString()}`)
+    notificationHistoryEntries.value = response.entries
+    notificationHistoryUsers.value = response.users
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger l’historique des notifications')
+  } finally {
+    loadingNotificationHistory.value = false
+  }
+}
+
+// Debounce the searchable user filter while keeping datalist selection immediate.
+const scheduleNotificationHistorySearch = () => {
+  if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
+  notificationHistorySearchTimer = window.setTimeout(() => {
+    notificationHistorySearchTimer = null
+    void loadNotificationHistory()
+  }, 250)
+}
+
+// Format one history direction from the selected user's point of view.
+const formatNotificationHistoryDirection = (direction: NotificationHistoryDirection) => direction === 'sent' ? 'Envoyée' : 'Reçue'
+
+// Open the recipient list for one user-triggered notification action.
+const openNotificationHistoryRecipients = (entry: AdminNotificationHistoryEntry) => {
+  notificationHistoryRecipientsEntry.value = entry
+}
+
 const loadLogs = async () => {
   loadingLogs.value = true
   error.value = ''
@@ -1021,6 +1074,8 @@ const selectAdminTab = async (tab: AdminTab) => {
     await loadPersonalizationSettings()
   } else if (tab === 'feedback') {
     await loadFeedback()
+  } else if (tab === 'history') {
+    await loadNotificationHistory()
   } else if (tab === 'logs') {
     await loadLogs()
   }
@@ -1090,14 +1145,15 @@ onMounted(() => {
   void loadLocations()
   void loadFeedback()
 
-  if (activeAdminTab.value === 'feedback') {
-    void selectAdminTab('feedback')
+  if (activeAdminTab.value !== 'locations') {
+    void selectAdminTab(activeAdminTab.value)
   }
 })
 
 onUnmounted(() => {
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
   if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
+  if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
 })
 </script>
 
@@ -1117,7 +1173,7 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('locations')"
       >
-        Établissement
+        🏢 Établissement
       </button>
       <button
         class="admin-tab"
@@ -1125,7 +1181,7 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('accounts')"
       >
-        Comptes
+        👥 Comptes
       </button>
       <button
         class="admin-tab"
@@ -1133,7 +1189,7 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('personalization')"
       >
-        Personnalisation
+        🎨 Personnalisation
       </button>
       <button
         class="admin-tab admin-tab-feedback"
@@ -1141,7 +1197,15 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('feedback')"
       >
-        Retours <span v-if="pendingFeedbackCount" class="admin-tab-count">{{ pendingFeedbackCount }}</span>
+        💬 Retours <span v-if="pendingFeedbackCount" class="admin-tab-count">{{ pendingFeedbackCount }}</span>
+      </button>
+      <button
+        class="admin-tab"
+        :class="{ 'admin-tab-active': activeAdminTab === 'history' }"
+        type="button"
+        @click="selectAdminTab('history')"
+      >
+        🕘 Historique
       </button>
       <button
         class="admin-tab"
@@ -1149,7 +1213,7 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('logs')"
       >
-        Logs
+        📋 Logs
       </button>
     </nav>
 
@@ -1160,7 +1224,7 @@ onUnmounted(() => {
       <article class="panel">
         <div class="panel-heading">
           <div>
-            <h2>{{ editingId ? 'Modifier un établissement' : 'Ajouter un établissement' }}</h2>
+            <h2>{{ editingId ? '🏢 Modifier un établissement' : '🏢 Ajouter un établissement' }}</h2>
             <p class="muted">Les identifiants sont chiffrés côté serveur et ne sont jamais renvoyés au navigateur.</p>
           </div>
           <button v-if="editingId" class="button button-ghost button-small" type="button" @click="resetForm">Annuler</button>
@@ -1241,8 +1305,10 @@ onUnmounted(() => {
         </form>
       </article>
 
+      <hr class="themed-section-divider">
+
       <article class="panel">
-        <h2>Établissements connectés</h2>
+        <h2>🔗 Établissements connectés</h2>
         <p v-if="loading" class="muted">Chargement…</p>
         <p v-else-if="locations.length === 0" class="empty-state">Aucun établissement configuré.</p>
 
@@ -1317,7 +1383,7 @@ onUnmounted(() => {
       <article class="panel">
         <div class="panel-heading">
           <div>
-            <h2>Comptes enregistrés</h2>
+            <h2>👥 Comptes enregistrés</h2>
             <p class="muted">Recherche, filtre et gère les utilisateurs, leurs affiliations, identités 4escape, notifications et appareils.</p>
           </div>
           <button class="button button-secondary button-small" type="button" :disabled="loadingUsers" @click="loadUsers">
@@ -1430,7 +1496,7 @@ onUnmounted(() => {
 
           <div class="admin-account-modal-grid">
             <section class="admin-account-modal-section">
-              <h3>Rôle</h3>
+              <h3>🛡️ Rôle</h3>
               <label class="toggle-row admin-account-role-editor">
                 <span>
                   <strong>Administrateur</strong>
@@ -1446,7 +1512,7 @@ onUnmounted(() => {
             </section>
 
             <section class="admin-account-modal-section">
-              <h3>Affiliations</h3>
+              <h3>🏢 Affiliations</h3>
               <div v-if="userLocations.length" class="admin-account-affiliation-editor">
                 <label v-for="location in userLocations" :key="location.id" class="compact-checkbox admin-account-affiliation-choice">
                   <input
@@ -1461,7 +1527,7 @@ onUnmounted(() => {
             </section>
 
             <section class="admin-account-modal-section admin-account-modal-wide">
-              <h3>Identités 4escape</h3>
+              <h3>🪪 Identités 4escape</h3>
               <div v-if="userLocations.length" class="admin-account-profile-editor">
                 <label v-for="location in userLocations" :key="location.id" class="field compact-field">
                   <span>{{ location.label }}</span>
@@ -1477,7 +1543,7 @@ onUnmounted(() => {
             </section>
 
             <section class="admin-account-modal-section admin-account-modal-wide">
-              <h3>Informations</h3>
+              <h3>ℹ️ Informations</h3>
               <dl class="admin-account-details">
                 <div>
                   <dt>Notifications</dt>
@@ -1527,7 +1593,7 @@ onUnmounted(() => {
       <article class="panel">
         <div class="panel-heading">
           <div>
-            <h2>Synchronisation automatique</h2>
+            <h2>🔄 Synchronisation automatique</h2>
             <p class="muted">Toutes les actualisations sont vérifiées chaque minute afin de respecter précisément la fréquence choisie. Le cache existant reste visible pendant chaque mise à jour.</p>
           </div>
           <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadPersonalizationSettings">
@@ -1595,10 +1661,12 @@ onUnmounted(() => {
         </div>
       </article>
 
+      <hr class="themed-section-divider">
+
       <article class="panel admin-notification-customization">
         <div class="panel-heading">
           <div>
-            <h2>Notifications</h2>
+            <h2>🔔 Notifications</h2>
             <p class="muted">Personnalise le contenu global des notifications Push. Les variables entre accolades sont remplacées au moment de l’envoi.</p>
           </div>
         </div>
@@ -1609,7 +1677,7 @@ onUnmounted(() => {
           <section v-for="meta in notificationTemplateMeta" :key="meta.key" class="admin-notification-template-card">
             <div class="admin-notification-template-heading">
               <div>
-                <h3>{{ meta.title }}</h3>
+                <h3>🔔 {{ meta.title }}</h3>
                 <p class="muted compact">{{ meta.description }}</p>
               </div>
             </div>
@@ -1706,7 +1774,7 @@ onUnmounted(() => {
       <article class="panel admin-feedback-panel">
         <div class="panel-heading">
           <div>
-            <h2>Retours utilisateurs</h2>
+            <h2>💬 Retours utilisateurs</h2>
             <p class="muted">Bugs, idées et conseils envoyés depuis l’application.</p>
           </div>
           <div class="button-row compact-button-row">
@@ -1762,11 +1830,119 @@ onUnmounted(() => {
       </div>
     </template>
 
+    <template v-else-if="activeAdminTab === 'history'">
+      <article class="panel admin-notification-history-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>🕘 Historique des notifications</h2>
+            <p class="muted">Jusqu’aux 10 dernières notifications envoyées et aux 10 dernières reçues correspondant aux filtres.</p>
+          </div>
+          <button class="button button-secondary button-small" type="button" :disabled="loadingNotificationHistory" @click="loadNotificationHistory">
+            {{ loadingNotificationHistory ? 'Actualisation…' : 'Actualiser' }}
+          </button>
+        </div>
+
+        <div class="admin-notification-history-filters">
+          <label class="field admin-notification-history-user-filter">
+            <span>Utilisateur</span>
+            <input
+              v-model="notificationHistoryUser"
+              type="search"
+              list="notification-history-user-options"
+              autocomplete="off"
+              placeholder="Tous les utilisateurs"
+              @input="scheduleNotificationHistorySearch"
+              @change="loadNotificationHistory"
+            >
+            <datalist id="notification-history-user-options">
+              <option v-for="candidate in notificationHistoryUsers" :key="candidate.id" :value="candidate.email"></option>
+            </datalist>
+          </label>
+
+          <label class="field">
+            <span>Type de notification</span>
+            <select v-model="notificationHistoryDirection" @change="loadNotificationHistory">
+              <option value="all">Toutes</option>
+              <option value="sent">Envoyées</option>
+              <option value="received">Reçues</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Statut</span>
+            <select v-model="notificationHistoryStatus" @change="loadNotificationHistory">
+              <option value="all">Toutes</option>
+              <option value="ok">OK</option>
+              <option value="error">Error</option>
+            </select>
+          </label>
+        </div>
+
+        <hr class="themed-section-divider">
+
+        <p v-if="loadingNotificationHistory" class="muted">Chargement de l’historique…</p>
+        <p v-else-if="notificationHistoryEntries.length === 0" class="empty-state">Aucune notification ne correspond aux filtres actuels.</p>
+
+        <div v-else class="admin-notification-history-list">
+          <article v-for="entry in notificationHistoryEntries" :key="`${entry.direction}-${entry.id}`" class="admin-notification-history-entry">
+            <div class="admin-notification-history-entry-head">
+              <div class="admin-notification-history-badges">
+                <span class="status-pill" :class="entry.direction === 'sent' ? 'notification-direction-sent' : 'notification-direction-received'">{{ formatNotificationHistoryDirection(entry.direction) }}</span>
+                <span class="status-pill" :class="entry.status === 'ok' ? 'status-ok' : 'status-danger'">{{ entry.status === 'ok' ? 'OK' : 'Error' }}</span>
+              </div>
+              <time :datetime="entry.createdAt">{{ formatDateTime(entry.createdAt) }}</time>
+            </div>
+            <div class="admin-notification-history-users">
+              <template v-if="entry.direction === 'sent'">
+                <strong>{{ entry.userEmail }}</strong>
+                <span class="muted">→</span>
+                <button class="button button-secondary button-small notification-history-recipients-button" type="button" @click="openNotificationHistoryRecipients(entry)">Plusieurs utilisateurs</button>
+              </template>
+              <template v-else>
+                <strong>{{ entry.counterpartEmail || 'Serveur' }}</strong>
+                <span class="muted">→</span>
+                <strong>{{ entry.userEmail }}</strong>
+              </template>
+            </div>
+            <strong class="admin-notification-history-title">{{ entry.title }}</strong>
+            <p class="admin-notification-history-body">{{ entry.body }}</p>
+            <p v-if="entry.errorMessage" class="admin-notification-history-error">{{ entry.errorMessage }}</p>
+          </article>
+        </div>
+      </article>
+
+      <div
+        v-if="notificationHistoryRecipientsEntry"
+        class="modal-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="notification-history-recipients-title"
+        @click.self="notificationHistoryRecipientsEntry = null"
+      >
+        <section class="modal-card notification-history-recipients-modal">
+          <div class="modal-heading">
+            <div>
+              <p class="eyebrow">Notification envoyée</p>
+              <h2 id="notification-history-recipients-title">Utilisateurs concernés</h2>
+            </div>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="notificationHistoryRecipientsEntry = null"><X :size="20" /></button>
+          </div>
+          <p class="muted compact"><strong>{{ notificationHistoryRecipientsEntry.userEmail }}</strong> a déclenché cette notification pour {{ notificationHistoryRecipientsEntry.recipients.length }} utilisateur{{ notificationHistoryRecipientsEntry.recipients.length > 1 ? 's' : '' }}.</p>
+          <div class="notification-history-recipient-list">
+            <div v-for="recipient in notificationHistoryRecipientsEntry.recipients" :key="recipient.userId" class="notification-history-recipient-row">
+              <span>{{ recipient.email }}</span>
+              <span class="status-pill" :class="recipient.status === 'ok' ? 'status-ok' : 'status-danger'">{{ recipient.status === 'ok' ? 'OK' : 'Error' }}</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </template>
+
     <template v-else-if="activeAdminTab === 'logs'">
       <article class="panel">
         <div class="panel-heading log-panel-heading">
           <div>
-            <h2>Logs</h2>
+            <h2>📋 Logs</h2>
             <p class="muted">Les logs sont conservés 1 heure par défaut et au maximum 7 jours. Aucun mot de passe ni cookie n’est enregistré.</p>
           </div>
           <div class="button-row compact-button-row">

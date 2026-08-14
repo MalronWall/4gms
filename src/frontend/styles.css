@@ -5364,3 +5364,147 @@ h3 {
   background: #fff8e7;
   color: #704500;
 }
+
+/* Shared themed section dividers and administrator notification history. */
+.themed-section-divider {
+  width: 100%;
+  height: 2px;
+  margin: 18px 0;
+  border: 0;
+  background: var(--primary);
+}
+
+.compact-section-divider {
+  margin: 4px 0;
+}
+
+.admin-notification-history-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.admin-notification-history-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(140px, 180px) minmax(140px, 180px);
+  gap: 12px;
+  align-items: end;
+}
+
+.admin-notification-history-list {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-notification-history-entry {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.admin-notification-history-entry-head,
+.admin-notification-history-users {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-notification-history-entry-head time {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.admin-notification-history-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-notification-history-users {
+  justify-content: flex-start;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-notification-history-title {
+  overflow-wrap: anywhere;
+}
+
+.admin-notification-history-body,
+.admin-notification-history-error {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.admin-notification-history-body {
+  color: var(--text-muted);
+}
+
+.admin-notification-history-error {
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+@media (max-width: 700px) {
+  .admin-notification-history-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-notification-history-user-filter {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Notification-history direction chips and compact recipient details. */
+.notification-direction-sent {
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+
+.notification-direction-received {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.notification-history-recipients-button {
+  min-height: 28px;
+  padding: 4px 9px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.notification-history-recipients-modal {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.notification-history-recipient-list {
+  display: grid;
+  gap: 8px;
+  max-height: min(55vh, 460px);
+  overflow-y: auto;
+}
+
+.notification-history-recipient-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+
+.notification-history-recipient-row > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

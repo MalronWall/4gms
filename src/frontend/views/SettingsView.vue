@@ -553,10 +553,10 @@ onUnmounted(() => {
     <AppAlert v-if="message" type="success" :message="message" />
 
     <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
-      <button type="button" :class="{ active: activeTab === 'locations' }" @click="activeTab = 'locations'">Établissements</button>
-      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">Notifications</button>
-      <button type="button" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">Vue du planning</button>
-      <button type="button" :class="{ active: activeTab === 'preferences' }" @click="activeTab = 'preferences'">Préférences</button>
+      <button type="button" :class="{ active: activeTab === 'locations' }" @click="activeTab = 'locations'">🏢 Établissements</button>
+      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">🔔 Notifications</button>
+      <button type="button" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">📅 Vue du planning</button>
+      <button type="button" :class="{ active: activeTab === 'preferences' }" @click="activeTab = 'preferences'">🎨 Préférences</button>
     </div>
 
     <div v-if="activeTab === 'notifications'" class="notification-help-row">
@@ -582,7 +582,7 @@ onUnmounted(() => {
       <article v-show="activeTab === 'locations'" class="panel settings-panel">
         <div>
           <p class="eyebrow">Mes établissements</p>
-          <h2>Identité et accès personnel</h2>
+          <h2>🪪 Identité et accès personnel</h2>
         </div>
 
         <div v-if="settings.locations.length === 0" class="empty-state compact-empty">Aucun établissement configuré.</div>
@@ -617,6 +617,8 @@ onUnmounted(() => {
                 </select>
               </label>
 
+              <hr class="themed-section-divider compact-section-divider">
+
               <div class="personal-credential-settings">
                 <div class="credential-settings-form">
                   <label class="field">
@@ -641,7 +643,7 @@ onUnmounted(() => {
 
                 <div class="section-title-with-icon">
                   <KeyRound :size="18" />
-                  <strong>Accès personnel 4escape</strong>
+                  <strong>🔐 Accès personnel 4escape</strong>
                 </div>
 
                 <div class="credential-disclosure">
@@ -668,7 +670,7 @@ onUnmounted(() => {
         <div class="panel-heading">
           <div>
             <p class="eyebrow">Notifications</p>
-            <h2>Notifications et alertes</h2>
+            <h2>🔔 Notifications et alertes</h2>
             <p class="muted compact">Chaque escape possède ses préférences de réservation et d’alertes.</p>
           </div>
         </div>
@@ -744,7 +746,7 @@ onUnmounted(() => {
       <article v-show="activeTab === 'planning'" class="panel settings-panel">
         <div>
           <p class="eyebrow">Affichage</p>
-          <h2>Vue du planning</h2>
+          <h2>🗓️ Vue du planning</h2>
           <p class="muted">Le changement est enregistré et appliqué immédiatement à l’onglet Plannings.</p>
         </div>
 
@@ -768,10 +770,12 @@ onUnmounted(() => {
         </div>
       </article>
 
+      <hr v-show="activeTab === 'planning'" class="themed-section-divider">
+
       <article v-show="activeTab === 'planning'" class="panel settings-panel planning-fields-panel">
         <div>
           <p class="eyebrow">Affichage</p>
-          <h2>Champs affichés</h2>
+          <h2>🧾 Champs affichés</h2>
           <p class="muted">La date, l’heure de début et la salle sont toujours affichées. Les options ci-dessous ajoutent les informations complémentaires.</p>
         </div>
 
@@ -791,13 +795,13 @@ onUnmounted(() => {
       <article v-show="activeTab === 'preferences'" class="panel settings-panel">
         <div>
           <p class="eyebrow">Préférences</p>
-          <h2>Thème et journée de Game Master</h2>
+          <h2>🎨 Thème et journée de Game Master</h2>
         </div>
 
         <div class="preference-section">
           <div class="section-title-with-icon">
             <Palette :size="18" />
-            <strong>Couleur principale</strong>
+            <strong>🎨 Couleur principale</strong>
           </div>
           <div class="theme-color-grid">
             <button
@@ -815,10 +819,12 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <hr class="themed-section-divider">
+
         <div class="preference-section">
           <div class="section-title-with-icon">
             <Palette :size="18" />
-            <strong>Fond de l’application</strong>
+            <strong>🌓 Fond de l’application</strong>
           </div>
           <p class="muted compact">Choisis entre un fond noir, un gris plus clair ou un thème blanc.</p>
           <div class="theme-background-grid">
@@ -837,9 +843,11 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <hr class="themed-section-divider">
+
         <div class="planning-day-boundary-setting">
           <label class="field">
-            <span>Début d’une journée de Game Master</span>
+            <span>🕕 Début d’une journée de Game Master</span>
             <select :value="dayStartHour" @change="changeDayStartHour(($event.target as HTMLSelectElement).value)">
               <option :value="6">06:00 — les parties de 00:00 à 05:59 restent sur la veille</option>
               <option :value="0">00:00 — journée civile classique</option>

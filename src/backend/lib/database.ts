@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
 
 export type AppDatabase = Database.Database
 
@@ -318,6 +318,27 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user_id
       ON push_subscriptions(user_id);
 
+    CREATE TABLE IF NOT EXISTS notification_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      direction TEXT NOT NULL,
+      status TEXT NOT NULL,
+      counterpart_user_id INTEGER,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      error_message TEXT,
+      batch_id TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (counterpart_user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notification_history_user_created
+      ON notification_history(user_id, created_at DESC, id DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_notification_history_filters
+      ON notification_history(direction, status, created_at DESC, id DESC);
+
     CREATE TABLE IF NOT EXISTS availability_catalog_cache (
       location_id INTEGER PRIMARY KEY,
       tasks_json TEXT NOT NULL DEFAULT '[]',
@@ -441,6 +462,17 @@ export const createDatabase = (dataDir: string) => {
       database.exec(`ALTER TABLE user_notification_preferences ADD COLUMN ${column} ${type}`)
     }
   }
+
+  const notificationHistoryColumns = database.prepare('PRAGMA table_info(notification_history)').all() as Array<{ name: string }>
+
+  if (!notificationHistoryColumns.some(column => column.name === 'batch_id')) {
+    database.exec('ALTER TABLE notification_history ADD COLUMN batch_id TEXT')
+  }
+
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS idx_notification_history_batch
+      ON notification_history(batch_id, user_id, direction, created_at DESC, id DESC)
+  `)
 
   const registrationCodeColumns = database.prepare('PRAGMA table_info(location_registration_codes)').all() as Array<{ name: string }>
   const registrationCodeMigrations = [
@@ -1709,6 +1741,215 @@ export const listLocationNotificationPreferences = (database: AppDatabase, locat
     const userId = (row as { userId: number }).userId
     return { userId, ...getUserNotificationPreference(database, userId, locationId) }
   })
+
+// Store one user-facing notification history entry without coupling delivery code to SQL details.
+export const createNotificationHistoryEntry = (
+  database: AppDatabase,
+  entry: {
+    userId: number
+    direction: NotificationHistoryDirection
+    status: NotificationHistoryStatus
+    counterpartUserId?: number | null
+    title: string
+    body: string
+    errorMessage?: string | null
+    batchId?: string | null
+  }
+) => database.prepare(`
+  INSERT INTO notification_history (
+    user_id, direction, status, counterpart_user_id, title, body, error_message, batch_id, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+`).run(
+  entry.userId,
+  entry.direction,
+  entry.status,
+  entry.counterpartUserId ?? null,
+  entry.title,
+  entry.body,
+  entry.errorMessage ?? null,
+  entry.batchId ?? null,
+  new Date().toISOString()
+).lastInsertRowid
+
+// Return lightweight account choices for the administrator notification-history filter.
+export const listNotificationHistoryUsers = (database: AppDatabase) => database
+  .prepare('SELECT id, email FROM users ORDER BY email COLLATE NOCASE ASC')
+  .all() as Array<{ id: number; email: string }>
+
+// Return the ten latest sent actions and ten latest received notifications matching administrator filters.
+export const listNotificationHistory = (
+  database: AppDatabase,
+  filters: {
+    userSearch?: string
+    direction?: 'all' | NotificationHistoryDirection
+    status?: 'all' | NotificationHistoryStatus
+    limit?: number
+  } = {}
+) => {
+  interface HistoryRow {
+    id: number
+    userId: number
+    userEmail: string
+    direction: NotificationHistoryDirection
+    status: NotificationHistoryStatus
+    counterpartUserId: number | null
+    counterpartEmail: string | null
+    batchId: string | null
+    title: string
+    body: string
+    errorMessage: string | null
+    createdAt: string
+  }
+
+  const userSearch = filters.userSearch?.trim().toLocaleLowerCase('fr') || ''
+  const limit = Math.min(Math.max(filters.limit ?? 10, 1), 100)
+  const direction = filters.direction ?? 'all'
+  const status = filters.status ?? 'all'
+  const entries: AdminNotificationHistoryEntry[] = []
+
+  if (direction === 'all' || direction === 'received') {
+    const clauses = ["history.direction = 'received'"]
+    const values: Array<string | number> = []
+
+    if (userSearch) {
+      clauses.push('LOWER(users.email) LIKE ?')
+      values.push(`%${userSearch}%`)
+    }
+
+    if (status !== 'all') {
+      clauses.push('history.status = ?')
+      values.push(status)
+    }
+
+    values.push(limit)
+    const rows = database.prepare(`
+      SELECT
+        history.id,
+        history.user_id AS userId,
+        users.email AS userEmail,
+        history.direction,
+        history.status,
+        history.counterpart_user_id AS counterpartUserId,
+        counterpart.email AS counterpartEmail,
+        history.batch_id AS batchId,
+        history.title,
+        history.body,
+        history.error_message AS errorMessage,
+        history.created_at AS createdAt
+      FROM notification_history AS history
+      INNER JOIN users ON users.id = history.user_id
+      LEFT JOIN users AS counterpart ON counterpart.id = history.counterpart_user_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY history.created_at DESC, history.id DESC
+      LIMIT ?
+    `).all(...values) as HistoryRow[]
+
+    entries.push(...rows.map(row => ({
+      id: row.id,
+      userId: row.userId,
+      userEmail: row.userEmail,
+      direction: 'received' as const,
+      status: row.status,
+      counterpartUserId: row.counterpartUserId,
+      counterpartEmail: row.counterpartEmail,
+      recipients: [],
+      title: row.title,
+      body: row.body,
+      errorMessage: row.errorMessage,
+      createdAt: row.createdAt
+    })))
+  }
+
+  if (direction === 'all' || direction === 'sent') {
+    const clauses = ["history.direction = 'sent'"]
+    const values: Array<string | number> = []
+
+    if (userSearch) {
+      clauses.push('LOWER(users.email) LIKE ?')
+      values.push(`%${userSearch}%`)
+    }
+
+    const sentRows = database.prepare(`
+      SELECT
+        history.id,
+        history.user_id AS userId,
+        users.email AS userEmail,
+        history.direction,
+        history.status,
+        history.counterpart_user_id AS counterpartUserId,
+        counterpart.email AS counterpartEmail,
+        history.batch_id AS batchId,
+        history.title,
+        history.body,
+        history.error_message AS errorMessage,
+        history.created_at AS createdAt
+      FROM notification_history AS history
+      INNER JOIN users ON users.id = history.user_id
+      LEFT JOIN users AS counterpart ON counterpart.id = history.counterpart_user_id
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY history.created_at DESC, history.id DESC
+    `).all(...values) as HistoryRow[]
+
+    const grouped = new Map<string, AdminNotificationHistoryEntry>()
+
+    for (const row of sentRows) {
+      const groupKey = `${row.userId}:${row.batchId || `legacy-${row.id}`}`
+      let group = grouped.get(groupKey)
+
+      if (!group) {
+        group = {
+          id: row.id,
+          userId: row.userId,
+          userEmail: row.userEmail,
+          direction: 'sent',
+          status: row.status,
+          counterpartUserId: null,
+          counterpartEmail: null,
+          recipients: [],
+          title: row.title,
+          body: row.body,
+          errorMessage: row.errorMessage,
+          createdAt: row.createdAt
+        }
+        grouped.set(groupKey, group)
+      }
+
+      if (row.counterpartUserId && row.counterpartEmail) {
+        group.recipients.push({
+          userId: row.counterpartUserId,
+          email: row.counterpartEmail,
+          status: row.status,
+          errorMessage: row.errorMessage
+        })
+      }
+
+      if (row.status === 'error') {
+        group.status = 'error'
+      }
+    }
+
+    const sentEntries = [...grouped.values()]
+      .filter(entry => status === 'all' || entry.status === status)
+      .slice(0, limit)
+      .map(entry => {
+        const failedRecipients = entry.recipients.filter(recipient => recipient.status === 'error')
+        const errorMessage = entry.status === 'error'
+          ? failedRecipients.length === 1
+            ? failedRecipients[0]?.errorMessage || entry.errorMessage
+            : `${failedRecipients.length} destinataire${failedRecipients.length > 1 ? 's' : ''} en erreur sur ${entry.recipients.length}`
+          : null
+
+        return { ...entry, errorMessage }
+      })
+
+    entries.push(...sentEntries)
+  }
+
+  return entries.sort((left, right) => {
+    const dateComparison = right.createdAt.localeCompare(left.createdAt)
+    return dateComparison !== 0 ? dateComparison : right.id - left.id
+  })
+}
 
 // Read planning display preferences with safe defaults for users created before this feature.
 export const getUserPlanningPreferences = (database: AppDatabase, userId: number): UserPlanningPreferences => {

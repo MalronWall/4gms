@@ -20,6 +20,8 @@ La version courante sépare les rafraîchissements du planning, renforce l'obser
 - les synchronisations automatiques des Game Masters disposent maintenant de logs de début, succès et erreur, comme les autres tâches importantes
 - de nouveaux tests couvrent le remplacement partiel du cache planning, la frontière `06:00`, les deux fréquences de planning et la pagination/recherche des logs
 - un échec d'une synchronisation planning automatique ou au démarrage reste journalisé et conserve le cache précédent sans pouvoir arrêter le backend à cause d'un rejet de Promise non géré
+- `Admin > Historique` affiche jusqu’aux 10 dernières actions Push `Envoyées` et aux 10 dernières notifications `Reçues` correspondant aux filtres ; les notifications reçues indiquent leur origine (`Serveur` ou email utilisateur), tandis que les actions utilisateur regroupent leurs destinataires dans une modale
+- les onglets et titres de sections de `Paramètres` et `Admin` utilisent désormais des émojis, et les sections distinctes sont séparées par un trait de 2 px reprenant la couleur principale choisie dans les préférences
 
 ## État de la v1.0.6
 
@@ -211,6 +213,7 @@ POST   /api/admin/impersonate
 GET    /api/admin/users
 PUT    /api/admin/users/:id
 DELETE /api/admin/users/:id
+GET    /api/admin/notifications/history
 
 PUT    /api/admin/locations/:id/registration-code
 PUT    /api/admin/settings/planning-sync
@@ -618,6 +621,10 @@ Un administrateur dispose également d’un bouton `Actualiser` pour forcer la s
 La recherche continue de prendre en compte l’email, le rôle, les affiliations, les identités GM, les appareils et les préférences de notifications même lorsque ces informations ne sont pas toutes affichées directement dans le tableau.
 
 La ligne `Voir en tant que` propose `-- Choisir --`, puis `Nouveau`, puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
+
+`Admin > Historique` conserve une vue administrateur des notifications Push. Pour les filtres actifs, l'écran affiche au maximum les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues`, soit jusqu'à 20 entrées avec `Type de notification : Toutes`. Le champ `Utilisateur` accepte une recherche libre et propose les comptes enregistrés ; `Type de notification` permet de choisir `Toutes`, `Envoyées` ou `Reçues`, et `Statut` permet de choisir `Toutes`, `OK` ou `Error`. La chip `Envoyée` est bleue et la chip `Reçue` verte.
+
+Une notification automatique n'est jamais ajoutée comme `Envoyée` : sa ligne `Reçue` affiche `Serveur -> email_utilisateur`. Lorsqu'une alerte, un retour ou une autre action est déclenchée par un utilisateur, chaque destinataire reçoit sa propre ligne `Reçue` au format `email_expediteur -> email_destinataire`. Côté `Envoyée`, l'action est regroupée pour l'expéditeur au format `email_expediteur -> Plusieurs utilisateurs` ; le bouton ouvre une modale listant tous les destinataires concernés et leur résultat de livraison. `OK` signifie qu'au moins un appareil Push du destinataire a accepté l'envoi ; `Error` signale qu'aucun appareil n'a accepté la notification, notamment lorsqu'aucun appareil Push actif n'est enregistré.
 
 Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supprimer le dernier administrateur.
 

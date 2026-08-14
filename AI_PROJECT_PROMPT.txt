@@ -41,7 +41,7 @@ Commandes Git habituelles, sauf contexte particulier :
 Conventions de livraison :
 - les commits de livraison utilisent toujours le format `Release vx.x.x: concise description` ;
 - le descriptif du commit doit toujours être rédigé en anglais ;
-- le ZIP de livraison reprend le nom du projet puis le nom du commit, en remplaçant uniquement les caractères incompatibles avec un nom de fichier ; son nom doit donc lui aussi être en anglais ;
+- le ZIP de livraison doit avoir un nom court et lisible en anglais, commençant par le nom du projet et reprenant de façon concise le sujet du commit sans recopier inutilement son intitulé complet ;
 - lorsqu'une demande constitue un correctif de la version courante, conserve cette même version même si quelques ajustements supplémentaires sont ajoutés à la demande ; n'incrémente la version que lorsqu'il s'agit réellement d'une nouvelle release.
 - lors de correctifs successifs sur une même version, le descriptif du nouveau commit doit reprendre le descriptif du commit précédent et le combiner avec le nouveau sujet afin de former un libellé cumulatif ; le nom du ZIP doit suivre ce nouveau nom de commit cumulé.
 
@@ -318,6 +318,16 @@ Retours utilisateur :
 - l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
 - la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin.
 
+Admin > Historique — notifications :
+- afficher au maximum les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues` correspondant aux filtres, soit jusqu'à 20 lignes quand le filtre de type est sur `Toutes` ;
+- une notification `Reçue` affiche toujours son origine puis son destinataire : `Serveur -> utilisateur` pour une notification automatique, ou `email_utilisateur -> destinataire` pour une alerte, un retour ou une autre action déclenchée par un utilisateur ;
+- créer une ligne `Reçue` distincte pour chaque destinataire réellement ciblé ;
+- une ligne `Envoyée` ne doit exister que pour une action déclenchée par un utilisateur, jamais pour un envoi automatique du serveur ;
+- regrouper les destinataires d'une même action utilisateur dans la vue `Envoyée` et afficher `email_utilisateur -> Plusieurs utilisateurs`, le bouton ouvrant une modale listant tous les destinataires concernés ;
+- le filtre précédemment nommé `Sens` doit être libellé explicitement `Type de notification` ;
+- la chip `Envoyée` est bleue et la chip `Reçue` est verte.
+- filtres disponibles : utilisateur, `Type de notification` (`Toutes`, `Envoyées`, `Reçues`) et `Statut` (`Toutes`, `OK`, `Error`).
+
 Erreurs :
 - ne jamais exposer des messages techniques bruts comme `Failed to fetch` à l'utilisateur ;
 - traduire en français avec un message compréhensible ;
@@ -335,6 +345,11 @@ Erreurs :
 ============================================================
 9. ADMIN / RETOURS / INSCRIPTIONS
 ============================================================
+
+Présentation Admin / Paramètres :
+- les tabs de `Admin` et `Paramètres` utilisent des émojis cohérents pour faciliter le repérage visuel ;
+- les différentes sections à l’intérieur de chaque tab utilisent également un émoji cohérent dans leur titre ;
+- séparer visuellement les sections successives par un `hr` de `2px` utilisant exactement la couleur principale choisie dans `Préférences -> Couleur principale`.
 
 Comptes :
 - interface mobile-first compacte ;

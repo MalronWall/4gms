@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import path from 'node:path'
 import webpush from 'web-push'
 import {
+  createNotificationHistoryEntry,
   deletePushSubscription,
   listPushSubscriptionsForUser,
   type AppDatabase
@@ -54,6 +55,11 @@ interface TemplatePayloadOptions {
   appUrl?: string
   bookingUrl?: string
   alertContext?: AlertActionContext
+}
+
+interface NotificationSendOptions {
+  senderUserId?: number | null
+  historyBatchId?: string | null
 }
 
 // Load persisted VAPID keys or generate them once inside the private data directory.
@@ -179,9 +185,10 @@ export class NotificationService {
   }
 
   // Send one arbitrary notification to all devices registered for a user.
-  async sendToUser(userId: number, payload: PushPayload) {
+  async sendToUser(userId: number, payload: PushPayload, options: NotificationSendOptions = {}) {
     const subscriptions = listPushSubscriptionsForUser(this.database, userId)
     let sent = 0
+    let lastErrorMessage = subscriptions.length === 0 ? 'Aucun appareil Push actif pour ce compte' : null
 
     for (const subscription of subscriptions) {
       try {
@@ -204,12 +211,45 @@ export class NotificationService {
         if (statusCode === 404 || statusCode === 410) {
           deletePushSubscription(this.database, subscription.endpoint)
           this.logService.write('warning', 'push', 'Subscription Push expirée supprimée', { userId, statusCode })
+          lastErrorMessage = `Subscription Push expirée (code HTTP ${statusCode})`
           continue
         }
 
         const message = error instanceof Error ? error.message : 'Erreur Web Push inconnue'
+        lastErrorMessage = message
         this.logService.write('error', 'push', 'Échec d’envoi d’une notification Push', { userId, statusCode, message })
       }
+    }
+
+    const status = sent > 0 ? 'ok' : 'error'
+
+    try {
+      createNotificationHistoryEntry(this.database, {
+        userId,
+        direction: 'received',
+        status,
+        counterpartUserId: options.senderUserId ?? null,
+        title: payload.title,
+        body: payload.body,
+        errorMessage: status === 'error' ? lastErrorMessage : null,
+        batchId: options.historyBatchId ?? null
+      })
+
+      if (options.senderUserId) {
+        createNotificationHistoryEntry(this.database, {
+          userId: options.senderUserId,
+          direction: 'sent',
+          status,
+          counterpartUserId: userId,
+          title: payload.title,
+          body: payload.body,
+          errorMessage: status === 'error' ? lastErrorMessage : null,
+          batchId: options.historyBatchId ?? null
+        })
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erreur d’historique inconnue'
+      this.logService.write('warning', 'push', 'Impossible d’enregistrer l’historique de notification', { userId, message })
     }
 
     return sent

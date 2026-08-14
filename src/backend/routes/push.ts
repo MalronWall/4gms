@@ -145,12 +145,14 @@ export const registerPushRoutes = (
       return
     }
 
+    const notificationTag = `4gms-test-${Date.now()}`
+    const historyBatchId = `4gms-test-${user.id}-${Date.now()}`
     const sent = await notificationService.sendToUser(user.id, {
       title: '4GMs',
       body: 'Les notifications fonctionnent sur cet appareil.',
       url: '/',
-      tag: `4gms-test-${Date.now()}`
-    })
+      tag: notificationTag
+    }, { senderUserId: user.id, historyBatchId })
 
     if (sent === 0) {
       return reply.code(409).send({ message: 'Aucun appareil Push actif pour ce compte' })
