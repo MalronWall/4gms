@@ -86,7 +86,7 @@ Sources normales :
 - `package.json` : unique source de version maintenue manuellement ;
 - `package-lock.json` : synchronisé par npm.
 
-Le backend lit la version depuis `package.json`. Le build Vite réutilise cette même version pour le frontend et l'injecte dans le Service Worker. Ne crée pas de fichier de patch notes, de validation de patch notes ni de logique d'affichage de notes de version.
+Le backend lit la version depuis `package.json`. Le build Vite réutilise cette même version pour le frontend et l'injecte dans le Service Worker. Le build injecte également dans le Service Worker un identifiant unique de build afin que chaque déploiement soit détecté comme une mise à jour PWA, même lorsqu'un correctif conserve le même numéro de version. Ne crée pas de fichier de patch notes, de validation de patch notes ni de logique d'affichage de notes de version.
 
 Quand une mise à jour PWA est prête :
 - afficher la modale de mise à jour ;

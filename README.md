@@ -785,7 +785,7 @@ Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la 
 
 ### Version et mise à jour PWA
 
-Le numéro de version n'est plus recopié manuellement dans le backend, le frontend, le Service Worker ou le README. `package.json` est l'unique source maintenue manuellement ; `package-lock.json` est synchronisé par npm. Le backend lit directement `package.json`, Vite expose la même version au frontend et le build l'injecte dans le Service Worker.
+Le numéro de version n'est plus recopié manuellement dans le backend, le frontend, le Service Worker ou le README. `package.json` est l'unique source maintenue manuellement ; `package-lock.json` est synchronisé par npm. Le backend lit directement `package.json`, Vite expose la même version au frontend et le build l'injecte dans le Service Worker. Vite injecte aussi un identifiant propre à chaque build dans le Service Worker : son contenu change donc à chaque déploiement, y compris lors d'un correctif qui conserve le même numéro de version, afin que le navigateur détecte la mise à jour et affiche la modale `Mise à jour disponible`.
 
 Le clic sur le logo affiche la version issue de `package.json` ainsi que la date du build injectée par Vite. Il n'existe plus de fichier, de validation ni de modale de patch notes.
 

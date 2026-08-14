@@ -16,6 +16,7 @@ describe('AI project handoff prompt', () => {
     expect(prompt).toContain('Ne mets pas le numéro de version courant en dur dans ce fichier')
     expect(prompt).toContain('À chaque modification significative')
     expect(prompt).toContain('unique source de version maintenue manuellement')
+    expect(prompt).toContain('un identifiant unique de build')
     expect(prompt).toContain('Ne crée pas de fichier de patch notes')
     expect(prompt).toContain('README')
     expect(prompt).toContain('adapte ou ajoute les tests concernés')

@@ -12,6 +12,7 @@ const packageMetadata = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 ) as PackageMetadata
 const buildTimestamp = new Date().toISOString()
+const serviceWorkerBuildId = buildTimestamp.replace(/[^0-9A-Za-z]/g, '')
 
 // Inject the package version into the built service worker without duplicating it in source files.
 const serviceWorkerVersionPlugin = () => ({
@@ -26,7 +27,16 @@ const serviceWorkerVersionPlugin = () => ({
       throw new Error('Service worker version placeholder is missing')
     }
 
-    writeFileSync(serviceWorkerPath, source.replaceAll('__4GMS_VERSION__', packageMetadata.version))
+    if (!source.includes('__4GMS_BUILD_ID__')) {
+      throw new Error('Service worker build identifier placeholder is missing')
+    }
+
+    writeFileSync(
+      serviceWorkerPath,
+      source
+        .replaceAll('__4GMS_VERSION__', packageMetadata.version)
+        .replaceAll('__4GMS_BUILD_ID__', serviceWorkerBuildId)
+    )
   }
 })
 

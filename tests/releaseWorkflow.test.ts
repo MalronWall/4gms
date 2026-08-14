@@ -60,9 +60,10 @@ describe('release automation', () => {
     expect(packageLock.version).toBe(packageJson.version)
     expect(backendVersion).toContain("readFileSync(new URL('../../package.json', import.meta.url)")
     expect(backendVersion).not.toContain(`'${packageJson.version}'`)
-    expect(serviceWorker).toContain('4gms-shell-v__4GMS_VERSION__')
+    expect(serviceWorker).toContain('4gms-shell-v__4GMS_VERSION__-__4GMS_BUILD_ID__')
     expect(serviceWorker).not.toContain(packageJson.version)
-    expect(viteConfig).toContain("source.replaceAll('__4GMS_VERSION__', packageMetadata.version)")
+    expect(viteConfig).toContain(".replaceAll('__4GMS_VERSION__', packageMetadata.version)")
+    expect(viteConfig).toContain(".replaceAll('__4GMS_BUILD_ID__', serviceWorkerBuildId)")
     expect(viteConfig).not.toContain(packageJson.version)
     expect(readme).not.toContain(packageJson.version)
 

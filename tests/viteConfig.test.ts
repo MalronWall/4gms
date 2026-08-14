@@ -24,9 +24,11 @@ describe('Vite development proxy', () => {
     expect(vitestConfig.test?.onStackTrace).toBeTypeOf('function')
   })
 
-  it('injects the package version into the built service worker', () => {
+  it('injects the package version and a unique build identifier into the built service worker', () => {
     const plugin = viteConfig.plugins?.find(candidate => candidate && typeof candidate === 'object' && 'name' in candidate && candidate.name === '4gms-service-worker-version')
 
     expect(plugin).toBeTruthy()
+    expect(readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8')).toContain(".replaceAll('__4GMS_BUILD_ID__', serviceWorkerBuildId)")
+    expect(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')).toContain('__4GMS_BUILD_ID__')
   })
 })

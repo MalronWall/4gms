@@ -55,6 +55,7 @@ describe('PWA branding assets', () => {
 
     expect(pwaSource).toContain('void registration.update()')
     expect(pwaSource).toContain('4gms-pwa-update-available')
+    expect(readAsset('public/sw.js')).toContain('__4GMS_BUILD_ID__')
   })
 
   it('offers explicit PWA installation from the login screen with browser and iOS fallbacks', () => {
