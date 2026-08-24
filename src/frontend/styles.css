@@ -5196,6 +5196,29 @@ h3 {
   flex-wrap: wrap;
 }
 
+.admin-other-sync-force {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.admin-other-sync-scope {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-right: auto;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 750;
+  flex-wrap: wrap;
+}
+
 .admin-other-sync-prefix,
 .admin-other-sync-schedule > span {
   color: var(--text);
@@ -5205,7 +5228,8 @@ h3 {
 }
 
 .admin-other-sync-schedule input,
-.admin-other-sync-schedule select {
+.admin-other-sync-schedule select,
+.admin-other-sync-scope input {
   min-height: 38px;
   padding: 7px 9px;
   border: 1px solid var(--border-strong);
@@ -5216,12 +5240,17 @@ h3 {
 }
 
 .admin-other-sync-schedule input:focus,
-.admin-other-sync-schedule select:focus {
+.admin-other-sync-schedule select:focus,
+.admin-other-sync-scope input:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(152, 27, 43, 0.16);
 }
 
 .admin-other-sync-count {
+  width: 76px;
+}
+
+.admin-other-sync-scope-value {
   width: 76px;
 }
 
@@ -5270,8 +5299,14 @@ h3 {
     align-items: stretch;
   }
 
-  .admin-other-sync-schedule .button {
+  .admin-other-sync-schedule .button,
+  .admin-other-sync-force-button {
     width: 100%;
+  }
+
+  .admin-other-sync-scope {
+    width: 100%;
+    margin-right: 0;
   }
 }
 

@@ -294,11 +294,15 @@ Planification de chaque actualisation :
 - minutes : aucune précision supplémentaire ;
 - CRON : expression libre + bouton d'information ouvrant `https://crontab.guru/`.
 
-- `Planning de la journée` actualise uniquement la journée opérationnelle en cours de 06:00 à 06:00 le lendemain, toutes les 10 minutes par défaut ;
-- `Plannings en cache` actualise le cache multi-semaines de tous les GMs, toutes les 30 minutes par défaut ;
-- une synchronisation complète du cache compte aussi comme une actualisation réussie de la journée pour éviter un second appel immédiat ;
-- le rafraîchissement de la journée doit remplacer uniquement cette plage 06:00→06:00 dans le cache et l'historique, sans supprimer les jours futurs déjà en cache.
+- chaque `.admin-other-sync-row` possède un bouton `Forcer actualisation` ; les lignes concernées exposent aussi leur portée éditable directement à côté du bouton ; une portée saisie pour forcer est appliquée immédiatement sans être enregistrée tant que l'administrateur ne clique pas sur `Enregistrer` ;
+- `Planning de la journée` actualise la journée opérationnelle 4escape en cours et un nombre configurable de journées opérationnelles précédentes, `0` par défaut, toutes les 10 minutes par défaut ; ces fenêtres techniques restent toujours découpées de 06:00 à 06:00 indépendamment de la préférence d'affichage 00:00/06:00 de chaque utilisateur ;
+- `Plannings en cache` actualise pour tous les GMs un nombre configurable de semaines calendaires au total, semaine courante comprise, `3` par défaut, toutes les 30 minutes par défaut ;
+- l'horizon du cache Planning doit toujours aller jusqu'au lundi 06:00 exclus afin de conserver entièrement la dernière journée opérationnelle du dimanche, y compris les sessions du lundi entre 00:00 et 05:59 ; une grande portée doit être acquise en segments sous la limite de pages 4escape puis remplacée seulement après leur réussite complète ;
+- `Stats` réactualise la journée civile courante et un nombre configurable de journées civiles précédentes, `7` par défaut, toutes les 30 minutes par défaut ;
+- une synchronisation complète du cache compte aussi comme une actualisation réussie de la journée puisqu'elle couvre également la portée de journées opérationnelles configurée, afin d'éviter un second appel immédiat ;
+- le rafraîchissement de la journée remplace uniquement sa plage opérationnelle configurée dans `planning_cache`, sans supprimer les jours futurs déjà en cache et sans jamais écrire dans `planning_history`.
 - un échec d'une synchronisation planning automatique ou au démarrage doit être journalisé et conserver le cache précédent sans arrêter le backend ; aucune Promise interne de sérialisation ne doit produire de rejet non géré.
+- mémoriser séparément le dernier essai automatique et le dernier succès : après un échec, ne pas marteler 4escape chaque minute mais attendre la prochaine échéance configurée, sans avancer le checkpoint métier utilisé pour combler les données manquées.
 
 Les planifications de Planning de la journée, Plannings en cache et Stats doivent réellement piloter leurs jobs backend, pas seulement leur affichage. Toutes les planifications sont évaluées chaque minute afin de respecter les heures/CRON exacts. Conserver la migration des anciennes valeurs exprimées uniquement en minutes.
 
@@ -404,6 +408,13 @@ Retours :
 - les fenêtres, regroupements et compteurs Stats utilisent exclusivement le vrai début local des sessions et des journées civiles [00:00, 00:00 le lendemain[, jamais la date de la page source 4escape ;
 - une synchronisation civile doit demander aussi la page source 4escape précédente lorsque la fenêtre commence avant 06:00, fusionner les pages adjacentes, puis exclure par `item.start` tout ce qui est hors de la fenêtre civile cible ; cette règle doit rester centralisée avec l'acquisition Planning ;
 - `planning_history` appartient exclusivement aux synchronisations Stats : les jobs Planning ne doivent ni le remplacer ni le mettre à jour avec leurs fenêtres opérationnelles 06:00→06:00 ;
+- l'actualisation Stats automatique est glissante : elle reprend aujourd'hui et les N journées civiles précédentes configurées, traverse les changements de mois, et s'élargit aux journées manquées depuis le dernier succès après une interruption ; le premier remplissage du mois courant reste complet du 1er à aujourd'hui ;
+- une actualisation Stats forcée respecte exactement la portée N affichée, soit [J-N 00:00, J+1 00:00[, sans être élargie par l'ancienneté du dernier passage ou par le remplissage initial ; une portion de mois ne doit jamais marquer à tort ce mois comme entièrement rempli ;
+- une actualisation Stats forcée ne doit jamais avancer le checkpoint de rattrapage automatique : un prochain passage planifié doit encore combler toutes les journées manquées depuis le dernier succès automatique/démarrage ;
+- lorsqu'une portée traverse plusieurs mois, toutes les réponses 4escape doivent être acquises et validées avant la moindre écriture, puis les segments sont persistés dans une seule transaction ; une erreur tardive conserve donc intégralement l'historique et les états précédents ;
+- un HTTP 200 4escape sans collection de planning explicite, ou contenant une erreur explicite, est un échec et ne doit jamais être interprété comme une journée vide ni effacer l'historique ; `eventsData: []` reste une vraie réponse vide valide ;
+- l'identité canonique d'une réservation historique est son `bookingId`, y compris lorsqu'elle change de créneau ou de mois ; dédoublonner globalement les trois mois visibles avant tout filtre de mois, de futur ou de Game Master, en préférant la représentation la plus récemment synchronisée ;
+- sérialiser toutes les écritures Stats par établissement, fusionner les backfills de vue identiques pendant qu'ils sont actifs pour éviter une file créée par le polling, mais ne jamais absorber une actualisation forcée dans une synchronisation automatique plus étroite ;
 - toute correction du parsing ou des fenêtres susceptible de réparer des mois déjà marqués synchronisés doit invalider une fois `stats_sync_state` par une migration afin de déclencher leur reconstruction ;
 - Dans les listes de parties, trier du plus récent au plus ancien : les anciennes parties du mois restent en bas.
 - En vue Jour par jour, seule la journée la plus récente, placée tout en haut, est ouverte par défaut ; les autres sont repliées et l'utilisateur peut ensuite modifier leur état.

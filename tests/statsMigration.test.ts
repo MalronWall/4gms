@@ -19,26 +19,28 @@ afterEach(() => {
 })
 
 describe('Stats cache migrations', () => {
-  it('records the latest Stats parser refresh migration', () => {
+  it('records the latest Stats canonical history refresh migration', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-migration-'))
     const database = createDatabase(directory)
-    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v7'").get() as { value: string } | undefined
+    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v8'").get() as { value: string } | undefined
 
     expect(migration?.value).toBe('done')
     database.close()
   })
 
-  it('invalidates completed months once so corrected civil windows are backfilled again', () => {
+  it('invalidates completed months and rolling state once so canonical history is backfilled again', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-rebuild-'))
     let database = createDatabase(directory)
     const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
     setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-08-24T01:00:00.000Z')
-    database.prepare("DELETE FROM app_settings WHERE key = 'migration_stats_sync_v7'").run()
+    database.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('other_sync_last_run:stats:1', '2026-08-24T01:00:00.000Z', '2026-08-24T01:00:00.000Z')").run()
+    database.prepare("DELETE FROM app_settings WHERE key = 'migration_stats_sync_v8'").run()
     database.close()
 
     database = createDatabase(directory)
     expect(getPlanningStatsSyncAt(database, locationId, '2026-08')).toBeNull()
-    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v7'").get()).toEqual({ value: 'done' })
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'other_sync_last_run:stats:1'").get()).toBeUndefined()
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v8'").get()).toEqual({ value: 'done' })
     database.close()
   })
 })

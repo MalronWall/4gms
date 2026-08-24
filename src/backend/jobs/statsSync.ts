@@ -1,10 +1,17 @@
 import cron from 'node-cron'
-import { getPlanningStatsSyncAt, listLocations, type AppDatabase } from '../lib/database.js'
+import { listLocations, type AppDatabase } from '../lib/database.js'
 import { LogService } from '../services/logService.js'
-import { getOtherSyncSchedule, isOtherSyncScheduleDue } from '../services/maintenanceSettings.js'
-import { getAllowedStatsMonths, syncLocationStats } from '../services/statsSyncService.js'
+import {
+  getOtherSyncLastRunAt,
+  getOtherSyncSchedule,
+  getOtherSyncScheduleReferenceAt,
+  getOtherSyncScopeValue,
+  isOtherSyncScheduleDue,
+  setOtherSyncLastAttemptAt
+} from '../services/maintenanceSettings.js'
+import { syncLocationStatsRolling } from '../services/statsSyncService.js'
 
-// Refresh only today's mutable Stats data when the configured automatic schedule is due.
+// Refresh the configured rolling civil range, including the previous month when the lookback crosses a boundary.
 export const syncDueStatsLocations = async (
   database: AppDatabase,
   encryptionKey: Buffer,
@@ -14,17 +21,20 @@ export const syncDueStatsLocations = async (
   now = new Date()
 ) => {
   const schedule = getOtherSyncSchedule(database, 'stats')
-  const currentMonth = getAllowedStatsMonths(now, timezone)[0] as string
+  const pastDays = getOtherSyncScopeValue(database, 'stats') ?? 7
 
   for (const location of listLocations(database)) {
-    const lastSyncAt = getPlanningStatsSyncAt(database, location.id, currentMonth)
+    const lastSyncAt = getOtherSyncLastRunAt(database, 'stats', location.id)
+    const scheduleReferenceAt = getOtherSyncScheduleReferenceAt(database, 'stats', location.id, lastSyncAt)
 
-    if (!isOtherSyncScheduleDue(schedule, lastSyncAt, now, timezone)) {
+    if (!isOtherSyncScheduleDue(schedule, scheduleReferenceAt, now, timezone)) {
       continue
     }
 
+    setOtherSyncLastAttemptAt(database, 'stats', location.id, now.toISOString())
+
     try {
-      await syncLocationStats(database, encryptionKey, timezone, logService, location.id, currentMonth, trigger)
+      await syncLocationStatsRolling(database, encryptionKey, timezone, logService, location.id, pastDays, trigger, now)
     } catch {
       // The service keeps the previous history and writes the detailed error log.
     }

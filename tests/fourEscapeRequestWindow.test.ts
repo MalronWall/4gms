@@ -15,6 +15,50 @@ const createBookedEvent = (id: string, start: string, roomId: string) => ({
   booking: { _id: id, game_master: ['gm-window'], enabled: true }
 })
 
+const fetchSnapshotWithPlanningPayload = async (payload: unknown) => {
+  const originalFetch = globalThis.fetch
+
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input)
+
+    if (url.endsWith('/login') && init.method === 'POST') {
+      return new Response('', { status: 302 })
+    }
+
+    if (url.endsWith('/login')) {
+      return new Response('<html><body><select name="premise"></select></body></html>')
+    }
+
+    if (url.endsWith('/admin/rooms/members')) {
+      return new Response('<html><body>members</body></html>')
+    }
+
+    if (url.includes('/admin/planning?date=')) {
+      return new Response('<html><body>planning</body></html>')
+    }
+
+    if (url.endsWith('/admin/planning/json')) {
+      return Response.json(payload)
+    }
+
+    return new Response('Not found', { status: 404 })
+  }
+
+  try {
+    const client = new FourEscapeClient('https://window.4escape.io')
+    return await client.fetchPlanningSnapshot({
+      username: 'user',
+      password: 'password',
+      premiseIds: ['premise-1'],
+      timezone: 'Europe/Paris',
+      start: '2026-08-11T06:00:00',
+      end: '2026-08-12T06:00:00'
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
 describe('4escape source-page request windows', () => {
   it('requests both source pages needed for one complete civil day', () => {
     expect(getFourEscapeRequestWindow({
@@ -201,5 +245,48 @@ describe('4escape source-page request windows', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+
+  it('rejects a successful HTTP response without an explicit planning collection', async () => {
+    await expect(fetchSnapshotWithPlanningPayload({})).rejects.toThrow(
+      '4escape a renvoyé un planning dans un format inattendu'
+    )
+  })
+
+  it('accepts an explicit empty eventsData collection as an empty planning day', async () => {
+    const snapshot = await fetchSnapshotWithPlanningPayload({ eventsData: [] })
+
+    expect(snapshot.items).toEqual([])
+    expect(snapshot.diagnostics).toMatchObject({
+      daysRequested: 1,
+      rawEventCount: 0,
+      populatedDayCount: 0
+    })
+  })
+
+  it('rejects an explicit 4escape error even when an empty collection is present', async () => {
+    await expect(fetchSnapshotWithPlanningPayload({
+      error: 'temporary upstream failure',
+      eventsData: []
+    })).rejects.toThrow('4escape a refusé la récupération du planning')
+  })
+
+  it.each([
+    [[{ error: 'temporary upstream failure' }]],
+    [{ metadata: { error: 'temporary upstream failure' }, eventsData: [] }]
+  ])('rejects an explicit error nested in a successful HTTP payload', async payload => {
+    await expect(fetchSnapshotWithPlanningPayload(payload)).rejects.toThrow(
+      '4escape a refusé la récupération du planning'
+    )
+  })
+
+  it('does not confuse an error-like business field on a real event with a transport failure', async () => {
+    const event = {
+      ...createBookedEvent('valid-with-error-field', '2026-08-11 12:00:00', 'room-valid'),
+      error: 'legacy booking annotation'
+    }
+    const snapshot = await fetchSnapshotWithPlanningPayload([event])
+
+    expect(snapshot.items).toHaveLength(1)
   })
 })

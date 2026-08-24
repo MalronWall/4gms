@@ -12,7 +12,7 @@ import {
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
-import { FourEscapeClient } from './fourEscapeClient.js'
+import { FourEscapeClient, mergeNormalizedPlanningItems } from './fourEscapeClient.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import {
@@ -22,8 +22,10 @@ import {
 import { NotificationService } from './notificationService.js'
 import {
   getCurrentOperationalPlanningWindow,
+  getOperationalPlanningWindow,
   getPlanningWindow,
-  isPlanningItemInsideOperationalWindow
+  isPlanningItemInsideOperationalWindow,
+  splitPlanningCacheWindow
 } from './planningWindow.js'
 import { readLocationCredentials } from './locationService.js'
 import { realtimeService } from './realtimeService.js'
@@ -160,7 +162,10 @@ const performLocationPlanningSync = async (
   logService: LogService,
   notificationService: NotificationService,
   locationId: number,
-  trigger: 'manual' | 'automatic' | 'startup'
+  trigger: 'manual' | 'automatic' | 'startup',
+  calendarWeeks: number,
+  pastDays: number,
+  now: Date
 ): Promise<PlanningSyncResult> => {
   const location = findLocationById(database, locationId)
 
@@ -168,7 +173,7 @@ const performLocationPlanningSync = async (
     throw new Error('Établissement 4escape introuvable')
   }
 
-  const range = getPlanningWindow(new Date(), timezone)
+  const range = getPlanningWindow(now, timezone, calendarWeeks, pastDays)
   const previous = listPlanningCache(database, locationId)
 
   logService.write('info', 'planning-sync', 'Synchronisation du cache planning démarrée', {
@@ -184,13 +189,36 @@ const performLocationPlanningSync = async (
     const credentials = readLocationCredentials(database, encryptionKey, locationId)
     const premiseIds = location.premises.map(premise => premise.id)
     const client = new FourEscapeClient(location.baseUrl)
-    const snapshot = await client.fetchPlanningSnapshot({
-      ...credentials,
-      premiseIds,
-      timezone,
-      start: range.start,
-      end: range.end
-    })
+    const snapshots = []
+
+    for (const segment of splitPlanningCacheWindow(range)) {
+      snapshots.push(await client.fetchPlanningSnapshot({
+        ...credentials,
+        premiseIds,
+        timezone,
+        start: segment.start,
+        end: segment.end
+      }))
+    }
+
+    const planningMembers = [...new Map(
+      snapshots.flatMap(snapshot => snapshot.planningMembers).map(member => [member.externalId, member])
+    ).values()]
+    const rooms = [...new Map(
+      snapshots.flatMap(snapshot => snapshot.rooms).map(room => [room.externalId, room])
+    ).values()]
+    const snapshot = {
+      items: mergeNormalizedPlanningItems(snapshots.map(part => part.items)),
+      planningMembers,
+      rooms,
+      diagnostics: {
+        daysRequested: snapshots.reduce((total, part) => total + part.diagnostics.daysRequested, 0),
+        rawEventCount: snapshots.reduce((total, part) => total + part.diagnostics.rawEventCount, 0),
+        populatedDayCount: snapshots.reduce((total, part) => total + part.diagnostics.populatedDayCount, 0),
+        roomCount: rooms.length,
+        planningMemberCount: planningMembers.length
+      }
+    }
     const syncedAt = new Date().toISOString()
 
     mergeGmMembers(database, locationId, snapshot.planningMembers)
@@ -241,7 +269,7 @@ const performLocationPlanningSync = async (
   }
 }
 
-// Refresh only the active 06:00→06:00 operational day and merge it into the longer planning cache.
+// Refresh the active operational day plus the configured preceding days while notifying only for the active day.
 const performLocationPlanningTodaySync = async (
   database: AppDatabase,
   encryptionKey: Buffer,
@@ -249,7 +277,9 @@ const performLocationPlanningTodaySync = async (
   logService: LogService,
   notificationService: NotificationService,
   locationId: number,
-  trigger: 'automatic' | 'startup'
+  trigger: 'manual' | 'automatic' | 'startup',
+  pastDays: number,
+  now: Date
 ): Promise<PlanningSyncResult> => {
   const location = findLocationById(database, locationId)
 
@@ -257,9 +287,10 @@ const performLocationPlanningTodaySync = async (
     throw new Error('Établissement 4escape introuvable')
   }
 
-  const range = getCurrentOperationalPlanningWindow(new Date(), timezone)
+  const currentRange = getCurrentOperationalPlanningWindow(now, timezone)
+  const range = getOperationalPlanningWindow(now, timezone, pastDays)
   const previous = listPlanningCache(database, locationId)
-    .filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
+    .filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
 
   logService.write('info', 'planning-today-sync', 'Synchronisation du planning de la journée démarrée', {
     locationId,
@@ -280,6 +311,7 @@ const performLocationPlanningTodaySync = async (
       end: range.end
     })
     const items = snapshot.items.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
+    const currentItems = items.filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
     const syncedAt = new Date().toISOString()
 
     mergeGmMembers(database, locationId, snapshot.planningMembers)
@@ -288,7 +320,7 @@ const performLocationPlanningTodaySync = async (
     setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
     const members = listGmMembers(database, locationId)
     const transitions = previous.length > 0
-      ? findReservationTransitions(previous, items)
+      ? findReservationTransitions(previous, currentItems)
       : []
     const notificationsSent = await notifyReservationTransitions(
       database,
@@ -335,7 +367,10 @@ export const syncLocationPlanning = (
   logService: LogService,
   notificationService: NotificationService,
   locationId: number,
-  trigger: 'manual' | 'automatic' | 'startup'
+  trigger: 'manual' | 'automatic' | 'startup',
+  calendarWeeks = 3,
+  pastDays = 0,
+  now = new Date()
 ) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningSync(
   database,
   encryptionKey,
@@ -343,7 +378,10 @@ export const syncLocationPlanning = (
   logService,
   notificationService,
   locationId,
-  trigger
+  trigger,
+  calendarWeeks,
+  pastDays,
+  now
 ))
 
 // Queue one lightweight refresh for the current operational planning day.
@@ -354,7 +392,9 @@ export const syncLocationPlanningToday = (
   logService: LogService,
   notificationService: NotificationService,
   locationId: number,
-  trigger: 'automatic' | 'startup'
+  trigger: 'manual' | 'automatic' | 'startup',
+  pastDays = 0,
+  now = new Date()
 ) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningTodaySync(
   database,
   encryptionKey,
@@ -362,7 +402,9 @@ export const syncLocationPlanningToday = (
   logService,
   notificationService,
   locationId,
-  trigger
+  trigger,
+  pastDays,
+  now
 ))
 
 // Return the most recent planning refresh timestamp visible to end users.

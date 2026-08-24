@@ -3,7 +3,9 @@ import type { AppDatabase } from '../lib/database.js'
 import { listLocations } from '../lib/database.js'
 import {
   getOtherSyncSchedule,
-  isOtherSyncScheduleDue
+  getOtherSyncScheduleReferenceAt,
+  isOtherSyncScheduleDue,
+  setOtherSyncLastAttemptAt
 } from '../services/maintenanceSettings.js'
 import { syncLocationMembers } from '../services/locationService.js'
 import { LogService } from '../services/logService.js'
@@ -19,10 +21,18 @@ export const syncDueGmLocations = async (
   const schedule = getOtherSyncSchedule(database, 'gmMembers')
 
   for (const location of listLocations(database)) {
-    if (!isOtherSyncScheduleDue(schedule, location.lastMembersSyncAt, now, timezone)) {
+    const scheduleReferenceAt = getOtherSyncScheduleReferenceAt(
+      database,
+      'gmMembers',
+      location.id,
+      location.lastMembersSyncAt
+    )
+
+    if (!isOtherSyncScheduleDue(schedule, scheduleReferenceAt, now, timezone)) {
       continue
     }
 
+    setOtherSyncLastAttemptAt(database, 'gmMembers', location.id, now.toISOString())
     logService.write('info', 'gm-sync', 'Synchronisation des Game Masters démarrée', { locationId: location.id })
 
     try {

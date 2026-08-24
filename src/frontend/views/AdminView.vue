@@ -34,6 +34,19 @@ interface ConnectionTestResponse {
   gmCount: number
 }
 
+interface OtherSyncForceResponse {
+  success: boolean
+  locationCount: number
+  successCount: number
+  failureCount: number
+  itemCount: number
+  failures: Array<{
+    locationId: number
+    label: string
+    message: string
+  }>
+}
+
 interface UserDraft {
   isAdmin: boolean
   affiliations: Record<string, boolean>
@@ -80,6 +93,7 @@ const logRetentionUnit = ref<LogRetentionUnit>('hours')
 const loadingSyncSettings = ref(false)
 const otherSyncs = ref<AdminOtherSyncSetting[]>([])
 const savingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
+const forcingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
   { value: 'months', label: 'mois' },
   { value: 'weeks', label: 'semaine(s)' },
@@ -931,6 +945,52 @@ const formatOtherSyncSchedule = (schedule: AdminOtherSyncSetting['schedule']) =>
   return `Tou(te)s les ${schedule.every} minute(s)`
 }
 
+// Clone synchronization settings so form edits never mutate an API response shared elsewhere.
+const cloneOtherSyncSettings = (settings: AdminOtherSyncSetting[]) => settings.map(setting => ({
+  ...setting,
+  schedule: { ...setting.schedule },
+  defaultSchedule: { ...setting.defaultSchedule },
+  scope: setting.scope ? { ...setting.scope } : null
+}))
+
+// Keep scope-sensitive explanations accurate while the administrator edits their value.
+const formatOtherSyncDescription = (setting: AdminOtherSyncSetting) => {
+  const scopeValue = setting.scope?.value
+
+  if (setting.key === 'planningToday' && scopeValue !== undefined) {
+    if (scopeValue === 0) {
+      return 'Actualise la journée opérationnelle en cours. Sa frontière reste fixée de 06:00 à 06:00 le lendemain.'
+    }
+
+    const previousDays = scopeValue === 1 ? 'la journée précédente' : `les ${scopeValue} journées précédentes`
+    return `Actualise la journée opérationnelle en cours et ${previousDays}. Chaque journée reste fixée de 06:00 à 06:00 le lendemain.`
+  }
+
+  if (setting.key === 'planning' && scopeValue !== undefined) {
+    const weeks = scopeValue === 1 ? '1 semaine calendaire au total' : `${scopeValue} semaines calendaires au total`
+    return `Actualise ${weeks}, semaine en cours comprise, pour tous les GMs de chaque établissement.`
+  }
+
+  if (setting.key === 'stats' && scopeValue !== undefined) {
+    if (scopeValue === 0) {
+      return 'Réactualise la journée civile en cours, de 00:00 à 00:00, sans dépendre des journées 4escape.'
+    }
+
+    const previousDays = scopeValue === 1 ? 'la journée précédente' : `les ${scopeValue} journées précédentes`
+    return `Réactualise la journée civile en cours et ${previousDays}, de 00:00 à 00:00, même après un changement de mois.`
+  }
+
+  return setting.description
+}
+
+// Render the persisted default scope next to the default automatic schedule.
+const formatOtherSyncDefaultScope = (setting: AdminOtherSyncSetting) => {
+  if (!setting.scope) return ''
+
+  const unit = setting.scope.unit === 'days' ? 'jour(s)' : 'semaine(s) calendaire(s)'
+  return ` · portée ${setting.scope.defaultValue} ${unit}`
+}
+
 // Clone notification templates before editing so a cancelled API request never mutates a shared response object.
 const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
 
@@ -1001,11 +1061,7 @@ const loadPersonalizationSettings = async () => {
     const response = await apiRequest<AppSettingsResponse>('/api/settings')
 
     if (response.admin) {
-      otherSyncs.value = response.admin.otherSyncs.map(setting => ({
-        ...setting,
-        schedule: { ...setting.schedule },
-        defaultSchedule: { ...setting.defaultSchedule }
-      }))
+      otherSyncs.value = cloneOtherSyncSettings(response.admin.otherSyncs)
       notificationTemplates.value = cloneNotificationTemplates(response.admin.notificationTemplates)
     }
   } catch (caughtError) {
@@ -1046,19 +1102,45 @@ const saveOtherSyncSchedule = async (setting: AdminOtherSyncSetting) => {
   try {
     const response = await apiRequest<{ schedule: AdminOtherSyncSetting['schedule']; otherSyncs: AdminOtherSyncSetting[] }>(`/api/admin/settings/other-syncs/${setting.key}`, {
       method: 'PUT',
-      body: JSON.stringify({ schedule: setting.schedule })
+      body: JSON.stringify({
+        schedule: setting.schedule,
+        scopeValue: setting.scope?.value ?? null
+      })
     })
     setting.schedule = { ...response.schedule }
-    otherSyncs.value = response.otherSyncs.map(item => ({
-      ...item,
-      schedule: { ...item.schedule },
-      defaultSchedule: { ...item.defaultSchedule }
-    }))
+    otherSyncs.value = cloneOtherSyncSettings(response.otherSyncs)
     message.value = `Planification « ${setting.label} » enregistrée.`
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Planification invalide (code HTTP 400)', 400)
   } finally {
     savingOtherSyncKey.value = null
+  }
+}
+
+// Force one refresh with the currently displayed scope and summarize partial failures without hiding successes.
+const forceOtherSync = async (setting: AdminOtherSyncSetting) => {
+  if (forcingOtherSyncKey.value !== null) return
+
+  forcingOtherSyncKey.value = setting.key
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<OtherSyncForceResponse>(`/api/admin/settings/other-syncs/${setting.key}/force`, {
+      method: 'POST',
+      body: JSON.stringify({ scopeValue: setting.scope?.value ?? null })
+    })
+    const itemSummary = `${response.itemCount} élément(s) traité(s)`
+
+    if (response.failureCount > 0) {
+      error.value = `Actualisation « ${setting.label} » partielle : ${response.successCount}/${response.locationCount} établissement(s), ${response.failureCount} échec(s), ${itemSummary}.`
+    } else {
+      message.value = `Actualisation « ${setting.label} » terminée : ${response.successCount}/${response.locationCount} établissement(s), ${itemSummary}.`
+    }
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, `Impossible de forcer l’actualisation « ${setting.label} »`)
+  } finally {
+    forcingOtherSyncKey.value = null
   }
 }
 
@@ -1606,8 +1688,8 @@ onUnmounted(() => {
           <div v-for="setting in otherSyncs" :key="setting.key" class="admin-other-sync-row">
             <div class="admin-other-sync-copy">
               <strong>{{ setting.label }}</strong>
-              <span>{{ setting.description }}</span>
-              <small>Par défaut : {{ formatOtherSyncSchedule(setting.defaultSchedule) }}</small>
+              <span>{{ formatOtherSyncDescription(setting) }}</span>
+              <small>Par défaut : {{ formatOtherSyncSchedule(setting.defaultSchedule) }}{{ formatOtherSyncDefaultScope(setting) }}</small>
             </div>
 
             <div class="admin-other-sync-schedule">
@@ -1653,8 +1735,35 @@ onUnmounted(() => {
                 </a>
               </template>
 
-              <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key" @click="saveOtherSyncSchedule(setting)">
+              <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key || forcingOtherSyncKey === setting.key" @click="saveOtherSyncSchedule(setting)">
                 {{ savingOtherSyncKey === setting.key ? 'Enregistrement…' : 'Enregistrer' }}
+              </button>
+            </div>
+
+            <div class="admin-other-sync-force">
+              <label v-if="setting.scope" class="admin-other-sync-scope">
+                <span>{{ setting.scope.label }}</span>
+                <input
+                  v-model.number="setting.scope.value"
+                  class="admin-other-sync-scope-value"
+                  type="number"
+                  :min="setting.scope.min"
+                  :max="setting.scope.max"
+                  step="1"
+                  :disabled="savingOtherSyncKey === setting.key || forcingOtherSyncKey === setting.key"
+                  :aria-label="`${setting.scope.label} pour ${setting.label}`"
+                >
+                <span>{{ setting.scope.unit === 'days' ? 'jour(s)' : 'semaine(s)' }}</span>
+              </label>
+
+              <button
+                class="button button-secondary button-small admin-other-sync-force-button"
+                type="button"
+                :disabled="forcingOtherSyncKey !== null || savingOtherSyncKey === setting.key"
+                @click="forceOtherSync(setting)"
+              >
+                <RefreshCw :size="15" :class="{ spinning: forcingOtherSyncKey === setting.key }" />
+                {{ forcingOtherSyncKey === setting.key ? 'Actualisation…' : 'Forcer actualisation' }}
               </button>
             </div>
           </div>

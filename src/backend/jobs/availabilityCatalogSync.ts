@@ -3,7 +3,9 @@ import { getAvailabilityCatalog, listLocations, type AppDatabase } from '../lib/
 import { syncAvailabilityCatalogForLocation } from '../services/availabilityService.js'
 import {
   getOtherSyncSchedule,
-  isOtherSyncScheduleDue
+  getOtherSyncScheduleReferenceAt,
+  isOtherSyncScheduleDue,
+  setOtherSyncLastAttemptAt
 } from '../services/maintenanceSettings.js'
 import { LogService } from '../services/logService.js'
 
@@ -19,10 +21,18 @@ export const syncDueAvailabilityCatalogs = async (
 
   for (const location of listLocations(database)) {
     const cache = getAvailabilityCatalog(database, location.id)
+    const scheduleReferenceAt = getOtherSyncScheduleReferenceAt(
+      database,
+      'availabilityCatalog',
+      location.id,
+      cache.updatedAt
+    )
 
-    if (!isOtherSyncScheduleDue(schedule, cache.updatedAt, now, timezone)) {
+    if (!isOtherSyncScheduleDue(schedule, scheduleReferenceAt, now, timezone)) {
       continue
     }
+
+    setOtherSyncLastAttemptAt(database, 'availabilityCatalog', location.id, now.toISOString())
 
     try {
       await syncAvailabilityCatalogForLocation(database, encryptionKey, location.id)

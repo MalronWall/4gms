@@ -228,6 +228,9 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_planning_history_location_start
       ON planning_history(location_id, start_at);
 
+    CREATE INDEX IF NOT EXISTS idx_planning_history_location_booking
+      ON planning_history(location_id, booking_id);
+
     CREATE TABLE IF NOT EXISTS stats_sync_state (
       location_id INTEGER NOT NULL,
       month_key TEXT NOT NULL,
@@ -582,6 +585,19 @@ export const createDatabase = (dataDir: string) => {
       INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
     `).run(statsSyncV7MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV8MigrationKey = 'migration_stats_sync_v8'
+  const statsSyncV8Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV8MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV8Migration) {
+    // Rebuild visible months with canonical booking identities and restart the new rolling lookback state.
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%'").run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV8MigrationKey, 'done', new Date().toISOString())
   }
 
   // Migrate any location created by an earlier schema to the multi-premise table.
@@ -2264,6 +2280,10 @@ export const upsertPlanningHistory = (
   items: PlanningItem[],
   syncedAt = new Date().toISOString()
 ) => {
+  const deletePreviousBookingRows = database.prepare(`
+    DELETE FROM planning_history
+    WHERE location_id = ? AND booking_id = ?
+  `)
   const upsert = database.prepare(`
     INSERT INTO planning_history (
       location_id, cache_key, event_id, start_at, room_id, room_name,
@@ -2281,10 +2301,24 @@ export const upsertPlanningHistory = (
       synced_at = excluded.synced_at
   `)
   const transaction = database.transaction(() => {
+    const bookingIds = new Set(
+      items
+        .map(item => item.bookingId)
+        .filter((bookingId): bookingId is string => Boolean(bookingId))
+    )
+
+    for (const bookingId of bookingIds) {
+      deletePreviousBookingRows.run(locationId, bookingId)
+    }
+
     for (const item of items) {
+      const cacheKey = item.isBooked && item.bookingId
+        ? `booking:${item.bookingId}`
+        : item.cacheKey
+
       upsert.run(
         locationId,
-        item.cacheKey,
+        cacheKey,
         item.id,
         item.start,
         item.roomId,
@@ -2327,7 +2361,7 @@ export const replacePlanningHistoryRange = (
 // Read planning history for one calendar month.
 export const listPlanningHistory = (database: AppDatabase, locationId: number, monthKey: string) => database
   .prepare(`
-    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json
+    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json, synced_at
     FROM planning_history
     WHERE location_id = ? AND substr(start_at, 1, 7) = ?
     ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
@@ -2344,6 +2378,7 @@ export const listPlanningHistory = (database: AppDatabase, locationId: number, m
       is_booked: number
       booking_id: string | null
       icon_urls_json: string
+      synced_at: string
     }
     let gmExternalIds: string[] = []
     let iconUrls: string[] = []
@@ -2371,7 +2406,8 @@ export const listPlanningHistory = (database: AppDatabase, locationId: number, m
       gmExternalIds,
       isBooked: value.is_booked === 1,
       bookingId: value.booking_id,
-      iconUrls
+      iconUrls,
+      syncedAt: value.synced_at
     }
   })
 

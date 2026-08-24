@@ -6,7 +6,14 @@ La version applicative est lue automatiquement depuis `package.json`.
 
 ## État de la version courante
 
-La version courante sépare les rafraîchissements du planning, renforce l'observabilité administrateur et rend les indisponibilités de service immédiatement visibles :
+La version courante fiabilise les journées Planning et Stats autour de minuit, et rend chaque synchronisation administrable directement depuis sa ligne :
+
+- les Stats sont toujours reconstruites et comptées par journées civiles `00:00` → `00:00`, même lorsque 4escape renvoie les parties après minuit depuis la page source de la veille
+- l'actualisation Stats automatique reprend aujourd'hui et les `7` journées civiles précédentes par défaut, y compris lorsqu'elles traversent un changement de mois ; cette durée est modifiable de `0` à `92` jours
+- les réservations Stats sont désormais canonisées par leur identifiant 4escape et dédoublonnées avant les filtres de mois, de futur ou de Game Master, ce qui évite les doubles comptes lors d'un déplacement de partie ou d'un changement de représentation
+- une réponse 4escape invalide ne peut plus être prise pour un planning vide : toutes les réponses d'une portée multi-mois sont validées avant une écriture transactionnelle, afin de conserver l'historique antérieur en cas d'échec
+- chaque ligne de synchronisation Admin propose `Forcer actualisation` ; Planning de la journée, cache Planning et Stats exposent aussi leur portée modifiable, respectivement `0` jour passé, `3` semaines calendaires au total et `7` jours passés par défaut
+- les backfills Stats identiques déclenchés par plusieurs rafraîchissements de vue sont fusionnés, tandis qu'une actualisation forcée reste mise en file et respecte exactement la durée saisie
 
 - lors d'un rechargement ou d'une tentative de connexion impossible à cause d'un problème de communication, l'écran de connexion affiche au premier plan `4GMs n’arrive pas à communiquer correctement avec le service distant`, puis `Veuillez utiliser 4escape en attendant !`, avec le code HTTP de diagnostic
 - le même message de repli est affiché au premier plan dans Planning lorsqu'une erreur `502` remonte depuis le service distant
@@ -437,7 +444,7 @@ Conséquences :
 
 ### Fenêtre synchronisée
 
-La période commence aujourd'hui et se termine à la fin des deux semaines calendaires suivant la semaine actuelle.
+La période commence aujourd'hui et se termine après la dernière journée opérationnelle du dimanche des semaines conservées, soit le lundi à `06:00`. Les parties du lundi entre `00:00` et `05:59` restent ainsi rattachées au dimanche sans être tronquées.
 
 Exemple au lundi 10 août 2026 :
 
@@ -449,9 +456,9 @@ Exemple au lundi 10 août 2026 :
 
 Dans `Admin > Personnalisation > Synchronisation automatique`, **toutes** les actualisations sont présentées à la suite avec le même éditeur :
 
-- `Planning de la journée` : par défaut toutes les `10 minutes`, pour la journée opérationnelle `06:00` → `06:00`
-- `Plannings en cache` : par défaut toutes les `30 minutes`, pour les 2/3 semaines conservées pour tous les GMs
-- `Stats` : par défaut toutes les `30 minutes`
+- `Planning de la journée` : par défaut toutes les `10 minutes`, pour la journée opérationnelle `06:00` → `06:00`, avec `0` journée opérationnelle précédente en plus
+- `Plannings en cache` : par défaut toutes les `30 minutes`, pour `3` semaines calendaires au total, semaine courante comprise, pour tous les GMs
+- `Stats` : par défaut toutes les `30 minutes`, pour la journée civile en cours et les `7` journées civiles précédentes
 - `Game Masters` : par défaut tous les jours à `06:00`
 - `Tâches et types de disponibilité` : par défaut chaque lundi à `06:00`
 
@@ -466,7 +473,11 @@ Pour chaque ligne, l'administrateur peut choisir :
 
 Les cinq tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
 
-Une actualisation manuelle du Planning reste disponible pour l'administrateur indépendamment de sa planification automatique. La date de dernière synchronisation réussie et la dernière erreur éventuelle restent conservées en base.
+Le dernier essai automatique est mémorisé séparément du dernier succès. Une erreur 4escape conserve donc le cache et le checkpoint de rattrapage, puis la tâche attend sa prochaine échéance configurée au lieu de recommencer toutes les minutes.
+
+Chaque ligne possède aussi un bouton `Forcer actualisation`. Les portées de `Planning de la journée` (`0` à `30` jours précédents), `Plannings en cache` (`1` à `4` semaines calendaires) et `Stats` (`0` à `92` jours précédents) sont modifiables sur place. Le bouton utilise immédiatement la valeur affichée sans l'enregistrer ; `Enregistrer` conserve ensemble la planification et la portée pour les prochains passages automatiques.
+
+La date de dernière synchronisation réussie et la dernière erreur éventuelle restent conservées en base.
 
 ## Vues du planning
 
@@ -601,18 +612,20 @@ La récupération applique le même contrat source que le Planning : pour recons
 
 ### Synchronisation Stats
 
-Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions.
+Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions. Chaque passage automatique reprend la journée civile courante et les `7` journées précédentes par défaut ; cette portée est réglable de `0` à `92` jours.
 
 Lorsqu’un mois n’a jamais été synchronisé :
 
 - mois courant : récupération du `1er` jusqu’à aujourd’hui inclus
 - M-1 et M-2 : récupération du premier au dernier jour du mois
 
-Après ce remplissage, les jours historiques terminés ne sont plus interrogés à chaque cycle. Le backend resynchronise la journée civile en cours ; lors d’un changement de date ou après une interruption du serveur, il repart de la dernière journée qui était encore mutable afin de finaliser celle-ci et de combler les éventuels jours manqués. Une fois ces jours figés, les cycles suivants ne concernent plus que la journée actuelle.
+Après ce remplissage, le backend réactualise à chaque cycle la portée glissante configurée. Elle peut traverser un changement de mois : les derniers jours du mois terminé continuent donc à refléter une annulation, un déplacement ou une modification tardive du planning. Après une interruption, la portée est temporairement élargie jusqu'à la dernière journée synchronisée afin de combler les jours manqués, dans la limite des trois mois visibles.
+
+Une actualisation forcée depuis la ligne Admin respecte au contraire exactement la durée affichée : `N` signifie `[aujourd'hui-N à 00:00, demain à 00:00[`. Elle ne déplace pas le checkpoint du dernier succès automatique, afin que le prochain passage planifié conserve son éventuel rattrapage. Toutes les pages source nécessaires sont validées avant que les segments mensuels soient écrits ensemble ; si 4escape renvoie une erreur ou un JSON sans collection de planning explicite, aucune journée ni aucun état de synchronisation n'est effacé.
 
 L’historique SQLite utilisé par cet onglet est écrit uniquement par la synchronisation Stats, avec ses fenêtres civiles. Les synchronisations Planning 06:00 → 06:00 n’y écrivent pas. Lorsqu’une évolution du parsing ou des fenêtres peut réparer des mois déjà considérés comme synchronisés, une migration invalide leur état de remplissage une seule fois afin qu’ils soient reconstruits à la prochaine synchronisation ou consultation.
 
-Un administrateur dispose également d’un bouton `Actualiser` pour forcer la synchronisation du mois sélectionné. La dernière synchronisation réussie est mémorisée séparément pour chaque établissement et chaque mois.
+Un administrateur dispose également du bouton `Actualiser` dans la vue Stats pour reconstruire entièrement le mois sélectionné. Le bouton `Forcer actualisation` de la ligne Admin sert, lui, à corriger précisément les derniers jours choisis. La dernière synchronisation réussie est mémorisée séparément pour chaque établissement et chaque mois.
 
 ## Administration des comptes
 
@@ -638,13 +651,13 @@ Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supp
 
 `Admin > Personnalisation` regroupe toutes les actualisations automatiques dans une liste unique et éditable :
 
-- Planning de la journée : `10 minutes` par défaut, uniquement pour la journée opérationnelle `06:00` → `06:00`
-- Plannings en cache : `30 minutes` par défaut, pour le cache multi-semaines de tous les GMs de chaque établissement
-- Stats : `30 minutes` par défaut
+- Planning de la journée : `10 minutes` par défaut, avec la journée opérationnelle courante et `0` journée précédente en plus
+- Plannings en cache : `30 minutes` par défaut, pour `3` semaines calendaires au total et tous les GMs de chaque établissement
+- Stats : `30 minutes` par défaut, avec aujourd'hui et les `7` journées civiles précédentes
 - Game Masters : `1 jour` par défaut à `06:00`
 - Tâches et types de disponibilité : `1 semaine` par défaut le lundi à `06:00`
 
-Chaque actualisation utilise le même éditeur flexible : tous les X mois/semaines/jours/heures/minutes, ou une expression CRON. Les planifications sont évaluées chaque minute côté backend. Les anciennes fréquences exprimées uniquement en minutes restent migrées automatiquement lorsque nécessaire.
+Chaque actualisation utilise le même éditeur flexible : tous les X mois/semaines/jours/heures/minutes, ou une expression CRON. Les trois portées chiffrées sont éditables dans leur ligne et toutes les lignes proposent un forçage immédiat. Les planifications sont évaluées chaque minute côté backend. Les anciennes fréquences exprimées uniquement en minutes restent migrées automatiquement lorsque nécessaire.
 
 Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, les alertes GM, la réponse `J'arrive` et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
 

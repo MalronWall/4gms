@@ -32,9 +32,13 @@ import {
 } from '../services/planningSettings.js'
 import { getStatsSyncInterval, setStatsSyncInterval } from '../services/statsSettings.js'
 import {
+  getOtherSyncScopeValue,
   getOtherSyncSettings,
+  normalizeOtherSyncSchedule,
+  normalizeOtherSyncScopeValue,
   setOtherSyncInterval,
   setOtherSyncSchedule,
+  setOtherSyncScopeValue,
   type OtherSyncKey
 } from '../services/maintenanceSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
@@ -381,11 +385,23 @@ export const registerSettingsRoutes = (
         return reply.code(404).send({ message: 'Actualisation automatique introuvable' })
       }
 
-      const body = request.body as { schedule?: unknown }
-      const schedule = setOtherSyncSchedule(database, key, body.schedule)
-      logService.write('ok', 'settings', 'Planification d’une actualisation automatique modifiée', { key, unit: schedule.unit })
+      const body = request.body as { schedule?: unknown; scopeValue?: unknown }
+      const validatedSchedule = normalizeOtherSyncSchedule(body.schedule)
+      const validatedScopeValue = body.scopeValue === undefined
+        ? getOtherSyncScopeValue(database, key)
+        : normalizeOtherSyncScopeValue(key, body.scopeValue)
+      const saveSettings = database.transaction(() => ({
+        schedule: setOtherSyncSchedule(database, key, validatedSchedule),
+        scopeValue: setOtherSyncScopeValue(database, key, validatedScopeValue)
+      }))
+      const { schedule, scopeValue } = saveSettings()
+      logService.write('ok', 'settings', 'Planification d’une actualisation automatique modifiée', {
+        key,
+        unit: schedule.unit,
+        scopeValue
+      })
       realtimeService.publish({ type: 'settings-updated' })
-      return { success: true, schedule, otherSyncs: getOtherSyncSettings(database) }
+      return { success: true, schedule, scopeValue, otherSyncs: getOtherSyncSettings(database) }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Intervalle invalide'
       return reply.code(400).send({ message })

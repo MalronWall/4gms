@@ -200,12 +200,23 @@ export interface AdminOtherSyncSchedule {
   cron: string
 }
 
+export interface AdminOtherSyncScope {
+  kind: 'pastDays' | 'calendarWeeks'
+  label: string
+  unit: 'days' | 'weeks'
+  value: number
+  defaultValue: number
+  min: number
+  max: number
+}
+
 export interface AdminOtherSyncSetting {
   key: 'planningToday' | 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
   label: string
   description: string
   schedule: AdminOtherSyncSchedule
   defaultSchedule: AdminOtherSyncSchedule
+  scope: AdminOtherSyncScope | null
 }
 
 

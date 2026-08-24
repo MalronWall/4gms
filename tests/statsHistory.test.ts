@@ -13,7 +13,12 @@ import {
 } from '../src/backend/lib/database.js'
 import type { PlanningItem } from '../src/backend/types.js'
 
-const createItem = (cacheKey: string, start: string, isBooked = true): PlanningItem => ({
+const createItem = (
+  cacheKey: string,
+  start: string,
+  isBooked = true,
+  overrides: Partial<PlanningItem> = {}
+): PlanningItem => ({
   id: cacheKey,
   cacheKey,
   start,
@@ -31,7 +36,8 @@ const createItem = (cacheKey: string, start: string, isBooked = true): PlanningI
   amountTotal: isBooked ? 80 : null,
   bookingId: isBooked ? `booking-${cacheKey}` : null,
   bookingReference: null,
-  bookingSource: null
+  bookingSource: null,
+  ...overrides
 })
 
 describe('planning stats history', () => {
@@ -52,11 +58,17 @@ describe('planning stats history', () => {
         createItem('slot-1', '2026-08-03 19:00:00'),
         createItem('slot-2', '2026-08-04 20:00:00')
       ])
-      upsertPlanningHistory(database, locationId, [createItem('slot-2', '2026-08-04 20:00:00', false)])
+      replacePlanningHistoryRange(
+        database,
+        locationId,
+        '2026-08-04T00:00:00',
+        '2026-08-05T00:00:00',
+        [createItem('slot-2', '2026-08-04 20:00:00', false)]
+      )
       markPlanningStatsBackfill(database, locationId, '2026-08')
 
       expect(listPlanningHistory(database, locationId, '2026-08')).toEqual([
-        expect.objectContaining({ cacheKey: 'slot-1', isBooked: true }),
+        expect.objectContaining({ cacheKey: 'booking:booking-slot-1', isBooked: true }),
         expect.objectContaining({ cacheKey: 'slot-2', isBooked: false })
       ])
       expect(hasPlanningStatsBackfill(database, locationId, '2026-08')).toBe(true)
@@ -86,8 +98,48 @@ describe('planning stats history', () => {
       )
 
       expect(listPlanningHistory(database, locationId, '2026-08')).toEqual([
-        expect.objectContaining({ cacheKey: 'past' }),
-        expect.objectContaining({ cacheKey: 'fresh-today' })
+        expect.objectContaining({ cacheKey: 'booking:booking-past' }),
+        expect.objectContaining({ cacheKey: 'booking:booking-fresh-today' })
+      ])
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('moves one booking across days and months without keeping its stale representation', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-stats-moved-booking-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://moved-booking.4escape.io' })
+      upsertPlanningHistory(
+        database,
+        locationId,
+        [createItem('legacy-slot', '2026-08-31 23:30:00', true, {
+          bookingId: 'booking-moved',
+          gmExternalIds: ['gm-old']
+        })],
+        '2026-08-31T22:00:00.000Z'
+      )
+      upsertPlanningHistory(
+        database,
+        locationId,
+        [createItem('new-slot', '2026-09-01 00:30:00', true, {
+          bookingId: 'booking-moved',
+          gmExternalIds: ['gm-new']
+        })],
+        '2026-09-01T00:05:00.000Z'
+      )
+
+      expect(listPlanningHistory(database, locationId, '2026-08')).toEqual([])
+      expect(listPlanningHistory(database, locationId, '2026-09')).toEqual([
+        expect.objectContaining({
+          cacheKey: 'booking:booking-moved',
+          start: '2026-09-01 00:30:00',
+          gmExternalIds: ['gm-new'],
+          syncedAt: '2026-09-01T00:05:00.000Z'
+        })
       ])
     } finally {
       database.close()

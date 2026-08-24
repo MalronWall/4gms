@@ -5,7 +5,10 @@ import { NotificationService } from '../services/notificationService.js'
 import {
   getOtherSyncLastRunAt,
   getOtherSyncSchedule,
-  isOtherSyncScheduleDue
+  getOtherSyncScheduleReferenceAt,
+  getOtherSyncScopeValue,
+  isOtherSyncScheduleDue,
+  setOtherSyncLastAttemptAt
 } from '../services/maintenanceSettings.js'
 import { syncLocationPlanning, syncLocationPlanningToday } from '../services/planningSyncService.js'
 
@@ -39,9 +42,20 @@ export const syncDuePlanningLocations = async (
 ) => {
   const fullSchedule = getOtherSyncSchedule(database, 'planning')
   const todaySchedule = getOtherSyncSchedule(database, 'planningToday')
+  const fullCalendarWeeks = getOtherSyncScopeValue(database, 'planning') ?? 3
+  const todayPastDays = getOtherSyncScopeValue(database, 'planningToday') ?? 0
 
   for (const location of listLocations(database)) {
-    if (isOtherSyncScheduleDue(fullSchedule, location.lastPlanningSyncAt, now, timezone)) {
+    const fullScheduleReferenceAt = getOtherSyncScheduleReferenceAt(
+      database,
+      'planning',
+      location.id,
+      location.lastPlanningSyncAt
+    )
+
+    if (isOtherSyncScheduleDue(fullSchedule, fullScheduleReferenceAt, now, timezone)) {
+      setOtherSyncLastAttemptAt(database, 'planning', location.id, now.toISOString())
+
       try {
         await syncLocationPlanning(
           database,
@@ -50,7 +64,10 @@ export const syncDuePlanningLocations = async (
           logService,
           notificationService,
           location.id,
-          trigger
+          trigger,
+          fullCalendarWeeks,
+          todayPastDays,
+          now
         )
       } catch {
         // The sync service already persisted a safe error log and retained the previous snapshot.
@@ -59,10 +76,18 @@ export const syncDuePlanningLocations = async (
     }
 
     const lastTodaySyncAt = getOtherSyncLastRunAt(database, 'planningToday', location.id)
+    const todayScheduleReferenceAt = getOtherSyncScheduleReferenceAt(
+      database,
+      'planningToday',
+      location.id,
+      lastTodaySyncAt
+    )
 
-    if (!isOtherSyncScheduleDue(todaySchedule, lastTodaySyncAt, now, timezone)) {
+    if (!isOtherSyncScheduleDue(todaySchedule, todayScheduleReferenceAt, now, timezone)) {
       continue
     }
+
+    setOtherSyncLastAttemptAt(database, 'planningToday', location.id, now.toISOString())
 
     try {
       await syncLocationPlanningToday(
@@ -72,7 +97,9 @@ export const syncDuePlanningLocations = async (
         logService,
         notificationService,
         location.id,
-        trigger
+        trigger,
+        todayPastDays,
+        now
       )
     } catch {
       // The day refresh keeps the existing multi-week cache intact and records the detailed error in application logs.

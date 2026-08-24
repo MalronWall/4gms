@@ -1228,6 +1228,64 @@ const collectPlanningCandidates = (payload: unknown) => {
   return candidates
 }
 
+// Accept only payloads that explicitly expose a planning event collection.
+const isPlanningPayloadEnvelope = (payload: unknown) => {
+  if (Array.isArray(payload)) {
+    return true
+  }
+
+  const visited = new Set<unknown>()
+
+  const containsEventsData = (value: unknown, depth: number): boolean => {
+    if (depth > 6 || (!isRecord(value) && !Array.isArray(value)) || visited.has(value)) {
+      return false
+    }
+
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      return value.some(item => containsEventsData(item, depth + 1))
+    }
+
+    if (Array.isArray(value.eventsData)) {
+      return true
+    }
+
+    return Object.values(value).some(nested => containsEventsData(nested, depth + 1))
+  }
+
+  return containsEventsData(payload, 0)
+}
+
+// Reject explicit error envelopes at any wrapper level without mistaking fields inside a real timestamped event for transport errors.
+const hasExplicitPlanningPayloadError = (payload: unknown) => {
+  const visited = new Set<unknown>()
+
+  const walk = (value: unknown, depth: number): boolean => {
+    if (depth > 6 || (!isRecord(value) && !Array.isArray(value)) || visited.has(value)) {
+      return false
+    }
+
+    visited.add(value)
+
+    if (Array.isArray(value)) {
+      return value.some(item => walk(item, depth + 1))
+    }
+
+    if (extractStart(value)) {
+      return false
+    }
+
+    if (value.success === false || Boolean(value.error)) {
+      return true
+    }
+
+    return Object.values(value).some(nested => walk(nested, depth + 1))
+  }
+
+  return walk(payload, 0)
+}
+
 // Extract the booking identifier used to merge duplicate 4escape representations.
 const extractBookingId = (event: UnknownRecord) => {
   const booking = getRecord(event, 'booking')
@@ -1920,25 +1978,27 @@ export class FourEscapeClient {
 
     const responseText = await jsonResponse.text()
 
+    let payload: unknown
+
     try {
-      const payload = JSON.parse(responseText) as unknown
-
-      if (isRecord(payload) && payload.success === false) {
-        throw new Error('4escape a refusé la récupération du planning')
-      }
-
-      return payload
-    } catch (error) {
-      if (error instanceof Error && error.message === '4escape a refusé la récupération du planning') {
-        throw error
-      }
-
+      payload = JSON.parse(responseText) as unknown
+    } catch {
       if (looksLikeLoginPage(responseText)) {
         throw new Error('La session 4escape a expiré pendant le chargement du planning')
       }
 
       throw new Error('4escape a renvoyé un planning dans un format inattendu')
     }
+
+    if (hasExplicitPlanningPayloadError(payload)) {
+      throw new Error('4escape a refusé la récupération du planning')
+    }
+
+    if (!isPlanningPayloadEnvelope(payload)) {
+      throw new Error('4escape a renvoyé un planning dans un format inattendu')
+    }
+
+    return payload
   }
 
   // Fetch the authenticated booking modal fragment for one cached booking.

@@ -82,36 +82,73 @@ const normalizePlanningLocalTimestamp = (value: string, timezone: string) => {
   return getLocalTimestamp(parsed, timezone)
 }
 
-// Deduplicate Stats by booking first, then by physical room/start to absorb both resource fragments and impossible duplicate sessions.
+// Prefer the latest representation of one logical session, with canonical booking rows as the tie-breaker.
 export const dedupeStatsItems = <T extends {
   cacheKey: string
   start: string
   roomId: string | null
   roomName: string
   bookingId: string | null
+  syncedAt?: string
 }>(items: T[]) => {
-  const bookings = new Map<string, T>()
+  const preferItem = (existing: T | undefined, candidate: T) => {
+    if (!existing) {
+      return candidate
+    }
+
+    const syncedAtComparison = (candidate.syncedAt ?? '').localeCompare(existing.syncedAt ?? '')
+
+    if (syncedAtComparison !== 0) {
+      return syncedAtComparison > 0 ? candidate : existing
+    }
+
+    const candidateIsCanonical = Boolean(candidate.bookingId && candidate.cacheKey === `booking:${candidate.bookingId}`)
+    const existingIsCanonical = Boolean(existing.bookingId && existing.cacheKey === `booking:${existing.bookingId}`)
+
+    if (candidateIsCanonical !== existingIsCanonical) {
+      return candidateIsCanonical ? candidate : existing
+    }
+
+    return existing
+  }
+
+  const stableBookings = new Map<string, T>()
+  const anonymousItems: T[] = []
 
   for (const item of items) {
-    const bookingKey = item.bookingId ? `booking:${item.bookingId}` : `cache:${item.cacheKey}`
+    if (!item.bookingId) {
+      anonymousItems.push(item)
+      continue
+    }
 
-    if (!bookings.has(bookingKey)) {
-      bookings.set(bookingKey, item)
+    stableBookings.set(item.bookingId, preferItem(stableBookings.get(item.bookingId), item))
+  }
+
+  const physicalKey = (item: T) => `${item.start}|${item.roomId || item.roomName}`
+  const stableSessions = new Map<string, T>()
+
+  for (const item of stableBookings.values()) {
+    const key = item.roomId ? `room:${physicalKey(item)}` : `booking:${item.bookingId}`
+    stableSessions.set(key, preferItem(stableSessions.get(key), item))
+  }
+
+  const stablePhysicalKeys = new Set([...stableSessions.values()].map(physicalKey))
+  const anonymousSessions = new Map<string, T>()
+
+  for (const item of anonymousItems) {
+    const key = physicalKey(item)
+
+    if (!stablePhysicalKeys.has(key)) {
+      anonymousSessions.set(key, preferItem(anonymousSessions.get(key), item))
     }
   }
 
-  const physicalSessions = new Map<string, T>()
-
-  for (const item of bookings.values()) {
-    const physicalKey = `${item.start}|${item.roomId || item.roomName}`
-    const existing = physicalSessions.get(physicalKey)
-
-    if (!existing || !existing.bookingId && item.bookingId) {
-      physicalSessions.set(physicalKey, item)
-    }
-  }
-
-  return [...physicalSessions.values()]
+  return [...stableSessions.values(), ...anonymousSessions.values()]
+    .sort((left, right) =>
+      left.start.localeCompare(right.start)
+      || left.roomName.localeCompare(right.roomName)
+      || left.cacheKey.localeCompare(right.cacheKey)
+    )
 }
 
 // Register cache-first Game Master statistics routes with background month backfills.
@@ -155,20 +192,22 @@ export const registerStatsRoutes = (
       const localNow = getLocalTimestamp(now, timezone)
       const isCurrentMonth = monthKey === allowedMonths[0]
       const items = dedupeStatsItems(
-        listPlanningHistory(database, locationId, monthKey)
-          .filter(item => item.isBooked)
-          .filter(item => !isCurrentMonth || normalizePlanningLocalTimestamp(item.start, timezone) <= localNow)
-          .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
-          .map(item => ({
-            id: item.id,
-            cacheKey: item.cacheKey,
-            start: item.start,
-            roomId: item.roomId,
-            roomName: item.roomName,
-            bookingId: item.bookingId,
-            iconUrls: item.iconUrls
-          }))
+        allowedMonths
+          .flatMap(allowedMonth => listPlanningHistory(database, locationId, allowedMonth))
       )
+        .filter(item => item.start.slice(0, 7) === monthKey)
+        .filter(item => item.isBooked)
+        .filter(item => !isCurrentMonth || normalizePlanningLocalTimestamp(item.start, timezone) <= localNow)
+        .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
+        .map(item => ({
+          id: item.id,
+          cacheKey: item.cacheKey,
+          start: item.start,
+          roomId: item.roomId,
+          roomName: item.roomName,
+          bookingId: item.bookingId,
+          iconUrls: item.iconUrls
+        }))
 
       if (!historyReady) {
         void syncLocationStats(database, encryptionKey, timezone, logService, locationId, monthKey, 'view').catch(() => undefined)

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { requireAdmin } from '../lib/auth.js'
 import { findLocationById, type AppDatabase } from '../lib/database.js'
 import { LogService } from '../services/logService.js'
+import { getOtherSyncScopeValue } from '../services/maintenanceSettings.js'
 import { NotificationService } from '../services/notificationService.js'
 import { syncLocationPlanning } from '../services/planningSyncService.js'
 
@@ -37,7 +38,9 @@ export const registerAdminPlanningSyncRoutes = (
         logService,
         notificationService,
         locationId,
-        'manual'
+        'manual',
+        getOtherSyncScopeValue(database, 'planning') ?? 3,
+        getOtherSyncScopeValue(database, 'planningToday') ?? 0
       )
       return { success: true, ...result }
     } catch (error) {

@@ -15,6 +15,11 @@ import {
 } from './fourEscapeClient.js'
 import { readLocationCredentials } from './locationService.js'
 import { LogService } from './logService.js'
+import {
+  getOtherSyncLastRunAt,
+  getOtherSyncScopeValue,
+  setOtherSyncLastRunAt
+} from './maintenanceSettings.js'
 import { realtimeService } from './realtimeService.js'
 
 export type StatsSyncTrigger = 'manual' | 'automatic' | 'startup' | 'view'
@@ -35,7 +40,70 @@ export interface StatsSyncResult {
   mode: 'full-month' | 'mutable-days' | 'cached'
 }
 
-const activeStatsSyncs = new Map<string, Promise<StatsSyncResult>>()
+export interface StatsRollingSyncResult {
+  locationId: number
+  itemCount: number
+  syncedAt: string
+  range: { start: string; end: string }
+  months: string[]
+  segmentCount: number
+  mode: 'rolling-days'
+}
+
+interface StatsRangeSegment {
+  monthKey: string
+  start: string
+  end: string
+}
+
+type PlanningSnapshot = Awaited<ReturnType<FourEscapeClient['fetchPlanningSnapshot']>>
+
+interface FetchedStatsRange {
+  range: StatsRangeSegment
+  items: PlanningSnapshot['items']
+  planningMembers: PlanningSnapshot['planningMembers']
+  rooms: PlanningSnapshot['rooms']
+  widenedStart: string
+}
+
+const statsSyncQueues = new Map<number, Promise<unknown>>()
+const coalescedStatsSyncs = new Map<string, Promise<unknown>>()
+
+// Serialize every Stats write for one location so a forced range can never be absorbed by a narrower automatic refresh.
+const enqueueLocationStatsSync = <T>(locationId: number, operation: () => Promise<T>): Promise<T> => {
+  const previous = statsSyncQueues.get(locationId) ?? Promise.resolve()
+  const task = previous
+    .catch(() => undefined)
+    .then(operation)
+  const clearTrackedQueue = () => {
+    if (statsSyncQueues.get(locationId) === tracked) {
+      statsSyncQueues.delete(locationId)
+    }
+  }
+  const tracked = task.then(
+    () => clearTrackedQueue(),
+    () => clearTrackedQueue()
+  )
+
+  statsSyncQueues.set(locationId, tracked)
+  return task
+}
+
+// Share identical background/view work while it is active so polling cannot grow an unbounded queue.
+const coalesceStatsSync = <T>(key: string, operation: () => Promise<T>): Promise<T> => {
+  const existing = coalescedStatsSyncs.get(key) as Promise<T> | undefined
+
+  if (existing) return existing
+
+  let tracked: Promise<T>
+  tracked = operation().finally(() => {
+    if (coalescedStatsSyncs.get(key) === tracked) {
+      coalescedStatsSyncs.delete(key)
+    }
+  })
+  coalescedStatsSyncs.set(key, tracked)
+  return tracked
+}
 
 // Read local calendar parts without converting 4escape's local planning strings through UTC.
 const getLocalDateParts = (date: Date, timezone: string) => {
@@ -88,7 +156,7 @@ export const normalizeStatsMonth = (monthKey: string | undefined, now: Date, tim
 }
 
 // Shift a civil YYYY-MM-DD key without timezone side effects.
-const shiftCivilDay = (dateKey: string, offset: number) => {
+export const shiftCivilDay = (dateKey: string, offset: number) => {
   const parts = dateKey.split('-').map(Number)
   const year = parts[0] ?? 1970
   const month = parts[1] ?? 1
@@ -145,24 +213,34 @@ export const getCurrentStatsDayRange = (now: Date, timezone: string) => {
   }
 }
 
-// Re-fetch the day that was still mutable during the previous successful sync, plus any missed days and today.
-export const getMutableStatsRange = (lastSyncAt: string | null, now: Date, timezone: string) => {
+// Re-fetch the configured past civil days plus today, while also covering every day missed since the last success.
+export const getMutableStatsRange = (
+  lastSyncAt: string | null,
+  now: Date,
+  timezone: string,
+  pastDays = 7
+) => {
+  if (!Number.isInteger(pastDays) || pastDays < 0 || pastDays > 92) {
+    throw new Error('Le nombre de jours Stats passés doit être compris entre 0 et 92')
+  }
+
   const current = getCurrentStatsDayRange(now, timezone)
-
-  if (!lastSyncAt) {
-    return current
-  }
-
-  const lastSyncDate = new Date(lastSyncAt)
-
-  if (Number.isNaN(lastSyncDate.getTime())) {
-    return current
-  }
-
-  const lastLocal = getLocalDateParts(lastSyncDate, timezone)
-  const lastDay = `${lastLocal.year}-${String(lastLocal.month).padStart(2, '0')}-${String(lastLocal.day).padStart(2, '0')}`
   const currentDay = current.start.slice(0, 10)
-  const startDay = lastDay <= currentDay ? lastDay : currentDay
+  const lookbackDay = shiftCivilDay(currentDay, -pastDays)
+  let startDay = lookbackDay
+
+  if (lastSyncAt) {
+    const lastSyncDate = new Date(lastSyncAt)
+
+    if (!Number.isNaN(lastSyncDate.getTime())) {
+      const lastLocal = getLocalDateParts(lastSyncDate, timezone)
+      const lastDay = `${lastLocal.year}-${String(lastLocal.month).padStart(2, '0')}-${String(lastLocal.day).padStart(2, '0')}`
+
+      if (lastDay < startDay) {
+        startDay = lastDay
+      }
+    }
+  }
 
   return {
     start: `${startDay}T00:00:00`,
@@ -170,7 +248,94 @@ export const getMutableStatsRange = (lastSyncAt: string | null, now: Date, timez
   }
 }
 
-// Synchronize one Stats month while keeping completed historical days immutable after their first successful fetch.
+// Split a civil range at month boundaries so every 4escape acquisition remains below its safe page limit.
+export const splitStatsRangeByMonth = (range: { start: string; end: string }): StatsRangeSegment[] => {
+  const normalizedStart = range.start.replace(' ', 'T').slice(0, 19)
+  const normalizedEnd = range.end.replace(' ', 'T').slice(0, 19)
+
+  if (!/^\d{4}-\d{2}-\d{2}T00:00:00$/.test(normalizedStart)
+    || !/^\d{4}-\d{2}-\d{2}T00:00:00$/.test(normalizedEnd)
+    || normalizedStart >= normalizedEnd) {
+    throw new Error('Fenêtre civile Stats invalide')
+  }
+
+  const segments: StatsRangeSegment[] = []
+  let cursor = normalizedStart
+
+  while (cursor < normalizedEnd && segments.length < 6) {
+    const monthKey = cursor.slice(0, 7)
+    const nextMonth = `${shiftMonthKey(monthKey, 1)}-01T00:00:00`
+    const end = nextMonth < normalizedEnd ? nextMonth : normalizedEnd
+    segments.push({ monthKey, start: cursor, end })
+    cursor = end
+  }
+
+  if (cursor !== normalizedEnd) {
+    throw new Error('La fenêtre Stats dépasse la période autorisée')
+  }
+
+  return segments
+}
+
+// Return the most recent successful month timestamp as an upgrade fallback for the dedicated rolling-run state.
+const getLatestMonthSyncAt = (database: AppDatabase, locationId: number, months: string[]) => {
+  const timestamps = months
+    .map(month => getPlanningStatsSyncAt(database, locationId, month))
+    .filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value as string)))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))
+
+  return timestamps[0] ?? null
+}
+
+// Acquire and validate one bounded civil segment without mutating local Stats state.
+const fetchStatsRange = async (
+  database: AppDatabase,
+  encryptionKey: Buffer,
+  timezone: string,
+  location: NonNullable<ReturnType<typeof findLocationById>>,
+  range: StatsRangeSegment
+) => {
+  const credentials = readLocationCredentials(database, encryptionKey, location.id)
+  const client = new FourEscapeClient(location.baseUrl)
+  const snapshot = await client.fetchPlanningSnapshot({
+    ...credentials,
+    premiseIds: location.premises.map(premise => premise.id),
+    timezone,
+    start: range.start,
+    end: range.end
+  })
+  const rangeItems = filterStatsSnapshotRange(snapshot.items, range)
+    .filter(item => item.isBooked)
+
+  return {
+    range,
+    items: rangeItems,
+    planningMembers: snapshot.planningMembers,
+    rooms: snapshot.rooms,
+    widenedStart: getStatsFetchRange(range).start
+  }
+}
+
+// Persist an already validated acquisition. Callers can wrap several writes in one database transaction.
+const persistStatsRange = (
+  database: AppDatabase,
+  locationId: number,
+  fetched: FetchedStatsRange,
+  syncedAt: string
+) => {
+  mergeGmMembers(database, locationId, fetched.planningMembers)
+  mergeEscapeRooms(database, locationId, fetched.rooms)
+  replacePlanningHistoryRange(
+    database,
+    locationId,
+    fetched.range.start,
+    fetched.range.end,
+    fetched.items,
+    syncedAt
+  )
+}
+
+// Synchronize one selected Stats month, using a full range for first backfills and administrator requests.
 const performStatsSync = async (
   database: AppDatabase,
   encryptionKey: Buffer,
@@ -178,7 +343,8 @@ const performStatsSync = async (
   logService: LogService,
   locationId: number,
   monthKey: string,
-  trigger: StatsSyncTrigger
+  trigger: StatsSyncTrigger,
+  now: Date
 ): Promise<StatsSyncResult> => {
   const location = findLocationById(database, locationId)
 
@@ -186,7 +352,6 @@ const performStatsSync = async (
     throw new Error('Établissement 4escape introuvable')
   }
 
-  const now = new Date()
   const normalizedMonth = normalizeStatsMonth(monthKey, now, timezone)
   const monthRange = getStatsMonthRange(normalizedMonth, now, timezone)
   const historyReady = hasPlanningStatsBackfill(database, locationId, normalizedMonth)
@@ -204,8 +369,17 @@ const performStatsSync = async (
 
   const previousSyncAt = getPlanningStatsSyncAt(database, locationId, normalizedMonth)
   const forceFullRange = trigger === 'manual'
+  const mutableRange = getMutableStatsRange(
+    previousSyncAt,
+    now,
+    timezone,
+    getOtherSyncScopeValue(database, 'stats') ?? 7
+  )
   const range = !forceFullRange && historyReady && monthRange.currentMonth
-    ? getMutableStatsRange(previousSyncAt, now, timezone)
+    ? {
+        start: mutableRange.start < monthRange.start ? monthRange.start : mutableRange.start,
+        end: mutableRange.end
+      }
     : { start: monthRange.start, end: monthRange.end }
   const mode: StatsSyncResult['mode'] = !forceFullRange && historyReady && monthRange.currentMonth ? 'mutable-days' : 'full-month'
 
@@ -219,38 +393,32 @@ const performStatsSync = async (
   })
 
   try {
-    const credentials = readLocationCredentials(database, encryptionKey, locationId)
-    const client = new FourEscapeClient(location.baseUrl)
-    const fetchRange = getStatsFetchRange(range)
-    const snapshot = await client.fetchPlanningSnapshot({
-      ...credentials,
-      premiseIds: location.premises.map(premise => premise.id),
-      timezone,
-      start: range.start,
-      end: range.end
+    const fetched = await fetchStatsRange(database, encryptionKey, timezone, location, {
+      monthKey: normalizedMonth,
+      ...range
     })
     const syncedAt = new Date().toISOString()
-    const rangeItems = filterStatsSnapshotRange(snapshot.items, range)
+    const persist = database.transaction(() => {
+      persistStatsRange(database, locationId, fetched, syncedAt)
+      setPlanningStatsSyncAt(database, locationId, normalizedMonth, syncedAt)
+    })
 
-    mergeGmMembers(database, locationId, snapshot.planningMembers)
-    mergeEscapeRooms(database, locationId, snapshot.rooms)
-    replacePlanningHistoryRange(database, locationId, range.start, range.end, rangeItems, syncedAt)
-    setPlanningStatsSyncAt(database, locationId, normalizedMonth, syncedAt)
+    persist()
 
     logService.write('ok', 'stats-sync', 'Synchronisation des statistiques terminée', {
       locationId,
       month: normalizedMonth,
       trigger,
       mode,
-      itemCount: rangeItems.length,
-      widenedStart: fetchRange.start
+      itemCount: fetched.items.length,
+      widenedStart: fetched.widenedStart
     })
     realtimeService.publish({ type: 'stats-updated', locationId, syncedAt })
 
     return {
       locationId,
       month: normalizedMonth,
-      itemCount: rangeItems.length,
+      itemCount: fetched.items.length,
       syncedAt,
       range,
       mode
@@ -267,7 +435,114 @@ const performStatsSync = async (
   }
 }
 
-// Deduplicate concurrent Stats refreshes for the same location and month.
+// Refresh the configured rolling civil range across month boundaries without falsely marking partial months complete.
+const performStatsRollingSync = async (
+  database: AppDatabase,
+  encryptionKey: Buffer,
+  timezone: string,
+  logService: LogService,
+  locationId: number,
+  pastDays: number,
+  trigger: 'manual' | 'automatic' | 'startup',
+  now: Date
+): Promise<StatsRollingSyncResult> => {
+  const location = findLocationById(database, locationId)
+
+  if (!location) {
+    throw new Error('Établissement 4escape introuvable')
+  }
+
+  const allowedMonths = getAllowedStatsMonths(now, timezone)
+  const currentMonth = allowedMonths[0] as string
+  const previousRunAt = getOtherSyncLastRunAt(database, 'stats', locationId)
+    || getLatestMonthSyncAt(database, locationId, allowedMonths)
+  const configuredRange = getMutableStatsRange(null, now, timezone, pastDays)
+  const requestedRange = getMutableStatsRange(trigger === 'manual' ? null : previousRunAt, now, timezone, pastDays)
+  const oldestAutomaticCatchupStart = `${allowedMonths[allowedMonths.length - 1]}-01T00:00:00`
+  const catchupStart = requestedRange.start < oldestAutomaticCatchupStart
+    ? oldestAutomaticCatchupStart
+    : requestedRange.start
+  const range = {
+    start: configuredRange.start < catchupStart ? configuredRange.start : catchupStart,
+    end: requestedRange.end
+  }
+  const currentBackfillReady = hasPlanningStatsBackfill(database, locationId, currentMonth)
+  const currentMonthRange = getStatsMonthRange(currentMonth, now, timezone)
+  const segments = splitStatsRangeByMonth(range)
+    .map(segment => segment.monthKey === currentMonth && !currentBackfillReady && trigger !== 'manual'
+      ? { monthKey: currentMonth, start: currentMonthRange.start, end: currentMonthRange.end }
+      : segment)
+
+  logService.write('info', 'stats-sync', 'Rattrapage glissant des statistiques démarré', {
+    locationId,
+    trigger,
+    pastDays,
+    start: range.start,
+    end: range.end,
+    segmentCount: segments.length
+  })
+
+  try {
+    // Validate every 4escape response first so a later failed month cannot leave an earlier month half-refreshed.
+    const fetchedSegments: FetchedStatsRange[] = []
+
+    for (const segment of segments) {
+      fetchedSegments.push(await fetchStatsRange(database, encryptionKey, timezone, location, segment))
+    }
+
+    const itemCount = fetchedSegments.reduce((total, fetched) => total + fetched.items.length, 0)
+    const syncedAt = new Date().toISOString()
+    const persist = database.transaction(() => {
+      for (const fetched of fetchedSegments) {
+        const segment = fetched.range
+        const historyReady = hasPlanningStatsBackfill(database, locationId, segment.monthKey)
+        const expectedMonthRange = getStatsMonthRange(segment.monthKey, now, timezone)
+        const coversExpectedMonth = segment.start <= expectedMonthRange.start && segment.end >= expectedMonthRange.end
+
+        persistStatsRange(database, locationId, fetched, syncedAt)
+
+        if (historyReady || coversExpectedMonth) {
+          setPlanningStatsSyncAt(database, locationId, segment.monthKey, syncedAt)
+        }
+      }
+
+      if (trigger !== 'manual') {
+        setOtherSyncLastRunAt(database, 'stats', locationId, syncedAt)
+      }
+    })
+
+    persist()
+    logService.write('ok', 'stats-sync', 'Rattrapage glissant des statistiques terminé', {
+      locationId,
+      trigger,
+      pastDays,
+      itemCount,
+      segmentCount: segments.length
+    })
+    realtimeService.publish({ type: 'stats-updated', locationId, syncedAt })
+
+    return {
+      locationId,
+      itemCount,
+      syncedAt,
+      range,
+      months: segments.map(segment => segment.monthKey),
+      segmentCount: segments.length,
+      mode: 'rolling-days'
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Erreur Stats 4escape inconnue'
+    logService.write('error', 'stats-sync', 'Rattrapage glissant des statistiques échoué', {
+      locationId,
+      trigger,
+      pastDays,
+      message
+    })
+    throw error
+  }
+}
+
+// Queue one selected-month refresh without allowing another request to downgrade its range.
 export const syncLocationStats = (
   database: AppDatabase,
   encryptionKey: Buffer,
@@ -275,17 +550,48 @@ export const syncLocationStats = (
   logService: LogService,
   locationId: number,
   monthKey: string,
-  trigger: StatsSyncTrigger
+  trigger: StatsSyncTrigger,
+  now = new Date()
 ) => {
-  const key = `${locationId}:${monthKey}`
-  const active = activeStatsSyncs.get(key)
+  const operation = () => enqueueLocationStatsSync(locationId, () => performStatsSync(
+    database,
+    encryptionKey,
+    timezone,
+    logService,
+    locationId,
+    monthKey,
+    trigger,
+    now
+  ))
 
-  if (active) {
-    return active
-  }
+  return trigger === 'view'
+    ? coalesceStatsSync(`month:${locationId}:${monthKey}`, operation)
+    : operation()
+}
 
-  const task = performStatsSync(database, encryptionKey, timezone, logService, locationId, monthKey, trigger)
-    .finally(() => activeStatsSyncs.delete(key))
-  activeStatsSyncs.set(key, task)
-  return task
+// Queue one configurable rolling refresh covering today and the requested preceding civil days.
+export const syncLocationStatsRolling = (
+  database: AppDatabase,
+  encryptionKey: Buffer,
+  timezone: string,
+  logService: LogService,
+  locationId: number,
+  pastDays: number,
+  trigger: 'manual' | 'automatic' | 'startup',
+  now = new Date()
+) => {
+  const operation = () => enqueueLocationStatsSync(locationId, () => performStatsRollingSync(
+    database,
+    encryptionKey,
+    timezone,
+    logService,
+    locationId,
+    pastDays,
+    trigger,
+    now
+  ))
+
+  return trigger === 'manual'
+    ? operation()
+    : coalesceStatsSync(`rolling:${locationId}:${pastDays}`, operation)
 }

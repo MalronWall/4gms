@@ -8,6 +8,7 @@ import type { AppConfig } from './config.js'
 import { createDatabase, deleteExpiredSessions, type AppDatabase } from './lib/database.js'
 import { loadOrCreateEncryptionKey } from './lib/encryption.js'
 import { registerAdminRoutes } from './routes/admin.js'
+import { registerAdminMaintenanceSyncRoutes } from './routes/adminMaintenanceSync.js'
 import { registerAdminPlanningSyncRoutes } from './routes/adminPlanningSync.js'
 import { registerAlertRoutes } from './routes/alerts.js'
 import { registerAuthRoutes } from './routes/auth.js'
@@ -78,6 +79,7 @@ export const createApp = async (
   registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
   registerAuthRoutes(app, database, config, logService)
   registerAdminRoutes(app, database, encryptionKey, logService)
+  registerAdminMaintenanceSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPlanningAvailabilityRoutes(app, database, encryptionKey, logService)

@@ -4,6 +4,8 @@ import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 export type OtherSyncKey = 'planningToday' | 'planning' | 'stats' | 'gmMembers' | 'availabilityCatalog'
 export type OtherSyncUnit = 'months' | 'weeks' | 'days' | 'hours' | 'minutes' | 'cron'
 export type OtherSyncWeekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+export type OtherSyncScopeKind = 'pastDays' | 'calendarWeeks'
+export type OtherSyncScopeUnit = 'days' | 'weeks'
 
 export interface OtherSyncSchedule {
   unit: OtherSyncUnit
@@ -14,12 +16,23 @@ export interface OtherSyncSchedule {
   cron: string
 }
 
+export interface OtherSyncScope {
+  kind: OtherSyncScopeKind
+  label: string
+  unit: OtherSyncScopeUnit
+  value: number
+  defaultValue: number
+  min: number
+  max: number
+}
+
 export interface OtherSyncSetting {
   key: OtherSyncKey
   label: string
   description: string
   schedule: OtherSyncSchedule
   defaultSchedule: OtherSyncSchedule
+  scope: OtherSyncScope | null
 }
 
 const PLANNING_SYNC_INTERVAL_SETTING = 'planning_sync_interval_minutes'
@@ -31,6 +44,9 @@ const PLANNING_SYNC_SCHEDULE_SETTING = 'planning_sync_schedule'
 const STATS_SYNC_SCHEDULE_SETTING = 'stats_sync_schedule'
 const GM_SYNC_SCHEDULE_SETTING = 'gm_sync_schedule'
 const AVAILABILITY_CATALOG_SYNC_SCHEDULE_SETTING = 'availability_catalog_sync_schedule'
+const PLANNING_TODAY_SYNC_SCOPE_SETTING = 'planning_today_sync_past_days'
+const PLANNING_SYNC_SCOPE_SETTING = 'planning_sync_calendar_weeks'
+const STATS_SYNC_SCOPE_SETTING = 'stats_sync_past_days'
 export const DEFAULT_PLANNING_TODAY_SYNC_INTERVAL_MINUTES = 10
 export const DEFAULT_PLANNING_SYNC_INTERVAL_MINUTES = 30
 export const DEFAULT_STATS_SYNC_INTERVAL_MINUTES = 30
@@ -83,6 +99,40 @@ const DEFAULT_SCHEDULE_BY_KEY: Record<OtherSyncKey, OtherSyncSchedule> = {
   }
 }
 
+type OtherSyncScopeDefinition = Omit<OtherSyncScope, 'value'> & { settingKey: string }
+
+const SCOPE_BY_KEY: Record<OtherSyncKey, OtherSyncScopeDefinition | null> = {
+  planningToday: {
+    kind: 'pastDays',
+    label: 'Jours passés à inclure',
+    unit: 'days',
+    defaultValue: 0,
+    min: 0,
+    max: 30,
+    settingKey: PLANNING_TODAY_SYNC_SCOPE_SETTING
+  },
+  planning: {
+    kind: 'calendarWeeks',
+    label: 'Semaines calendaires en cache',
+    unit: 'weeks',
+    defaultValue: 3,
+    min: 1,
+    max: 4,
+    settingKey: PLANNING_SYNC_SCOPE_SETTING
+  },
+  stats: {
+    kind: 'pastDays',
+    label: 'Jours passés à réactualiser',
+    unit: 'days',
+    defaultValue: 7,
+    min: 0,
+    max: 92,
+    settingKey: STATS_SYNC_SCOPE_SETTING
+  },
+  gmMembers: null,
+  availabilityCatalog: null
+}
+
 const SETTING_BY_KEY: Record<OtherSyncKey, { scheduleKey: string; legacyIntervalKey?: string; defaultIntervalMinutes: number }> = {
   planningToday: {
     scheduleKey: PLANNING_TODAY_SYNC_SCHEDULE_SETTING,
@@ -112,6 +162,73 @@ const SETTING_BY_KEY: Record<OtherSyncKey, { scheduleKey: string; legacyInterval
 
 // Clone a schedule so callers never mutate shared defaults.
 const cloneSchedule = (schedule: OtherSyncSchedule): OtherSyncSchedule => ({ ...schedule })
+
+// Validate the editable range used by one synchronization without silently rounding it.
+export const normalizeOtherSyncScopeValue = (key: OtherSyncKey, value: unknown) => {
+  const definition = SCOPE_BY_KEY[key]
+
+  if (!definition) {
+    if (value !== undefined && value !== null) {
+      throw new Error('Cette actualisation ne possède pas de durée configurable')
+    }
+
+    return null
+  }
+
+  const parsed = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim()
+      ? Number(value)
+      : Number.NaN
+
+  if (!Number.isInteger(parsed) || parsed < definition.min || parsed > definition.max) {
+    throw new Error(`La durée doit être un nombre entier compris entre ${definition.min} et ${definition.max}`)
+  }
+
+  return parsed
+}
+
+// Read one persisted synchronization range, falling back safely when a legacy value is absent or invalid.
+export const getOtherSyncScopeValue = (database: AppDatabase, key: OtherSyncKey) => {
+  const definition = SCOPE_BY_KEY[key]
+
+  if (!definition) return null
+
+  const storedValue = getSetting(database, definition.settingKey)
+
+  if (storedValue === null) return definition.defaultValue
+
+  try {
+    return normalizeOtherSyncScopeValue(key, storedValue) ?? definition.defaultValue
+  } catch {
+    return definition.defaultValue
+  }
+}
+
+// Persist one validated synchronization range in the shared application settings table.
+export const setOtherSyncScopeValue = (database: AppDatabase, key: OtherSyncKey, value: unknown) => {
+  const scopeValue = normalizeOtherSyncScopeValue(key, value)
+  const definition = SCOPE_BY_KEY[key]
+
+  if (definition && scopeValue !== null) {
+    setSetting(database, definition.settingKey, String(scopeValue))
+  }
+
+  return scopeValue
+}
+
+// Attach editable metadata to the persisted value returned to the administrator interface.
+const getOtherSyncScope = (database: AppDatabase, key: OtherSyncKey): OtherSyncScope | null => {
+  const definition = SCOPE_BY_KEY[key]
+
+  if (!definition) return null
+
+  const { settingKey: _settingKey, ...metadata } = definition
+  return {
+    ...metadata,
+    value: getOtherSyncScopeValue(database, key) ?? definition.defaultValue
+  }
+}
 
 // Validate a HH:mm value used by calendar-based schedules.
 const normalizeTime = (value: unknown) => {
@@ -240,46 +357,74 @@ export const setOtherSyncInterval = (database: AppDatabase, key: OtherSyncKey, v
 }
 
 // Return every background refresh in one administrator-editable list.
-export const getOtherSyncSettings = (database: AppDatabase): OtherSyncSetting[] => [
-  {
-    key: 'planningToday',
-    label: 'Planning de la journée',
-    description: 'Actualise uniquement la journée opérationnelle en cours, de 06:00 à 06:00 le lendemain.',
-    schedule: getOtherSyncSchedule(database, 'planningToday'),
-    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planningToday)
-  },
-  {
-    key: 'planning',
-    label: 'Plannings en cache',
-    description: 'Actualise les 2/3 semaines de planning mises en cache pour tous les GMs de chaque établissement.',
-    schedule: getOtherSyncSchedule(database, 'planning'),
-    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planning)
-  },
-  {
-    key: 'stats',
-    label: 'Stats',
-    description: 'Actualise les données Stats encore susceptibles de changer sans retraiter inutilement tout l’historique.',
-    schedule: getOtherSyncSchedule(database, 'stats'),
-    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.stats)
-  },
-  {
-    key: 'gmMembers',
-    label: 'Game Masters',
-    description: 'Actualise la liste des Game Masters connue pour chaque établissement.',
-    schedule: getOtherSyncSchedule(database, 'gmMembers'),
-    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.gmMembers)
-  },
-  {
-    key: 'availabilityCatalog',
-    label: 'Tâches et types de disponibilité',
-    description: 'Actualise les choix proposés dans l’action « Disponibilités » du planning.',
-    schedule: getOtherSyncSchedule(database, 'availabilityCatalog'),
-    defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.availabilityCatalog)
-  }
-]
+export const getOtherSyncSettings = (database: AppDatabase): OtherSyncSetting[] => {
+  const planningTodayScope = getOtherSyncScope(database, 'planningToday')
+  const planningScope = getOtherSyncScope(database, 'planning')
+  const statsScope = getOtherSyncScope(database, 'stats')
+  const planningTodayPastDays = planningTodayScope?.value ?? 0
+  const planningCalendarWeeks = planningScope?.value ?? 3
+  const statsPastDays = statsScope?.value ?? 7
+  const previousPlanningDays = planningTodayPastDays === 1
+    ? 'la journée précédente'
+    : `les ${planningTodayPastDays} journées précédentes`
+  const previousStatsDays = statsPastDays === 1
+    ? 'la journée précédente'
+    : `les ${statsPastDays} journées précédentes`
+  const planningWeeks = planningCalendarWeeks === 1
+    ? '1 semaine calendaire au total'
+    : `${planningCalendarWeeks} semaines calendaires au total`
+
+  return [
+    {
+      key: 'planningToday',
+      label: 'Planning de la journée',
+      description: planningTodayPastDays === 0
+        ? 'Actualise la journée opérationnelle en cours. Sa frontière reste fixée de 06:00 à 06:00 le lendemain.'
+        : `Actualise la journée opérationnelle en cours et ${previousPlanningDays}. Chaque journée reste fixée de 06:00 à 06:00 le lendemain.`,
+      schedule: getOtherSyncSchedule(database, 'planningToday'),
+      defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planningToday),
+      scope: planningTodayScope
+    },
+    {
+      key: 'planning',
+      label: 'Plannings en cache',
+      description: `Actualise ${planningWeeks}, semaine en cours comprise, pour tous les GMs de chaque établissement.`,
+      schedule: getOtherSyncSchedule(database, 'planning'),
+      defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.planning),
+      scope: planningScope
+    },
+    {
+      key: 'stats',
+      label: 'Stats',
+      description: statsPastDays === 0
+        ? 'Réactualise la journée civile en cours, de 00:00 à 00:00, sans dépendre des journées 4escape.'
+        : `Réactualise la journée civile en cours et ${previousStatsDays}, de 00:00 à 00:00, même après un changement de mois.`,
+      schedule: getOtherSyncSchedule(database, 'stats'),
+      defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.stats),
+      scope: statsScope
+    },
+    {
+      key: 'gmMembers',
+      label: 'Game Masters',
+      description: 'Actualise la liste des Game Masters connue pour chaque établissement.',
+      schedule: getOtherSyncSchedule(database, 'gmMembers'),
+      defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.gmMembers),
+      scope: null
+    },
+    {
+      key: 'availabilityCatalog',
+      label: 'Tâches et types de disponibilité',
+      description: 'Actualise les choix proposés dans l’action « Disponibilités » du planning.',
+      schedule: getOtherSyncSchedule(database, 'availabilityCatalog'),
+      defaultSchedule: cloneSchedule(DEFAULT_SCHEDULE_BY_KEY.availabilityCatalog),
+      scope: null
+    }
+  ]
+}
 
 // Store a per-location timestamp for automatic refreshes that do not already own a dedicated database state column.
 const getOtherSyncLastRunSettingKey = (key: OtherSyncKey, locationId: number) => `other_sync_last_run:${key}:${locationId}`
+const getOtherSyncLastAttemptSettingKey = (key: OtherSyncKey, locationId: number) => `other_sync_last_attempt:${key}:${locationId}`
 
 // Read the last successful execution timestamp for one automatic refresh and location.
 export const getOtherSyncLastRunAt = (database: AppDatabase, key: OtherSyncKey, locationId: number) =>
@@ -295,6 +440,31 @@ export const setOtherSyncLastRunAt = (
   setSetting(database, getOtherSyncLastRunSettingKey(key, locationId), syncedAt)
   return syncedAt
 }
+
+// Read the latest automatic attempt independently from the last successful coverage checkpoint.
+export const getOtherSyncLastAttemptAt = (database: AppDatabase, key: OtherSyncKey, locationId: number) =>
+  getSetting(database, getOtherSyncLastAttemptSettingKey(key, locationId))
+
+// Throttle failed automatic work according to its configured schedule without pretending it succeeded.
+export const setOtherSyncLastAttemptAt = (
+  database: AppDatabase,
+  key: OtherSyncKey,
+  locationId: number,
+  attemptedAt = new Date().toISOString()
+) => {
+  setSetting(database, getOtherSyncLastAttemptSettingKey(key, locationId), attemptedAt)
+  return attemptedAt
+}
+
+// Return the newest valid success/attempt timestamp used only for schedule eligibility.
+export const getOtherSyncScheduleReferenceAt = (
+  database: AppDatabase,
+  key: OtherSyncKey,
+  locationId: number,
+  lastSuccessAt: string | null
+) => [lastSuccessAt, getOtherSyncLastAttemptAt(database, key, locationId)]
+  .filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value as string)))
+  .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null
 
 const CRON_MONTH_NAMES: Record<string, number> = {
   jan: 1,

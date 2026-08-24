@@ -1,12 +1,15 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../src/backend/lib/database.js'
 import {
+  getOtherSyncScopeValue,
   getOtherSyncSettings,
   isOtherSyncScheduleDue,
-  setOtherSyncSchedule
+  normalizeOtherSyncScopeValue,
+  setOtherSyncSchedule,
+  setOtherSyncScopeValue
 } from '../src/backend/services/maintenanceSettings.js'
 import { ApiError, apiRequest, getApiErrorMessage } from '../src/frontend/api.js'
 
@@ -17,11 +20,23 @@ describe('maintenance settings and readable errors', () => {
 
     try {
       expect(getOtherSyncSettings(database)).toMatchObject([
-        { key: 'planningToday', schedule: { unit: 'minutes', every: 10 } },
-        { key: 'planning', schedule: { unit: 'minutes', every: 30 } },
-        { key: 'stats', schedule: { unit: 'minutes', every: 30 } },
-        { key: 'gmMembers', schedule: { unit: 'days', every: 1, time: '06:00' } },
-        { key: 'availabilityCatalog', schedule: { unit: 'weeks', every: 1, weekday: 'mon', time: '06:00' } }
+        {
+          key: 'planningToday',
+          schedule: { unit: 'minutes', every: 10 },
+          scope: { kind: 'pastDays', unit: 'days', value: 0, defaultValue: 0, min: 0, max: 30 }
+        },
+        {
+          key: 'planning',
+          schedule: { unit: 'minutes', every: 30 },
+          scope: { kind: 'calendarWeeks', unit: 'weeks', value: 3, defaultValue: 3, min: 1, max: 4 }
+        },
+        {
+          key: 'stats',
+          schedule: { unit: 'minutes', every: 30 },
+          scope: { kind: 'pastDays', unit: 'days', value: 7, defaultValue: 7, min: 0, max: 92 }
+        },
+        { key: 'gmMembers', schedule: { unit: 'days', every: 1, time: '06:00' }, scope: null },
+        { key: 'availabilityCatalog', schedule: { unit: 'weeks', every: 1, weekday: 'mon', time: '06:00' }, scope: null }
       ])
 
       setOtherSyncSchedule(database, 'availabilityCatalog', {
@@ -52,10 +67,53 @@ describe('maintenance settings and readable errors', () => {
         unit: 'hours',
         every: 2
       })
+
+      setOtherSyncScopeValue(database, 'planningToday', 4)
+      setOtherSyncScopeValue(database, 'planning', 2)
+      setOtherSyncScopeValue(database, 'stats', 14)
+
+      expect(getOtherSyncScopeValue(database, 'planningToday')).toBe(4)
+      expect(getOtherSyncScopeValue(database, 'planning')).toBe(2)
+      expect(getOtherSyncSettings(database).find(item => item.key === 'stats')).toMatchObject({
+        description: 'Réactualise la journée civile en cours et les 14 journées précédentes, de 00:00 à 00:00, même après un changement de mois.',
+        scope: { value: 14 }
+      })
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+
+  it('rejects invalid synchronization ranges without replacing the persisted value', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-other-sync-scope-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      setOtherSyncScopeValue(database, 'stats', 21)
+
+      expect(() => normalizeOtherSyncScopeValue('stats', -1)).toThrow('compris entre 0 et 92')
+      expect(() => setOtherSyncScopeValue(database, 'stats', 93)).toThrow('compris entre 0 et 92')
+      expect(() => setOtherSyncScopeValue(database, 'planning', 1.5)).toThrow('compris entre 1 et 4')
+      expect(() => setOtherSyncScopeValue(database, 'gmMembers', 7)).toThrow('ne possède pas de durée configurable')
+      expect(getOtherSyncScopeValue(database, 'stats')).toBe(21)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('exposes one editable range and one forced-refresh action inside each synchronization row', () => {
+    const admin = readFileSync(path.resolve('src/frontend/views/AdminView.vue'), 'utf8')
+    const styles = readFileSync(path.resolve('src/frontend/styles.css'), 'utf8')
+
+    expect(admin).toContain('v-model.number="setting.scope.value"')
+    expect(admin).toContain(':min="setting.scope.min"')
+    expect(admin).toContain(':max="setting.scope.max"')
+    expect(admin).toContain("`/api/admin/settings/other-syncs/${setting.key}/force`")
+    expect(admin).toContain("'Forcer actualisation'")
+    expect(admin).toContain('body: JSON.stringify({ scopeValue: setting.scope?.value ?? null })')
+    expect(styles).toContain('.admin-other-sync-force {')
+    expect(styles).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.admin-other-sync-force-button \{[\s\S]*?width: 100%;/)
   })
 
   it('evaluates daily, weekly and CRON schedules in the configured timezone', () => {
