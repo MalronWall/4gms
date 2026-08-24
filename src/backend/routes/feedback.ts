@@ -83,7 +83,7 @@ export const registerFeedbackRoutes = (
     const message = typeof body.message === 'string' ? body.message.trim() : ''
     if (!message || message.length > 5000) return reply.code(400).send({ message: 'Le retour doit contenir entre 1 et 5000 caractères' })
 
-    const id = createUserFeedback(database, admin.id, message, 'todo')
+    const id = createUserFeedback(database, admin.id, message, 'backlog')
     const feedback = listFeedback(database).find(entry => entry.id === id)
     if (!feedback) return reply.code(500).send({ message: 'Retour créé mais introuvable' })
 
@@ -104,7 +104,7 @@ export const registerFeedbackRoutes = (
     if (!requireAdmin(database, request, reply)) return
     const id = Number.parseInt(request.params.id, 10)
     const status = (request.body as { status?: unknown }).status
-    if (!Number.isInteger(id) || !['pending', 'todo', 'done'].includes(String(status))) return reply.code(400).send({ message: 'Retour invalide' })
+    if (!Number.isInteger(id) || !['backlog', 'in_progress', 'resolved'].includes(String(status))) return reply.code(400).send({ message: 'Retour invalide' })
     const feedback = setFeedbackStatus(database, id, status as FeedbackStatus)
     if (!feedback) return reply.code(404).send({ message: 'Retour introuvable' })
     realtimeService.publish({ type: 'feedback-updated', feedbackId: id })

@@ -13,6 +13,7 @@ import {
   getNotificationTemplates,
   renderNotificationText,
   type NotificationActionTarget,
+  type NotificationTemplate,
   type NotificationTemplateKind
 } from './notificationSettings.js'
 import { getReservationStatusLabel, type ReservationStatusKey } from './reservationStatus.js'
@@ -55,6 +56,7 @@ interface TemplatePayloadOptions {
   appUrl?: string
   bookingUrl?: string
   alertContext?: AlertActionContext
+  previewActions?: boolean
 }
 
 interface NotificationSendOptions {
@@ -102,7 +104,7 @@ const buildPushAction = (
   target: NotificationActionTarget,
   options: TemplatePayloadOptions
 ): PushAction | null => {
-  const action = `${kind}-${index}`
+  const action = `${target}:${kind}:${index}`
 
   if (target === 'close') {
     return { action, title: label, behavior: 'close' }
@@ -110,7 +112,7 @@ const buildPushAction = (
 
   if (target === 'arrive') {
     if (!options.alertContext) {
-      return null
+      return options.previewActions ? { action, title: label, behavior: 'close' } : null
     }
 
     return {
@@ -158,9 +160,10 @@ export class NotificationService {
   buildTemplatePayload(
     kind: NotificationTemplateKind,
     variables: Record<string, string>,
-    options: TemplatePayloadOptions
+    options: TemplatePayloadOptions,
+    templateOverride?: NotificationTemplate
   ): PushPayload {
-    const template = getNotificationTemplates(this.database)[kind]
+    const template = templateOverride ?? getNotificationTemplates(this.database)[kind]
     const source = renderNotificationText(template.source, variables)
     const title = renderNotificationText(template.title, variables)
     const body = renderNotificationText(template.body, variables)

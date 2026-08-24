@@ -53,6 +53,10 @@ export interface AdminPushDevice {
 export interface AdminUserNotificationPreference {
   locationId: number
   reservationEnabled: boolean
+  reservationBookedEnabled: boolean
+  reservationCancellationEnabled: boolean
+  reservationAnonymousEnabled: boolean
+  reservationUnfinalizedEnabled: boolean
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]

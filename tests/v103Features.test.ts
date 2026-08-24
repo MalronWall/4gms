@@ -36,7 +36,7 @@ describe('v1.0.3 notification guidance and admin notes', () => {
     expect(settings).not.toContain('4GMs utilise Web Push : le service worker')
   })
 
-  it('lets an administrator add a feedback note directly as todo', () => {
+  it('lets an administrator add a feedback note directly to the backlog', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const route = read('src/backend/routes/feedback.ts')
     const database = read('src/backend/lib/database.ts')
@@ -45,7 +45,7 @@ describe('v1.0.3 notification guidance and admin notes', () => {
     expect(admin).toContain("await apiRequest<{ feedback: FeedbackEntry }>('/api/admin/feedback'")
     expect(admin).toContain('Bloc-notes administrateur')
     expect(route).toContain("app.post('/api/admin/feedback'")
-    expect(route).toContain("createUserFeedback(database, admin.id, message, 'todo')")
+    expect(route).toContain("createUserFeedback(database, admin.id, message, 'backlog')")
     expect(database).toContain("status: FeedbackStatus = 'pending'")
   })
 })

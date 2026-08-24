@@ -177,8 +177,9 @@ Icônes associées :
 - URL : `https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/<id>`.
 
 Commentaires :
-- source : `booking.observations` dans `/admin/planning/json` ;
+- sources : `booking.observations` et les variantes `comments` exposées dans `/admin/planning/json` ;
 - `booking` n'existe que lorsqu'une partie est réservée ou en cours de réservation ;
+- une réservation peut contenir plusieurs commentaires : tous doivent être fusionnés sans doublon, triés du plus ancien au plus récent et rendus chacun sous la forme `- HH:mm contenu` (`--:--` seulement si 4escape ne fournit réellement aucune heure) ;
 - le commentaire est toujours rendu en dernier, sur une ligne dédiée ;
 - dans la vue Tableau, il doit rester visuellement attaché à la ligne de réservation sans séparation disgracieuse.
 
@@ -197,7 +198,7 @@ Journée opérationnelle :
 - dans Planning, elle est particulièrement importante si l'utilisateur a choisi la journée civile classique.
 
 Réservation spéciale :
-- une réservation dont le nom est exactement `ANONYMOUS` doit être affichée avec le statut « En cours ».
+- une réservation est considérée `Anonymous` et affichée « En cours » si le nom client est exactement `ANONYMOUS`, ou si le nombre de joueurs vaut `0`, ou si le montant payé vaut `0 €` ; un créneau réellement non réservé reste toujours « Non réservé ».
 
 Focus depuis notification :
 - l'action « Ouvrir réservation » ouvre 4GMs sur Planning ;
@@ -314,19 +315,21 @@ Les planifications de Planning de la journée, Plannings en cache et Stats doive
 8. NOTIFICATIONS
 ============================================================
 
-- Aucune case de notification ne doit être cochée par défaut.
+- Les interrupteurs principaux de notifications restent décochés par défaut. Les quatre sous-catégories de `Réservations de mes créneaux` sont cochées par défaut mais désactivées tant que leur interrupteur principal est décoché.
 - Les notifications Web Push doivent pouvoir être reçues lorsque l'application n'est pas ouverte, sous réserve des restrictions du système du téléphone.
 - Le guide de notifications explique notamment l'exécution en arrière-plan sur mobile et adapte les étapes au type d'appareil détecté.
 - L'admin peut prévisualiser le guide des autres appareils via un select.
 - Pour arrêter les notifications, l'utilisateur doit simplement décocher les cases dans 4GMs ; ne l'oriente pas vers une désactivation complexe de la PWA.
-- Une notification doit être envoyée à chaque changement de statut de la réservation de l'utilisateur.
+- `Réservations de mes créneaux` possède quatre filtres persistés par établissement : `Réservée` (Non réservé → Paiement incomplet/Réservé ou En cours → Réservé), `Annulation` (retour à Non réservé, désattribution du GM ou disparition du planning), `Anonymous` (Non réservé → En cours) et `Non finalisée` (Anonymous → Non réservé).
+- La détection compare des snapshots complets en rapprochant clé de cache, identifiant de réservation stable puis créneau physique ; elle doit aussi notifier l'ancien GM lors d'une désattribution et détecter une réservation supprimée du planning.
 
 Personnalisation Admin des notifications :
 - modèles éditables ;
+- chaque modèle possède un bouton permettant à l'administrateur de s'envoyer le brouillon courant sur ses propres appareils Push, sans devoir l'enregistrer auparavant ;
 - retours à la ligne préservés ;
 - actions personnalisables ;
 - action « Ouvrir 4GMs » ;
-- action « Fermer la notification » ;
+- action « Fermer la notification » : elle ferme uniquement la notification et ne doit jamais ouvrir ni focaliser 4GMs, y compris pour une ancienne action devenue inconnue du Service Worker ;
 - action « Envoyer \"J'arrive\" à ceux sur place » ;
 - action « Ouvrir réservation » pour les changements de réservation ;
 - changement de statut : variables `{date}`, `{statut_precedent}`, `{nb_joueurs}` en plus des variables déjà existantes.
@@ -388,9 +391,10 @@ Retours :
 - un utilisateur peut envoyer plusieurs retours ;
 - côté Admin : Retours entre Personnalisation et Logs ;
 - badge du nombre non traité ;
-- statuts : À traiter / Traité ;
+- statuts administrables : Backlog / En cours / Traité ; les nouveaux retours utilisateur restent dans leur état initial jusqu'au triage ;
+- Backlog désature visuellement la ligne, En cours remplace l'ancien libellé « À traiter », et Traité reste l'état résolu ;
 - suppression possible ;
-- l'admin peut créer lui-même un retour via « Ajouter », automatiquement classé « À traiter », utilisable comme bloc-note.
+- l'admin peut créer lui-même un retour via « Ajouter », automatiquement classé « Backlog », utilisable comme bloc-note.
 
 ============================================================
 10. LOGS ADMINISTRATEUR
@@ -431,6 +435,7 @@ Retours :
 - Les icônes/images Cloudinary associées à la réservation sont affichées lorsque disponibles.
 - Les icônes images ont un fond rond clair afin de rester visibles.
 - Un clic sur un événement ouvrant 4escape doit appliquer correctement la subtilité 00:00→06:00 vers le jour précédent.
+- Dans les listes Stats uniquement, une partie dont le jour civil diffère de sa page source 4escape affiche juste au-dessus de l'heure une petite chip outlined de la couleur principale : `Le dd/mm sur 4escape` ; ne rien afficher lorsque les deux dates correspondent.
 
 ============================================================
 12. PWA / DOCKER / DÉPLOIEMENT

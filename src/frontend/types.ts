@@ -62,6 +62,10 @@ export interface AdminPushDevice {
 export interface AdminUserNotificationPreference {
   locationId: number
   reservationEnabled: boolean
+  reservationBookedEnabled: boolean
+  reservationCancellationEnabled: boolean
+  reservationAnonymousEnabled: boolean
+  reservationUnfinalizedEnabled: boolean
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -227,6 +231,10 @@ export interface SettingsLocation {
   selectedGmId: string | null
   verifiedAt: string | null
   notificationsEnabled: boolean
+  reservationBookedEnabled: boolean
+  reservationCancellationEnabled: boolean
+  reservationAnonymousEnabled: boolean
+  reservationUnfinalizedEnabled: boolean
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -285,7 +293,7 @@ export interface AppLogEntry {
   details?: Record<string, string | number | boolean | null>
 }
 
-export type FeedbackStatus = 'pending' | 'todo' | 'done'
+export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number

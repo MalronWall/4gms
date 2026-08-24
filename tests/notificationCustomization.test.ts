@@ -3,6 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createDatabase } from '../src/backend/lib/database.js'
+import { LogService } from '../src/backend/services/logService.js'
+import { NotificationService } from '../src/backend/services/notificationService.js'
 import {
   DEFAULT_NOTIFICATION_TEMPLATES,
   getNotificationTemplates,
@@ -126,6 +128,41 @@ describe('administrator notification customization', () => {
         gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
         gmArrival: DEFAULT_NOTIFICATION_TEMPLATES.gmArrival
       })).toThrow('Action de notification invalide')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('builds safe preview actions and stable close-prefixed identifiers', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-preview-payload-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const service = new NotificationService(dataDir, database, new LogService(dataDir, database), 'mailto:test@4gms.local')
+      const payload = service.buildTemplatePayload('gmAlert', {
+        etablissement: 'Escape démo',
+        type: 'Alerte test',
+        salle: 'Salle démo',
+        gm: 'GM démo',
+        message: 'Aperçu'
+      }, {
+        tag: 'preview-test',
+        previewActions: true
+      }, {
+        ...DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
+        clickTarget: 'close',
+        actions: [
+          { label: "J'arrive", target: 'arrive' },
+          { label: 'Fermer', target: 'close' }
+        ]
+      })
+
+      expect(payload.clickHandler).toEqual(expect.objectContaining({ behavior: 'close' }))
+      expect(payload.actions).toEqual([
+        expect.objectContaining({ action: 'arrive:gmAlert:0', behavior: 'close' }),
+        expect.objectContaining({ action: 'close:gmAlert:1', behavior: 'close' })
+      ])
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

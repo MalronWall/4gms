@@ -4,6 +4,7 @@ import { CheckCircle2, Euro, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import { readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
+import { formatStatsSourceDay } from '../statsSourceDay'
 import type { PlanningLocation } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
@@ -14,6 +15,7 @@ interface StatsItem {
   id: string
   cacheKey: string
   start: string
+  sourceDate: string
   roomId: string | null
   roomName: string
   bookingId: string | null
@@ -86,6 +88,8 @@ const formatDay = (value: string) => {
 
 // Format one session time directly from the 4escape local string.
 const formatTime = (value: string) => value.match(/\b(\d{2}:\d{2})/)?.[1] || '—'
+
+const formatFourEscapeSourceDay = (item: StatsItem) => formatStatsSourceDay(item.sourceDate, item.start)
 
 // Format one monetary estimate in euros.
 const formatMoney = (value: number) => new Intl.NumberFormat('fr-FR', {
@@ -614,7 +618,10 @@ onUnmounted(() => {
                     {{ formatDay(getCivilDayKey(session.start)) }}
                     <img v-for="icon in session.iconUrls" :key="icon" class="stats-inline-icon" :src="icon" alt="" width="16" height="16">
                   </span>
-                  <strong>{{ formatTime(session.start) }}</strong>
+                  <span class="stats-session-time">
+                    <small v-if="formatFourEscapeSourceDay(session)" class="stats-source-day-chip">{{ formatFourEscapeSourceDay(session) }}</small>
+                    <strong>{{ formatTime(session.start) }}</strong>
+                  </span>
                   <ExternalLink :size="14" />
                 </a>
                 <div v-else class="stats-booking-row stats-booking-row-disabled">
@@ -622,7 +629,10 @@ onUnmounted(() => {
                     {{ formatDay(getCivilDayKey(session.start)) }}
                     <img v-for="icon in session.iconUrls" :key="icon" class="stats-inline-icon" :src="icon" alt="" width="16" height="16">
                   </span>
-                  <strong>{{ formatTime(session.start) }}</strong>
+                  <span class="stats-session-time">
+                    <small v-if="formatFourEscapeSourceDay(session)" class="stats-source-day-chip">{{ formatFourEscapeSourceDay(session) }}</small>
+                    <strong>{{ formatTime(session.start) }}</strong>
+                  </span>
                 </div>
               </li>
             </ul>
@@ -657,7 +667,10 @@ onUnmounted(() => {
                   {{ session.roomName }}
                   <img v-for="icon in session.iconUrls" :key="icon" class="stats-inline-icon" :src="icon" alt="" width="16" height="16">
                 </span>
-                <strong>{{ formatTime(session.start) }}</strong>
+                <span class="stats-session-time">
+                  <small v-if="formatFourEscapeSourceDay(session)" class="stats-source-day-chip">{{ formatFourEscapeSourceDay(session) }}</small>
+                  <strong>{{ formatTime(session.start) }}</strong>
+                </span>
                 <ExternalLink v-if="session.bookingId" :size="14" />
               </a>
             </div>

@@ -118,11 +118,22 @@ const sendArrivalReply = handler => {
 // Focus an existing 4GMs window or open one when the user taps a navigation action or the notification itself.
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  const actionHandler = event.action
-    ? event.notification.data?.actionHandlers?.[event.action]
+  const explicitAction = event.action || ''
+  const actionHandler = explicitAction
+    ? event.notification.data?.actionHandlers?.[explicitAction]
     : event.notification.data?.clickHandler
 
+  // An explicit close button or an unknown stale action must never fall back to opening 4GMs.
+  if (
+    explicitAction
+    && (explicitAction.startsWith('close:') || actionHandler?.behavior === 'close' || !actionHandler)
+  ) {
+    event.waitUntil(Promise.resolve())
+    return
+  }
+
   if (actionHandler?.behavior === 'close') {
+    event.waitUntil(Promise.resolve())
     return
   }
 

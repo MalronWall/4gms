@@ -5,6 +5,7 @@ import {
   findLocationById,
   getUserGmProfile,
   getUserLocationVerifiedAt,
+  getUserNotificationPreference,
   getUserPlanningPreferences,
   getUserPrimaryColor,
   getUserThemeBackground,
@@ -135,6 +136,10 @@ export const registerSettingsRoutes = (
         selectedGmId: getUserGmProfile(database, user.id, location.id),
         verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
         notificationsEnabled: notificationPreferences.get(location.id)?.enabled ?? false,
+        reservationBookedEnabled: notificationPreferences.get(location.id)?.reservationBookedEnabled ?? true,
+        reservationCancellationEnabled: notificationPreferences.get(location.id)?.reservationCancellationEnabled ?? true,
+        reservationAnonymousEnabled: notificationPreferences.get(location.id)?.reservationAnonymousEnabled ?? true,
+        reservationUnfinalizedEnabled: notificationPreferences.get(location.id)?.reservationUnfinalizedEnabled ?? true,
         alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? false,
         supportAlertEnabled: notificationPreferences.get(location.id)?.supportAlertEnabled ?? false,
         supportDays: notificationPreferences.get(location.id)?.supportDays ?? [],
@@ -282,6 +287,10 @@ export const registerSettingsRoutes = (
 
       const body = request.body as {
         enabled?: unknown
+        reservationBookedEnabled?: unknown
+        reservationCancellationEnabled?: unknown
+        reservationAnonymousEnabled?: unknown
+        reservationUnfinalizedEnabled?: unknown
         alertsOnShiftEnabled?: unknown
         supportAlertEnabled?: unknown
         supportDays?: unknown
@@ -297,6 +306,19 @@ export const registerSettingsRoutes = (
         : []
       const alertsOnShiftEnabled = typeof body.alertsOnShiftEnabled === 'boolean' ? body.alertsOnShiftEnabled : false
       const supportAlertEnabled = typeof body.supportAlertEnabled === 'boolean' ? body.supportAlertEnabled : false
+      const current = getUserNotificationPreference(database, user.id, locationId)
+      const reservationBookedEnabled = typeof body.reservationBookedEnabled === 'boolean'
+        ? body.reservationBookedEnabled
+        : current.reservationBookedEnabled
+      const reservationCancellationEnabled = typeof body.reservationCancellationEnabled === 'boolean'
+        ? body.reservationCancellationEnabled
+        : current.reservationCancellationEnabled
+      const reservationAnonymousEnabled = typeof body.reservationAnonymousEnabled === 'boolean'
+        ? body.reservationAnonymousEnabled
+        : current.reservationAnonymousEnabled
+      const reservationUnfinalizedEnabled = typeof body.reservationUnfinalizedEnabled === 'boolean'
+        ? body.reservationUnfinalizedEnabled
+        : current.reservationUnfinalizedEnabled
       const anyNotificationEnabled = body.enabled || alertsOnShiftEnabled || supportAlertEnabled
 
       if (anyNotificationEnabled && (!getUserGmProfile(database, user.id, locationId) || !getUserLocationVerifiedAt(database, user.id, locationId))) {
@@ -305,6 +327,10 @@ export const registerSettingsRoutes = (
 
       setUserNotificationOptions(database, user.id, locationId, {
         enabled: body.enabled,
+        reservationBookedEnabled,
+        reservationCancellationEnabled,
+        reservationAnonymousEnabled,
+        reservationUnfinalizedEnabled,
         alertsOnShiftEnabled,
         supportAlertEnabled,
         supportDays
@@ -315,7 +341,17 @@ export const registerSettingsRoutes = (
         enabled: body.enabled
       })
       realtimeService.publish({ type: 'settings-updated', userId: user.id, locationId })
-      return { success: true, enabled: body.enabled, alertsOnShiftEnabled, supportAlertEnabled, supportDays }
+      return {
+        success: true,
+        enabled: body.enabled,
+        reservationBookedEnabled,
+        reservationCancellationEnabled,
+        reservationAnonymousEnabled,
+        reservationUnfinalizedEnabled,
+        alertsOnShiftEnabled,
+        supportAlertEnabled,
+        supportDays
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Paramètre invalide'
       return reply.code(400).send({ message })

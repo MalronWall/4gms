@@ -54,47 +54,128 @@ export interface PlanningSyncResult {
 
 export interface ReservationTransition {
   item: PlanningItem
+  previousItem: PlanningItem
+  currentItem: PlanningItem | null
   previousStatus: ReservationStatusKey
   currentStatus: ReservationStatusKey
 }
 
-// Match one current slot to its previous snapshot even when booking changes alter the cache key.
-const findPreviousPlanningItem = (previous: PlanningItem[], item: PlanningItem, previousByKey: Map<string, PlanningItem>) => {
-  const direct = previousByKey.get(item.cacheKey)
+export type ReservationNotificationKind = 'booked' | 'cancellation' | 'anonymous' | 'unfinalized'
 
-  if (direct) {
-    return direct
+const hasSamePlanningAssignments = (left: PlanningItem, right: PlanningItem) => (
+  left.gmExternalIds.length === right.gmExternalIds.length
+  && left.gmExternalIds.every(id => right.gmExternalIds.includes(id))
+)
+
+const hasSamePhysicalSlot = (left: PlanningItem, right: PlanningItem) => (
+  left.start === right.start
+  && (left.roomId ? `room:${left.roomId}` : `name:${left.roomName}`)
+    === (right.roomId ? `room:${right.roomId}` : `name:${right.roomName}`)
+)
+
+// Match every current row only once, preferring cache key, stable booking id, then the physical slot.
+const findPreviousPlanningItemIndex = (
+  previous: PlanningItem[],
+  item: PlanningItem,
+  availableIndexes: Set<number>
+) => {
+  const find = (predicate: (candidate: PlanningItem) => boolean) => {
+    for (const index of availableIndexes) {
+      const candidate = previous[index]
+      if (candidate && predicate(candidate)) return index
+    }
+    return -1
   }
 
-  return previous.find(before =>
-    before.start === item.start
-    && (before.roomId || before.roomName) === (item.roomId || item.roomName)
-    && before.gmExternalIds.some(id => item.gmExternalIds.includes(id))
-  ) ?? null
+  const directIndex = find(candidate => candidate.cacheKey === item.cacheKey)
+  if (directIndex >= 0) return directIndex
+
+  if (item.bookingId) {
+    const bookingIndex = find(candidate => candidate.bookingId === item.bookingId)
+    if (bookingIndex >= 0) return bookingIndex
+  }
+
+  return find(candidate => hasSamePhysicalSlot(candidate, item))
 }
 
 // Return every user-visible reservation status change between two complete planning snapshots.
 export const findReservationTransitions = (previous: PlanningItem[], current: PlanningItem[]): ReservationTransition[] => {
-  const previousByKey = new Map(previous.map(item => [item.cacheKey, item]))
+  const availableIndexes = new Set(previous.map((_, index) => index))
   const transitions: ReservationTransition[] = []
 
   for (const item of current) {
-    const before = findPreviousPlanningItem(previous, item, previousByKey)
+    const previousIndex = findPreviousPlanningItemIndex(previous, item, availableIndexes)
 
-    if (!before) {
-      continue
-    }
+    if (previousIndex < 0) continue
+
+    const before = previous[previousIndex]
+    if (!before) continue
+    availableIndexes.delete(previousIndex)
 
     const previousStatus = getReservationStatusKey(before)
     const currentStatus = getReservationStatusKey(item)
 
-    if (previousStatus !== currentStatus) {
-      transitions.push({ item, previousStatus, currentStatus })
+    if (previousStatus !== currentStatus || !hasSamePlanningAssignments(before, item)) {
+      transitions.push({ item, previousItem: before, currentItem: item, previousStatus, currentStatus })
     }
+  }
+
+  for (const previousIndex of availableIndexes) {
+    const before = previous[previousIndex]
+    if (!before) continue
+
+    const previousStatus = getReservationStatusKey(before)
+    if (previousStatus === 'open') continue
+
+    transitions.push({
+      item: before,
+      previousItem: before,
+      currentItem: null,
+      previousStatus,
+      currentStatus: 'open'
+    })
   }
 
   return transitions
 }
+
+// Classify one transition for a specific GM, including removals and assignment changes.
+export const classifyReservationNotification = (
+  transition: ReservationTransition,
+  aliases: Set<string>
+): ReservationNotificationKind | null => {
+  const wasAssigned = transition.previousItem.gmExternalIds.some(id => aliases.has(id))
+  const isAssigned = transition.currentItem?.gmExternalIds.some(id => aliases.has(id)) ?? false
+
+  if (!wasAssigned && !isAssigned) return null
+
+  if (wasAssigned && !isAssigned) {
+    return transition.previousStatus === 'open' ? null : 'cancellation'
+  }
+
+  if (!wasAssigned && isAssigned) {
+    if (transition.currentStatus === 'open') return null
+    return transition.currentStatus === 'in_progress' ? 'anonymous' : 'booked'
+  }
+
+  if (transition.previousStatus === transition.currentStatus) return null
+
+  if (transition.currentStatus === 'open') {
+    return transition.previousStatus === 'in_progress' ? 'unfinalized' : 'cancellation'
+  }
+
+  return transition.currentStatus === 'in_progress' ? 'anonymous' : 'booked'
+}
+
+const reservationNotificationEnabled = (
+  preference: ReturnType<typeof getUserNotificationPreference>,
+  kind: ReservationNotificationKind
+) => ({
+  booked: preference.reservationBookedEnabled,
+  cancellation: preference.reservationCancellationEnabled,
+  anonymous: preference.reservationAnonymousEnabled,
+  unfinalized: preference.reservationUnfinalizedEnabled
+}[kind])
 
 // Notify only users who enabled reservation notifications and whose selected GM is assigned to the changed slot.
 const notifyReservationTransitions = async (
@@ -113,16 +194,14 @@ const notifyReservationTransitions = async (
   let sent = 0
 
   for (const profile of profiles) {
-    if (!getUserNotificationPreference(database, profile.userId, locationId).enabled) {
-      continue
-    }
+    const preference = getUserNotificationPreference(database, profile.userId, locationId)
+    if (!preference.enabled) continue
 
     const aliases = new Set(resolveGmExternalIds(members, profile.gmExternalId))
 
     for (const transition of transitions) {
-      if (!transition.item.gmExternalIds.some(id => aliases.has(id))) {
-        continue
-      }
+      const kind = classifyReservationNotification(transition, aliases)
+      if (!kind || !reservationNotificationEnabled(preference, kind)) continue
 
       sent += await notificationService.sendPlanningTransition(
         profile.userId,
@@ -230,8 +309,9 @@ const performLocationPlanningSync = async (
     replacePlanningCache(database, locationId, snapshot.items, range, syncedAt)
     setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
     const members = listGmMembers(database, locationId)
-    const transitions = previous.length > 0
-      ? findReservationTransitions(previous, snapshot.items)
+    const previousInRange = previous.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
+    const transitions = previousInRange.length > 0
+      ? findReservationTransitions(previousInRange, snapshot.items)
       : []
     const notificationsSent = await notifyReservationTransitions(
       database,

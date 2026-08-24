@@ -155,6 +155,9 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
   return { source, title, body, requireInteraction, clickTarget, actions }
 }
 
+// Validate one unsaved template independently for administrator test notifications.
+export const parseNotificationTemplate = (kind: NotificationTemplateKind, value: unknown) => parseTemplate(kind, value)
+
 // Parse the complete administrator notification customization payload while completing templates added after v1.0.0.
 export const parseNotificationTemplates = (value: unknown): NotificationTemplates => {
   if (!value || typeof value !== 'object') {

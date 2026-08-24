@@ -6,8 +6,14 @@ La version applicative est lue automatiquement depuis `package.json`.
 
 ## État de la version courante
 
-La version courante fiabilise les journées Planning et Stats autour de minuit, et rend chaque synchronisation administrable directement depuis sa ligne :
+La version courante fiabilise les journées Planning et Stats autour de minuit, puis renforce les commentaires, notifications et retours administrateur :
 
+- dans Stats, une partie civile affichée après minuit mais provenant de la page 4escape de la veille porte une petite chip `Le jj/mm sur 4escape` au-dessus de son heure, avec la couleur principale du compte
+- tous les commentaires d'une réservation sont conservés, dédoublonnés et affichés du plus ancien au plus récent sous la forme `- HH:mm contenu`
+- `Réservations de mes créneaux` propose quatre sous-catégories persistées (`Réservée`, `Annulation`, `Anonymous`, `Non finalisée`), cochées par défaut mais inactives tant que l'interrupteur principal reste désactivé
+- une réservation est `Anonymous` lorsque le client est `ANONYMOUS`, que le nombre de joueurs vaut zéro ou que le montant payé vaut zéro ; les désattributions et disparitions du planning sont également détectées comme des annulations
+- chaque modèle de notification administrateur peut être envoyé directement au compte administrateur pour vérifier son rendu réel, et l'action `Fermer` ne peut plus ouvrir l'application après avoir fermé la notification
+- les retours disposent désormais de `Backlog`, `En cours` et `Traité` ; Backlog désature la ligne et devient l'état initial des mémos créés par un administrateur
 - les Stats sont toujours reconstruites et comptées par journées civiles `00:00` → `00:00`, même lorsque 4escape renvoie les parties après minuit depuis la page source de la veille
 - l'actualisation Stats automatique reprend aujourd'hui et les `7` journées civiles précédentes par défaut, y compris lorsqu'elles traversent un changement de mois ; cette durée est modifiable de `0` à `92` jours
 - les réservations Stats sont désormais canonisées par leur identifiant 4escape et dédoublonnées avant les filtres de mois, de futur ou de Game Master, ce qui évite les doubles comptes lors d'un déplacement de partie ou d'un changement de représentation
@@ -506,6 +512,8 @@ La date, l'heure de début et la salle sont toujours affichées. Les cases confi
 - adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - heure de fin — désactivée par défaut
 
+Lorsqu'une réservation contient plusieurs commentaires, 4GMs accepte les variantes structurées ou historiques renvoyées par 4escape, supprime les doublons puis les affiche du plus ancien au plus récent. Chaque entrée est précédée de son heure sous la forme `- HH:mm contenu` ; `--:--` est utilisé uniquement lorsque la source ne fournit aucune heure exploitable.
+
 L'ouverture du planning 4escape n'est plus une option d'affichage : le lien est toujours disponible implicitement sur la salle lorsque l'utilisateur dispose de ses identifiants personnels.
 
 ### Actions du planning
@@ -541,6 +549,7 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 
 - choisir son identité GM pour chaque établissement
 - activer ou désactiver les notifications pour chaque établissement
+- choisir séparément les notifications `Réservée`, `Annulation`, `Anonymous` et `Non finalisée` sous `Réservations de mes créneaux` ; elles sont toutes précochées mais restent désactivées tant que l'interrupteur principal est coupé
 - choisir si les alertes d’autres GMs sont reçues pendant sa journée de travail opérationnelle
 - activer un rôle responsable/soutien sur des jours choisis ; aucune catégorie ni aucun jour n’est coché par défaut
 - tester les notifications Push avec réparation automatique de la subscription courante si elle est devenue invalide
@@ -556,7 +565,16 @@ La section `Préférences` permet aussi de choisir la couleur principale sombre 
 
 ## Notifications Web Push
 
-Les notifications de réservation sont déclenchées à chaque changement de statut effectivement observé entre deux snapshots. Les statuts suivis sont `Non réservé`, `Paiement incomplet`, `Réservé` et `En cours` ; ce dernier est utilisé lorsqu'une réservation porte le nom `ANONYMOUS`. Une transition de paiement incomplet vers payé déclenche donc elle aussi une notification.
+Les notifications de réservation sont déclenchées à chaque changement effectivement observé entre deux snapshots. Une réservation est considérée `Anonymous` et affichée `En cours` lorsque son client est `ANONYMOUS`, son nombre de joueurs vaut `0` ou son montant payé vaut `0 €`. Le rapprochement par identifiant stable permet de distinguer un déplacement d'une disparition ; une désattribution du GM ou une partie supprimée du planning est traitée comme une annulation.
+
+Sous l'interrupteur principal `Réservations de mes créneaux`, quatre sous-catégories peuvent être activées indépendamment :
+
+- `Réservée` : Non réservé → Paiement incomplet/Réservé, ou En cours → Réservé
+- `Annulation` : retour à Non réservé, désattribution du GM ou disparition du planning
+- `Anonymous` : Non réservé → En cours
+- `Non finalisée` : Anonymous → Non réservé
+
+Les quatre sous-catégories valent `ON` par défaut mais sont grisées et sans effet tant que l'interrupteur principal, lui-même `OFF` par défaut, n'est pas activé.
 
 Pour recevoir une notification :
 
@@ -612,6 +630,8 @@ Deux vues sont disponibles :
 Chaque ligne de réservation affiche aussi les photos associées renvoyées par 4escape. La source prioritaire est `bookingIcons` du JSON Planning : les marqueurs entièrement en majuscules sont ignorés et chaque autre valeur est utilisée comme identifiant public Cloudinary. Les avatars et visuels non liés à la réservation restent volontairement exclus.
 
 Les Stats n’utilisent jamais la limite `06:00` pour leur regroupement : une journée Stats va toujours de `00:00` à `23:59` et une partie est rattachée à la date de son heure de début. En revanche, le clic qui ouvre 4escape tient compte de sa propre règle : une partie démarrant avant `06:00` ouvre le planning 4escape de la veille.
+
+Pour éviter toute confusion, une partie dont la date civile diffère de la page source 4escape affiche uniquement dans Stats une petite chip outlined, placée au-dessus de l'heure et colorée avec la préférence principale : `Le jj/mm sur 4escape`.
 
 La récupération applique le même contrat source que le Planning : pour reconstruire une journée civile, elle demande notamment la page 4escape précédente qui porte les sessions de 00:00 à 05:59, fusionne les pages adjacentes et filtre ensuite exclusivement sur le vrai début local dans `[00:00, 00:00 le lendemain[`. La date de la page 4escape n’est jamais utilisée pour classer ou compter une partie.
 
@@ -674,16 +694,17 @@ Le même onglet permet de personnaliser séparément les notifications de change
 - l'action `Fermer`, qui ferme la notification sans ouvrir l'application
 - uniquement sur un changement de statut de réservation, l'action `Ouvrir réservation`, qui ouvre Plannings sur la bonne réservation, replie les autres journées, centre l'élément et le fait clignoter trois fois
 - uniquement sur une alerte GM, l'action `J'arrive`, qui appelle le backend en arrière-plan sans ouvrir 4GMs puis envoie la notification `J'arrive` à la même audience filtrée que les alertes GM, à l'exception du GM qui vient de répondre
+- le bouton `Tester sur moi`, qui envoie le brouillon actuellement affiché aux appareils Push du compte administrateur sans l'enregistrer
 
 Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}`, `{statut_precedent}` et `{nb_joueurs}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}` et acceptent les actions génériques `4GMs` / `Fermer`.
 
-Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Le Service Worker interprète les boutons et exécute soit une navigation, soit une fermeture, soit la réponse `J'arrive`. Cette dernière réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
+Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Le Service Worker interprète les boutons et exécute soit une navigation, soit une fermeture, soit la réponse `J'arrive`. `Fermer` termine toujours l'action immédiatement, sans ouvrir ni focaliser l'application, même lorsqu'un ancien bouton n'est plus reconnu. La réponse `J'arrive` réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
 
 ## Retours utilisateurs
 
 Les utilisateurs non administrateurs disposent d’un onglet `Retours` avec un textarea unique pour transmettre un bug, une demande de fonctionnalité ou un conseil. Chaque message est stocké avec l’utilisateur, sa date et son heure.
 
-`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité` et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `À traiter` et ne déclenche pas de notification de nouveau retour. Un retour peut être marqué `À traiter` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
+`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité` et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 

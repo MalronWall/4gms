@@ -2895,8 +2895,27 @@ h3 {
   background: color-mix(in srgb, var(--primary) 11%, transparent);
 }
 
-.stats-booking-row > strong {
+.stats-booking-row > strong,
+.stats-session-time {
   margin-left: auto;
+  white-space: nowrap;
+}
+
+.stats-session-time {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.stats-source-day-chip {
+  padding: 1px 5px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  color: var(--primary);
+  font-size: 0.58rem;
+  font-weight: 750;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
@@ -3224,6 +3243,44 @@ h3 {
   display: block;
   margin-top: 4px;
   line-height: 1.4;
+}
+
+.reservation-notification-options {
+  display: grid;
+  gap: 7px;
+  margin: -3px 0 2px 18px;
+  padding: 9px;
+  border-left: 2px solid var(--primary);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--primary-soft) 55%, var(--surface));
+}
+
+.reservation-notification-options.disabled {
+  opacity: 0.52;
+}
+
+.reservation-notification-option {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.reservation-notification-option span,
+.reservation-notification-option small {
+  display: block;
+}
+
+.reservation-notification-option small {
+  margin-top: 2px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.reservation-notification-option input:disabled,
+.reservation-notification-options.disabled .reservation-notification-option {
+  cursor: not-allowed;
 }
 
 .support-days-dropdown {
@@ -4253,6 +4310,17 @@ h3 {
   gap: 10px;
 }
 
+.admin-notification-template-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.admin-notification-test-button {
+  flex: 0 0 auto;
+}
+
 .notification-variable-list {
   display: flex;
   flex-wrap: wrap;
@@ -4490,11 +4558,16 @@ h3 {
   text-align: center;
 }
 
-.admin-feedback-table tr.feedback-status-todo td {
+.admin-feedback-table tr.feedback-status-backlog {
+  opacity: 0.58;
+  filter: saturate(0.2);
+}
+
+.admin-feedback-table tr.feedback-status-in_progress td {
   background: rgba(245, 158, 11, 0.17);
 }
 
-.admin-feedback-table tr.feedback-status-done td {
+.admin-feedback-table tr.feedback-status-resolved td {
   background: rgba(34, 197, 94, 0.15);
 }
 
@@ -4509,11 +4582,17 @@ h3 {
 
 .admin-feedback-modal-actions {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
 }
 
-.feedback-todo-button {
+.feedback-backlog-button {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.feedback-progress-button {
   border: 1px solid #f59e0b;
   background: transparent;
   color: #fbbf24;

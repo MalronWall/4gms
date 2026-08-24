@@ -40,6 +40,10 @@ describe('user planning preferences', () => {
       expect(getUserThemeBackground(database, userId)).toBe('dark')
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
         enabled: false,
+        reservationBookedEnabled: true,
+        reservationCancellationEnabled: true,
+        reservationAnonymousEnabled: true,
+        reservationUnfinalizedEnabled: true,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -68,6 +72,10 @@ describe('user planning preferences', () => {
       })
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
         enabled: true,
+        reservationBookedEnabled: true,
+        reservationCancellationEnabled: true,
+        reservationAnonymousEnabled: true,
+        reservationUnfinalizedEnabled: true,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -75,15 +83,40 @@ describe('user planning preferences', () => {
 
       setUserNotificationOptions(database, userId, locationId, {
         enabled: true,
+        reservationBookedEnabled: false,
+        reservationCancellationEnabled: true,
+        reservationAnonymousEnabled: false,
+        reservationUnfinalizedEnabled: true,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
       })
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
         enabled: true,
+        reservationBookedEnabled: false,
+        reservationCancellationEnabled: true,
+        reservationAnonymousEnabled: false,
+        reservationUnfinalizedEnabled: true,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
+      })
+
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        alertsOnShiftEnabled: true,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
+        enabled: false,
+        reservationBookedEnabled: false,
+        reservationCancellationEnabled: true,
+        reservationAnonymousEnabled: false,
+        reservationUnfinalizedEnabled: true,
+        alertsOnShiftEnabled: true,
+        supportAlertEnabled: false,
+        supportDays: []
       })
       expect(getUserPrimaryColor(database, userId)).toBe('blue')
       expect(getUserThemeBackground(database, userId)).toBe('light')

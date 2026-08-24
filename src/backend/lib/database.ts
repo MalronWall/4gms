@@ -296,6 +296,10 @@ export const createDatabase = (dataDir: string) => {
       user_id INTEGER NOT NULL,
       location_id INTEGER NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 0,
+      reservation_booked_enabled INTEGER NOT NULL DEFAULT 1,
+      reservation_cancellation_enabled INTEGER NOT NULL DEFAULT 1,
+      reservation_anonymous_enabled INTEGER NOT NULL DEFAULT 1,
+      reservation_unfinalized_enabled INTEGER NOT NULL DEFAULT 1,
       alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 0,
       support_alert_enabled INTEGER NOT NULL DEFAULT 0,
       support_days_json TEXT NOT NULL DEFAULT '[]',
@@ -455,6 +459,10 @@ export const createDatabase = (dataDir: string) => {
 
   const notificationColumns = database.prepare('PRAGMA table_info(user_notification_preferences)').all() as Array<{ name: string }>
   const notificationMigrations = [
+    ['reservation_booked_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['reservation_cancellation_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['reservation_anonymous_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['reservation_unfinalized_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_alert_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_days_json', "TEXT NOT NULL DEFAULT '[]'"]
@@ -614,6 +622,21 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV9MigrationKey, 'done', new Date().toISOString())
   }
 
+  const feedbackStatusV2MigrationKey = 'migration_feedback_status_v2'
+  const feedbackStatusV2Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(feedbackStatusV2MigrationKey) as { value: string } | undefined
+
+  if (!feedbackStatusV2Migration) {
+    const migrateFeedbackStatuses = database.transaction(() => {
+      database.prepare("UPDATE user_feedback SET status = 'in_progress' WHERE status = 'todo'").run()
+      database.prepare("UPDATE user_feedback SET status = 'resolved' WHERE status = 'done'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(feedbackStatusV2MigrationKey, 'done', new Date().toISOString())
+    })
+    migrateFeedbackStatuses()
+  }
+
   // Migrate any location created by an earlier schema to the multi-premise table.
   database.prepare(`
     INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)
@@ -625,7 +648,7 @@ export const createDatabase = (dataDir: string) => {
   return database
 }
 
-export type FeedbackStatus = 'pending' | 'todo' | 'done'
+export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number
@@ -662,7 +685,7 @@ export const deleteFeedback = (database: AppDatabase, id: number) => database.pr
 
 // Count feedback entries that still require administrator attention.
 export const countOpenFeedback = (database: AppDatabase) => {
-  const row = database.prepare("SELECT COUNT(*) AS count FROM user_feedback WHERE status <> 'done'").get() as { count: number }
+  const row = database.prepare("SELECT COUNT(*) AS count FROM user_feedback WHERE status <> 'resolved'").get() as { count: number }
   return row.count
 }
 
@@ -1210,6 +1233,10 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
     SELECT
       location_id AS locationId,
       enabled,
+      reservation_booked_enabled AS reservationBookedEnabled,
+      reservation_cancellation_enabled AS reservationCancellationEnabled,
+      reservation_anonymous_enabled AS reservationAnonymousEnabled,
+      reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
       alerts_on_shift_enabled AS alertsOnShiftEnabled,
       support_alert_enabled AS supportAlertEnabled,
       support_days_json AS supportDaysJson
@@ -1228,6 +1255,10 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
     const notificationPreferences = (notificationQuery.all(user.id) as Array<{
       locationId: number
       enabled: number
+      reservationBookedEnabled: number
+      reservationCancellationEnabled: number
+      reservationAnonymousEnabled: number
+      reservationUnfinalizedEnabled: number
       alertsOnShiftEnabled: number
       supportAlertEnabled: number
       supportDaysJson: string
@@ -1246,6 +1277,10 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       return {
         locationId: row.locationId,
         reservationEnabled: row.enabled === 1,
+        reservationBookedEnabled: row.reservationBookedEnabled === 1,
+        reservationCancellationEnabled: row.reservationCancellationEnabled === 1,
+        reservationAnonymousEnabled: row.reservationAnonymousEnabled === 1,
+        reservationUnfinalizedEnabled: row.reservationUnfinalizedEnabled === 1,
         alertsOnShiftEnabled: row.alertsOnShiftEnabled === 1,
         supportAlertEnabled: row.supportAlertEnabled === 1,
         supportDays
@@ -1694,12 +1729,21 @@ export const listUserProfilesForLocation = (database: AppDatabase, locationId: n
 // Return all notification options for one user and escape with safe defaults.
 export const getUserNotificationPreference = (database: AppDatabase, userId: number, locationId: number) => {
   const row = database.prepare(`
-    SELECT enabled, alerts_on_shift_enabled AS alertsOnShiftEnabled,
+    SELECT enabled,
+           reservation_booked_enabled AS reservationBookedEnabled,
+           reservation_cancellation_enabled AS reservationCancellationEnabled,
+           reservation_anonymous_enabled AS reservationAnonymousEnabled,
+           reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
+           alerts_on_shift_enabled AS alertsOnShiftEnabled,
            support_alert_enabled AS supportAlertEnabled, support_days_json AS supportDaysJson
     FROM user_notification_preferences
     WHERE user_id = ? AND location_id = ?
   `).get(userId, locationId) as {
     enabled: number
+    reservationBookedEnabled: number
+    reservationCancellationEnabled: number
+    reservationAnonymousEnabled: number
+    reservationUnfinalizedEnabled: number
     alertsOnShiftEnabled: number
     supportAlertEnabled: number
     supportDaysJson: string
@@ -1720,6 +1764,10 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
 
   return {
     enabled: row?.enabled === 1,
+    reservationBookedEnabled: row ? row.reservationBookedEnabled === 1 : true,
+    reservationCancellationEnabled: row ? row.reservationCancellationEnabled === 1 : true,
+    reservationAnonymousEnabled: row ? row.reservationAnonymousEnabled === 1 : true,
+    reservationUnfinalizedEnabled: row ? row.reservationUnfinalizedEnabled === 1 : true,
     alertsOnShiftEnabled: row?.alertsOnShiftEnabled === 1,
     supportAlertEnabled: row?.supportAlertEnabled === 1,
     supportDays
@@ -1742,14 +1790,36 @@ export const setUserNotificationOptions = (
   database: AppDatabase,
   userId: number,
   locationId: number,
-  options: { enabled: boolean; alertsOnShiftEnabled: boolean; supportAlertEnabled: boolean; supportDays: string[] }
+  options: {
+    enabled: boolean
+    reservationBookedEnabled?: boolean
+    reservationCancellationEnabled?: boolean
+    reservationAnonymousEnabled?: boolean
+    reservationUnfinalizedEnabled?: boolean
+    alertsOnShiftEnabled: boolean
+    supportAlertEnabled: boolean
+    supportDays: string[]
+  }
 ) => {
+  const current = getUserNotificationPreference(database, userId, locationId)
+  const reservationBookedEnabled = options.reservationBookedEnabled ?? current.reservationBookedEnabled
+  const reservationCancellationEnabled = options.reservationCancellationEnabled ?? current.reservationCancellationEnabled
+  const reservationAnonymousEnabled = options.reservationAnonymousEnabled ?? current.reservationAnonymousEnabled
+  const reservationUnfinalizedEnabled = options.reservationUnfinalizedEnabled ?? current.reservationUnfinalizedEnabled
+
   database.prepare(`
     INSERT INTO user_notification_preferences (
-      user_id, location_id, enabled, alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      user_id, location_id, enabled,
+      reservation_booked_enabled, reservation_cancellation_enabled,
+      reservation_anonymous_enabled, reservation_unfinalized_enabled,
+      alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, location_id) DO UPDATE SET
       enabled = excluded.enabled,
+      reservation_booked_enabled = excluded.reservation_booked_enabled,
+      reservation_cancellation_enabled = excluded.reservation_cancellation_enabled,
+      reservation_anonymous_enabled = excluded.reservation_anonymous_enabled,
+      reservation_unfinalized_enabled = excluded.reservation_unfinalized_enabled,
       alerts_on_shift_enabled = excluded.alerts_on_shift_enabled,
       support_alert_enabled = excluded.support_alert_enabled,
       support_days_json = excluded.support_days_json,
@@ -1758,6 +1828,10 @@ export const setUserNotificationOptions = (
     userId,
     locationId,
     options.enabled ? 1 : 0,
+    reservationBookedEnabled ? 1 : 0,
+    reservationCancellationEnabled ? 1 : 0,
+    reservationAnonymousEnabled ? 1 : 0,
+    reservationUnfinalizedEnabled ? 1 : 0,
     options.alertsOnShiftEnabled ? 1 : 0,
     options.supportAlertEnabled ? 1 : 0,
     JSON.stringify(options.supportDays),

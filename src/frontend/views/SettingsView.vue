@@ -390,6 +390,10 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
       method: 'PUT',
       body: JSON.stringify({
         enabled: location.notificationsEnabled,
+        reservationBookedEnabled: location.reservationBookedEnabled,
+        reservationCancellationEnabled: location.reservationCancellationEnabled,
+        reservationAnonymousEnabled: location.reservationAnonymousEnabled,
+        reservationUnfinalizedEnabled: location.reservationUnfinalizedEnabled,
         alertsOnShiftEnabled: location.alertsOnShiftEnabled,
         supportAlertEnabled: location.supportAlertEnabled,
         supportDays: location.supportDays
@@ -410,6 +414,22 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
 const updateNotifications = (location: SettingsLocation, enabled: boolean) => {
   location.notificationsEnabled = enabled
   void saveNotificationOptions(location, true)
+}
+
+type ReservationNotificationPreferenceKey =
+  | 'reservationBookedEnabled'
+  | 'reservationCancellationEnabled'
+  | 'reservationAnonymousEnabled'
+  | 'reservationUnfinalizedEnabled'
+
+// Persist one reservation event category without changing the master notification switch.
+const updateReservationNotification = (
+  location: SettingsLocation,
+  key: ReservationNotificationPreferenceKey,
+  enabled: boolean
+) => {
+  location[key] = enabled
+  void saveNotificationOptions(location)
 }
 
 // Enable or disable alerts received while the GM is scheduled during the same 06:00 operational day.
@@ -697,6 +717,45 @@ onUnmounted(() => {
                   @change="updateNotifications(location, ($event.target as HTMLInputElement).checked)"
                 >
               </label>
+
+              <div class="reservation-notification-options" :class="{ disabled: !location.notificationsEnabled }">
+                <label class="reservation-notification-option">
+                  <span><strong>Réservée</strong><small>Non réservé → Paiement incomplet/Réservé, ou En cours → Réservé.</small></span>
+                  <input
+                    type="checkbox"
+                    :checked="location.reservationBookedEnabled"
+                    :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    @change="updateReservationNotification(location, 'reservationBookedEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+                <label class="reservation-notification-option">
+                  <span><strong>Annulation</strong><small>Retour à Non réservé, désattribution ou disparition du planning.</small></span>
+                  <input
+                    type="checkbox"
+                    :checked="location.reservationCancellationEnabled"
+                    :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    @change="updateReservationNotification(location, 'reservationCancellationEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+                <label class="reservation-notification-option">
+                  <span><strong>Anonymous</strong><small>Non réservé → En cours, avec client ANONYMOUS, zéro joueur ou zéro euro payé.</small></span>
+                  <input
+                    type="checkbox"
+                    :checked="location.reservationAnonymousEnabled"
+                    :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    @change="updateReservationNotification(location, 'reservationAnonymousEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+                <label class="reservation-notification-option">
+                  <span><strong>Non finalisée</strong><small>Une réservation Anonymous repasse à Non réservé.</small></span>
+                  <input
+                    type="checkbox"
+                    :checked="location.reservationUnfinalizedEnabled"
+                    :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    @change="updateReservationNotification(location, 'reservationUnfinalizedEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+              </div>
 
               <label class="toggle-row notification-detail-row">
                 <span>

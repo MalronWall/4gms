@@ -112,6 +112,7 @@ const otherSyncWeekdayOptions: Array<{ value: AdminOtherSyncWeekday; label: stri
   { value: 'sun', label: 'dimanche' }
 ]
 const savingNotificationTemplates = ref(false)
+const testingNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const feedbackEntries = ref<FeedbackEntry[]>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
@@ -679,7 +680,7 @@ const getSelectedLogLevels = () => (Object.entries(logFilters) as Array<[AppLogL
 
 // Load retained application logs using the active level filters.
 const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? null)
-const pendingFeedbackCount = computed(() => feedbackEntries.value.filter(entry => entry.status !== 'done').length)
+const pendingFeedbackCount = computed(() => feedbackEntries.value.filter(entry => entry.status !== 'resolved').length)
 
 // Load all user feedback for administrator triage.
 const loadFeedback = async () => {
@@ -694,7 +695,7 @@ const loadFeedback = async () => {
   }
 }
 
-// Create an administrator note directly in the feedback queue as an item to process.
+// Create an administrator note directly in the feedback backlog.
 const createAdminFeedback = async () => {
   const draft = feedbackDraft.value.trim()
   if (!draft) {
@@ -714,7 +715,7 @@ const createAdminFeedback = async () => {
     feedbackEntries.value = [response.feedback, ...feedbackEntries.value.filter(entry => entry.id !== response.feedback.id)]
     feedbackDraft.value = ''
     feedbackCreateOpen.value = false
-    message.value = 'Retour administrateur ajouté à la liste À traiter.'
+    message.value = 'Retour administrateur ajouté au Backlog.'
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’ajouter ce retour')
   } finally {
@@ -1090,6 +1091,27 @@ const saveNotificationTemplates = async () => {
     error.value = getApiErrorMessage(caughtError, 'Personnalisation des notifications invalide')
   } finally {
     savingNotificationTemplates.value = false
+  }
+}
+
+// Send the currently edited template to the administrator without persisting the draft.
+const testNotificationTemplate = async (key: keyof NotificationTemplates) => {
+  if (!notificationTemplates.value || testingNotificationTemplateKey.value) return
+
+  testingNotificationTemplateKey.value = key
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ success: true; sent: number }>(`/api/admin/settings/notifications/${key}/test`, {
+      method: 'POST',
+      body: JSON.stringify({ template: notificationTemplates.value[key] })
+    })
+    message.value = `Notification de test envoyée sur ${response.sent} appareil${response.sent > 1 ? 's' : ''}.`
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer cette notification de test')
+  } finally {
+    testingNotificationTemplateKey.value = null
   }
 }
 
@@ -1789,6 +1811,15 @@ onUnmounted(() => {
                 <h3>🔔 {{ meta.title }}</h3>
                 <p class="muted compact">{{ meta.description }}</p>
               </div>
+              <button
+                class="button button-secondary button-small admin-notification-test-button"
+                type="button"
+                :disabled="testingNotificationTemplateKey !== null || savingNotificationTemplates"
+                @click="testNotificationTemplate(meta.key)"
+              >
+                <RefreshCw :size="15" :class="{ spinning: testingNotificationTemplateKey === meta.key }" />
+                {{ testingNotificationTemplateKey === meta.key ? 'Envoi…' : 'Tester sur moi' }}
+              </button>
             </div>
 
             <div class="notification-variable-list" aria-label="Variables disponibles">
@@ -1913,7 +1944,7 @@ onUnmounted(() => {
             <div><p class="eyebrow">Bloc-notes administrateur</p><h2 id="feedback-create-title">Ajouter un retour</h2></div>
             <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackCreateOpen = false"><X :size="20" /></button>
           </div>
-          <p class="muted">Ce retour sera associé à ton compte et ajouté directement avec le statut « À traiter ».</p>
+          <p class="muted">Ce retour sera associé à ton compte et ajouté directement avec le statut « Backlog ».</p>
           <label class="field"><span>Message</span><textarea v-model="feedbackDraft" rows="8" maxlength="5000" required placeholder="Bug, idée, tâche à prévoir…"></textarea></label>
           <div class="button-row">
             <button class="button button-secondary" type="button" :disabled="creatingFeedback" @click="feedbackCreateOpen = false">Annuler</button>
@@ -1931,9 +1962,10 @@ onUnmounted(() => {
           <p class="muted compact">{{ formatFeedbackDate(selectedFeedback.createdAt) }}</p>
           <label class="field"><span>Message</span><textarea :value="selectedFeedback.message" rows="8" readonly></textarea></label>
           <div class="admin-feedback-modal-actions">
-            <button class="button feedback-todo-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'todo')">À traiter</button>
+            <button class="button feedback-backlog-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'backlog')">Backlog</button>
+            <button class="button feedback-progress-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'in_progress')">En cours</button>
             <button class="button button-danger" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'delete')">Supprimer</button>
-            <button class="button feedback-done-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'done')">Traité</button>
+            <button class="button feedback-done-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'resolved')">Traité</button>
           </div>
         </section>
       </div>

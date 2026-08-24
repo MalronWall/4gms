@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { findReservationTransitions } from '../src/backend/services/planningSyncService.js'
+import {
+  classifyReservationNotification,
+  findReservationTransitions
+} from '../src/backend/services/planningSyncService.js'
+import { getReservationStatusKey } from '../src/backend/services/reservationStatus.js'
 import type { PlanningItem } from '../src/backend/types.js'
 
 const item = (
@@ -20,7 +24,7 @@ const item = (
   customerName: isBooked ? 'Client' : null,
   paymentStatus,
   remainingDue: paymentStatus === 'unpaid' ? 25 : paymentStatus === 'paid' ? 0 : null,
-  amountPaid: paymentStatus === 'paid' ? 90 : paymentStatus === 'unpaid' ? 0 : null,
+  amountPaid: paymentStatus === 'paid' ? 90 : paymentStatus === 'unpaid' ? 10 : null,
   amountTotal: isBooked ? 90 : null,
   bookingId: isBooked ? 'booking-a' : null,
   bookingReference: isBooked ? '2026-P1' : null,
@@ -77,6 +81,69 @@ describe('planning reservation transitions', () => {
 
     expect(findReservationTransitions([before], [after])).toEqual([
       expect.objectContaining({ previousStatus: 'booked', currentStatus: 'open' })
+    ])
+  })
+
+  it('recognizes every anonymous signal without classifying a genuinely free slot', () => {
+    expect(getReservationStatusKey(item(true, 'paid', { customerName: 'ANONYMOUS' }))).toBe('in_progress')
+    expect(getReservationStatusKey(item(true, 'paid', { playerCount: 0 }))).toBe('in_progress')
+    expect(getReservationStatusKey(item(true, 'unpaid', { amountPaid: 0 }))).toBe('in_progress')
+    expect(getReservationStatusKey(item(false, 'not_applicable', { playerCount: 0, amountPaid: 0 }))).toBe('open')
+  })
+
+  it('classifies reservation, cancellation, anonymous and unfinalized events per assigned GM', () => {
+    const aliases = new Set(['gm-a'])
+    const transition = (before: PlanningItem, after: PlanningItem | null) => findReservationTransitions(
+      [before],
+      after ? [after] : []
+    )[0]
+
+    expect(classifyReservationNotification(
+      transition(item(false, 'not_applicable'), item(true, 'paid'))!,
+      aliases
+    )).toBe('booked')
+    expect(classifyReservationNotification(
+      transition(item(false, 'not_applicable'), item(true, 'paid', { playerCount: 0 }))!,
+      aliases
+    )).toBe('anonymous')
+    expect(classifyReservationNotification(
+      transition(item(true, 'paid', { playerCount: 0 }), item(false, 'not_applicable'))!,
+      aliases
+    )).toBe('unfinalized')
+    expect(classifyReservationNotification(
+      transition(item(true, 'paid'), null)!,
+      aliases
+    )).toBe('cancellation')
+  })
+
+  it('notifies the previous GM of a desassignment and the new GM of the existing reservation', () => {
+    const transitions = findReservationTransitions(
+      [item(true, 'paid', { gmExternalIds: ['gm-old'] })],
+      [item(true, 'paid', { gmExternalIds: ['gm-new'] })]
+    )
+
+    expect(transitions).toHaveLength(1)
+    expect(classifyReservationNotification(transitions[0]!, new Set(['gm-old']))).toBe('cancellation')
+    expect(classifyReservationNotification(transitions[0]!, new Set(['gm-new']))).toBe('booked')
+  })
+
+  it('matches moved bookings by stable id and reports truly missing booked sessions once', () => {
+    const moved = findReservationTransitions(
+      [item(true, 'paid', { start: '2026-08-12 18:00:00', bookingId: 'stable-booking' })],
+      [item(true, 'paid', { start: '2026-08-12 20:00:00', bookingId: 'stable-booking' })]
+    )
+    expect(moved).toHaveLength(0)
+
+    const removed = findReservationTransitions(
+      [item(true, 'paid', { bookingId: 'removed-booking' })],
+      []
+    )
+    expect(removed).toEqual([
+      expect.objectContaining({
+        currentItem: null,
+        previousStatus: 'booked',
+        currentStatus: 'open'
+      })
     ])
   })
 })

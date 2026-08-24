@@ -34,8 +34,9 @@ describe('v1.0.5 planning booking metadata', () => {
   it('extracts observations from the booking object and reuses the booking image URLs', () => {
     const fourEscape = read('src/backend/services/fourEscapeClient.ts')
 
-    expect(fourEscape).toContain("const bookingObservations = booking ? getString(booking, 'observations') : null")
-    expect(fourEscape).toContain('observations: extractBookingObservations(rawEvent, isBooked)')
+    expect(fourEscape).toContain('collectBookingComments(booking.observations')
+    expect(fourEscape).toContain('return `- ${hour} ${entry.content}`')
+    expect(fourEscape).toContain('observations: extractBookingObservations(rawEvent, isBooked, timezone)')
     expect(fourEscape).toContain('iconUrls: extractIconUrls(rawEvent)')
   })
 })

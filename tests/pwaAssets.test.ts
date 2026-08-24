@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
 
 // Read a project text asset from the repository root.
 const readAsset = (path: string) => readFileSync(path, 'utf8')
@@ -40,10 +41,60 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain('renotify: true')
     expect(serviceWorker).toContain('actionHandlers: Object.fromEntries(')
     expect(serviceWorker).toContain("actionHandler?.behavior === 'close'")
+    expect(serviceWorker).toContain("explicitAction.startsWith('close:')")
+    expect(serviceWorker).toContain("actionHandler?.behavior === 'close' || !actionHandler")
     expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
     expect(serviceWorker).toContain("credentials: 'include'")
     expect(serviceWorker).toContain("'/logo-light.svg'")
   })
+
+  it('closes explicit and stale notification actions without opening the application', async () => {
+    const listeners = new Map<string, (event: Record<string, unknown>) => void>()
+    const matchAll = vi.fn().mockResolvedValue([])
+    const openWindow = vi.fn()
+    const self = {
+      addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener),
+      clients: { claim: vi.fn(), matchAll, openWindow },
+      location: { origin: 'https://4gms.test' },
+      registration: { showNotification: vi.fn() },
+      skipWaiting: vi.fn()
+    }
+    const caches = {
+      open: vi.fn(),
+      keys: vi.fn().mockResolvedValue([]),
+      delete: vi.fn(),
+      match: vi.fn()
+    }
+
+    runInNewContext(readAsset('public/sw.js'), { self, caches, fetch: vi.fn(), URL, Promise })
+    const notificationClick = listeners.get('notificationclick')
+    expect(notificationClick).toBeTypeOf('function')
+
+    for (const action of ['close:gmArrival:0', 'legacy-action-without-handler']) {
+      const waits: Promise<unknown>[] = []
+      const close = vi.fn()
+      notificationClick?.({
+        action,
+        notification: {
+          close,
+          data: {
+            url: '/should-never-open',
+            actionHandlers: action.startsWith('close:')
+              ? { [action]: { behavior: 'navigate', url: '/should-never-open' } }
+              : {}
+          }
+        },
+        waitUntil: (promise: Promise<unknown>) => waits.push(promise)
+      })
+
+      await Promise.all(waits)
+      expect(close).toHaveBeenCalledOnce()
+    }
+
+    expect(matchAll).not.toHaveBeenCalled()
+    expect(openWindow).not.toHaveBeenCalled()
+  })
+
   it('generates a distinct tag for every test notification', () => {
     const pushRoute = readAsset('src/backend/routes/push.ts')
 

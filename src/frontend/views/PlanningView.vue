@@ -1090,13 +1090,20 @@ const formatLastSyncDetails = () => {
 // Format the latest successful synchronization for the planning toolbar.
 const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}` : formatLastSyncDetails()
 
+// Keep the Planning status aligned with the backend notification classification.
+const isAnonymousReservation = (item: PlanningItem) => item.isBooked && (
+  item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
+  || item.playerCount === 0
+  || item.amountPaid === 0
+)
+
 // Return the user-facing reservation status requested for planning and push notifications.
 const formatReservationStatus = (item: PlanningItem) => {
   if (!item.isBooked) {
     return 'Non réservé'
   }
 
-  if (item.customerName?.trim().toUpperCase() === 'ANONYMOUS') {
+  if (isAnonymousReservation(item)) {
     return 'En cours'
   }
 
@@ -1113,7 +1120,7 @@ const reservationStatusClass = (item: PlanningItem) => {
     return 'status-open'
   }
 
-  if (item.customerName?.trim().toUpperCase() === 'ANONYMOUS') {
+  if (isAnonymousReservation(item)) {
     return 'status-booked'
   }
 

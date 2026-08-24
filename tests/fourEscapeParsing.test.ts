@@ -347,12 +347,85 @@ describe('4escape parsing', () => {
       customerName: 'Gulian GRELLARD',
       phoneNumber: '+33 6 38 24 38 21',
       customerEmail: 'gulian@example.com',
-      observations: 'Client allergique au latex',
+      observations: '- --:-- Client allergique au latex',
       iconUrls: [
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'
       ]
     })
+  })
+
+  it('formats every structured booking comment with its local time from oldest to newest', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        start: '2026-08-08 18:00:00',
+        roomId: 'room-comments',
+        className: 'booked-event booking-booking-comments gamemaster-gm-comments',
+        booking: {
+          _id: 'booking-comments',
+          game_master: ['gm-comments'],
+          observations: [
+            { message: 'Commentaire récent', created_at: '2026-08-08T16:42:00Z' },
+            { content: 'Commentaire ancien', createdAt: '2026-08-08T14:15:00Z' },
+            { comment: 'Commentaire récent', timestamp: '2026-08-08T16:42:00Z' }
+          ]
+        }
+      }]
+    }, new Map([['room-comments', 'Salle commentaires']]), 'Europe/Paris')
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
+  })
+
+  it('keeps every legacy time-prefixed comment line in chronological order', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        start: '2026-08-08 18:00:00',
+        roomId: 'room-legacy-comments',
+        className: 'booked-event booking-booking-legacy-comments gamemaster-gm-comments',
+        booking: {
+          _id: 'booking-legacy-comments',
+          game_master: ['gm-comments'],
+          observations: '18:42 - Commentaire récent\n- 16:15 Commentaire ancien'
+        }
+      }]
+    }, new Map(), 'Europe/Paris')
+
+    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
+  })
+
+  it('merges comments exposed by duplicate representations of the same booking', () => {
+    const baseEvent = {
+      start: '2026-08-08 18:00:00',
+      roomId: 'room-merged-comments',
+      className: 'booked-event booking-booking-merged-comments gamemaster-gm-comments'
+    }
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          ...baseEvent,
+          booking: {
+            _id: 'booking-merged-comments',
+            game_master: ['gm-comments'],
+            observations: [{ content: 'Commentaire récent', createdAt: '2026-08-08T16:42:00Z' }]
+          }
+        },
+        {
+          ...baseEvent,
+          booking: {
+            _id: 'booking-merged-comments',
+            game_master: ['gm-comments'],
+            comments: [
+              { content: 'Commentaire ancien', createdAt: '2026-08-08T14:15:00Z' },
+              { content: 'Commentaire récent', createdAt: '2026-08-08T16:42:00Z' }
+            ]
+          }
+        }
+      ]
+    }, new Map(), 'Europe/Paris')
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
   })
 
   it('extracts a reservation phone from a tel link embedded in planning HTML metadata', () => {

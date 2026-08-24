@@ -1023,18 +1023,178 @@ const extractCustomerEmail = (event: UnknownRecord, isBooked: boolean) => {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null
 }
 
-// Extract the reservation comment stored by 4escape directly on the booked session.
-const extractBookingObservations = (event: UnknownRecord, isBooked: boolean) => {
+interface BookingCommentEntry {
+  timestamp: string | null
+  content: string
+  ordinal: number
+}
+
+const BOOKING_COMMENT_CONTENT_KEYS = ['content', 'comment', 'message', 'text', 'note', 'observation', 'observations', 'description', 'value']
+const BOOKING_COMMENT_TIMESTAMP_KEYS = [
+  'createdAt',
+  'created_at',
+  'created',
+  'creationDate',
+  'dateCreated',
+  'date',
+  'datetime',
+  'timestamp',
+  'time',
+  'updatedAt',
+  'updated_at'
+]
+
+// Convert HTML or multiline comment content into one safe compact line.
+const normalizeBookingCommentContent = (value: string) => {
+  const source = value.trim()
+
+  if (!source) return ''
+
+  const text = /<[^>]+>/.test(source)
+    ? cheerio.load(source.replace(/<br\s*\/?\s*>/gi, '\n')).text()
+    : source
+
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+// Normalize comment timestamps in the configured timezone while accepting time-only legacy values.
+const normalizeBookingCommentTimestamp = (value: unknown, timezone: string) => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const milliseconds = value < 10_000_000_000 ? value * 1000 : value
+    return normalizePlanningTimestamp(new Date(milliseconds).toISOString(), timezone)
+  }
+
+  if (typeof value !== 'string') return null
+
+  const timestamp = value.trim()
+  if (!timestamp) return null
+
+  const timeOnly = timestamp.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/)
+  if (timeOnly) return `${String(Number(timeOnly[1])).padStart(2, '0')}:${timeOnly[2]}`
+
+  return normalizePlanningTimestamp(timestamp, timezone)
+}
+
+// Read a timestamp from one 4escape comment record without relying on a single payload version.
+const getBookingCommentTimestamp = (record: UnknownRecord, timezone: string) => {
+  for (const key of BOOKING_COMMENT_TIMESTAMP_KEYS) {
+    const normalized = normalizeBookingCommentTimestamp(record[key], timezone)
+    if (normalized) return normalized
+  }
+
+  return null
+}
+
+// Collect comments from strings, arrays, records and timestamp-keyed maps returned by different 4escape versions.
+const collectBookingComments = (
+  value: unknown,
+  timezone: string,
+  entries: BookingCommentEntry[],
+  ordinal: { value: number },
+  inheritedTimestamp: string | null = null
+) => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (/^[\[{]/.test(trimmed)) {
+      try {
+        collectBookingComments(JSON.parse(trimmed) as unknown, timezone, entries, ordinal, inheritedTimestamp)
+        return
+      } catch {
+        // Keep non-JSON text as one comment.
+      }
+    }
+
+    const lines = trimmed.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+    if (
+      lines.length > 1
+      && lines.every(line => /^[-–—]?\s*\d{1,2}:\d{2}(?:\s*[-–—:·]\s*|\s+)/.test(line))
+    ) {
+      for (const line of lines) collectBookingComments(line, timezone, entries, ordinal, inheritedTimestamp)
+      return
+    }
+
+    const inlineTime = trimmed.match(/^[-–—]?\s*(\d{1,2}:\d{2})(?:\s*[-–—:·]\s*|\s+)(.+)$/s)
+    const content = normalizeBookingCommentContent(inlineTime?.[2] || trimmed)
+
+    if (content) {
+      entries.push({
+        timestamp: inheritedTimestamp || (inlineTime ? normalizeBookingCommentTimestamp(inlineTime[1], timezone) : null),
+        content,
+        ordinal: ordinal.value++
+      })
+    }
+    return
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) collectBookingComments(item, timezone, entries, ordinal, inheritedTimestamp)
+    return
+  }
+
+  if (!isRecord(value)) return
+
+  const timestamp = getBookingCommentTimestamp(value, timezone) || inheritedTimestamp
+  const contentKey = BOOKING_COMMENT_CONTENT_KEYS.find(key => typeof value[key] === 'string' && String(value[key]).trim())
+
+  if (contentKey) {
+    collectBookingComments(value[contentKey], timezone, entries, ordinal, timestamp)
+  }
+
+  for (const [key, nested] of Object.entries(value)) {
+    if (BOOKING_COMMENT_TIMESTAMP_KEYS.includes(key) || key === contentKey) continue
+
+    const timestampFromKey = normalizeBookingCommentTimestamp(key, timezone)
+    if (timestampFromKey || Array.isArray(nested) || isRecord(nested)) {
+      collectBookingComments(nested, timezone, entries, ordinal, timestampFromKey || timestamp)
+    }
+  }
+}
+
+// Return a deterministic chronological list rendered as "- HH:mm content" lines.
+const formatBookingComments = (entries: BookingCommentEntry[]) => {
+  const unique = new Map<string, BookingCommentEntry>()
+
+  for (const entry of entries) {
+    unique.set(`${entry.timestamp || ''}\u0000${entry.content}`, entry)
+  }
+
+  return [...unique.values()]
+    .sort((left, right) => {
+      if (left.timestamp && right.timestamp) return left.timestamp.localeCompare(right.timestamp) || left.ordinal - right.ordinal
+      if (left.timestamp) return -1
+      if (right.timestamp) return 1
+      return left.ordinal - right.ordinal
+    })
+    .map(entry => {
+      const hour = entry.timestamp?.match(/(?:^|[ T])(\d{2}:\d{2})(?::\d{2})?/)?.[1]
+        || entry.timestamp?.match(/^(\d{2}:\d{2})$/)?.[1]
+        || '--:--'
+      return `- ${hour} ${entry.content}`
+    })
+    .join('\n') || null
+}
+
+// Extract every reservation comment stored by 4escape directly on the booked session.
+const extractBookingObservations = (event: UnknownRecord, isBooked: boolean, timezone: string) => {
   if (!isBooked) {
     return null
   }
 
   const booking = getRecord(event, 'booking')
-  const bookingObservations = booking ? getString(booking, 'observations') : null
-  const directObservations = getString(event, 'observations')
-  const observations = (bookingObservations || directObservations || '').trim()
+  const entries: BookingCommentEntry[] = []
+  const ordinal = { value: 0 }
+  const bookingTimestamp = booking ? getBookingCommentTimestamp(booking, timezone) : null
+  const eventTimestamp = getBookingCommentTimestamp(event, timezone)
 
-  return observations || null
+  if (booking) {
+    collectBookingComments(booking.observations, timezone, entries, ordinal, bookingTimestamp)
+    collectBookingComments(booking.comments, timezone, entries, ordinal, bookingTimestamp)
+  }
+  collectBookingComments(event.observations, timezone, entries, ordinal, eventTimestamp)
+  collectBookingComments(event.comments, timezone, entries, ordinal, eventTimestamp)
+
+  return formatBookingComments(entries)
 }
 
 // Extract the player count from known 4escape event shapes.
@@ -1335,11 +1495,27 @@ const collectBookedSlotIdsByBooking = (events: UnknownRecord[]) => {
 }
 
 // Merge additive reservation metadata found across several 4escape representations of the same cached session.
+const mergePlanningObservations = (primary: string | null | undefined, secondary: string | null | undefined) => {
+  const lines = [...(primary || '').split('\n'), ...(secondary || '').split('\n')]
+    .map(line => line.trim())
+    .filter(Boolean)
+  const unique = [...new Set(lines)]
+
+  return unique.sort((left, right) => {
+    const leftTime = left.match(/^- (\d{2}:\d{2})/)?.[1]
+    const rightTime = right.match(/^- (\d{2}:\d{2})/)?.[1]
+    if (leftTime && rightTime) return leftTime.localeCompare(rightTime)
+    if (leftTime) return -1
+    if (rightTime) return 1
+    return 0
+  }).join('\n') || null
+}
+
 const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningItem): PlanningItem => ({
   ...primary,
   phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
   customerEmail: primary.customerEmail || secondary.customerEmail || null,
-  observations: primary.observations || secondary.observations || null,
+  observations: mergePlanningObservations(primary.observations, secondary.observations),
   iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])]
 })
 
@@ -1452,7 +1628,7 @@ export const normalizePlanningSnapshotItems = (
       customerName: extractCustomerName(rawEvent, isBooked),
       phoneNumber: extractPhoneNumber(rawEvent, isBooked),
       customerEmail: extractCustomerEmail(rawEvent, isBooked),
-      observations: extractBookingObservations(rawEvent, isBooked),
+      observations: extractBookingObservations(rawEvent, isBooked, timezone),
       paymentStatus: extractPaymentStatus(rawEvent, isBooked, remainingDue),
       remainingDue,
       amountPaid,

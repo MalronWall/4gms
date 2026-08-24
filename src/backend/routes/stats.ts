@@ -18,6 +18,7 @@ import {
 } from '../lib/database.js'
 import { resolveGmExternalIds } from '../services/gmAliases.js'
 import { LogService } from '../services/logService.js'
+import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
 import {
   getAllowedStatsMonths,
   normalizeStatsMonth,
@@ -208,6 +209,7 @@ export const registerStatsRoutes = (
           id: item.id,
           cacheKey: item.cacheKey,
           start: item.start,
+          sourceDate: getFourEscapePlanningDate(item.start),
           roomId: item.roomId,
           roomName: item.roomName,
           bookingId: item.bookingId,

@@ -2,13 +2,20 @@ import type { PlanningItem } from '../types.js'
 
 export type ReservationStatusKey = 'open' | 'in_progress' | 'unpaid' | 'booked'
 
+// Treat every incomplete zero-value booking shape requested by the business as an anonymous reservation.
+export const isAnonymousReservation = (item: PlanningItem) => item.isBooked && (
+  item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
+  || item.playerCount === 0
+  || item.amountPaid === 0
+)
+
 // Return the canonical reservation state shared by the planning UI and Push transition detection.
 export const getReservationStatusKey = (item: PlanningItem): ReservationStatusKey => {
   if (!item.isBooked) {
     return 'open'
   }
 
-  if (item.customerName?.trim().toUpperCase() === 'ANONYMOUS') {
+  if (isAnonymousReservation(item)) {
     return 'in_progress'
   }
 
