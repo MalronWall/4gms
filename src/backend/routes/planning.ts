@@ -26,7 +26,7 @@ import {
   saveUserEscapeCredentials
 } from '../services/userEscapeCredentialService.js'
 import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
-import { getPlanningWindow } from '../services/planningWindow.js'
+import { getCurrentPlanningDayKeys, getPlanningWindow } from '../services/planningWindow.js'
 import { getOtherSyncInterval, getOtherSyncSchedule } from '../services/maintenanceSettings.js'
 import { getLatestPlanningSyncAt } from '../services/planningSyncService.js'
 import { realtimeService } from '../services/realtimeService.js'
@@ -319,7 +319,8 @@ export const registerPlanningRoutes = (
       }
 
       const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
-      const fallbackRange = getPlanningWindow(new Date(), timezone)
+      const now = new Date()
+      const fallbackRange = getPlanningWindow(now, timezone)
       const operationalStartDate = fallbackRange.start.slice(0, 10)
       const items = listPlanningCache(database, locationId)
         .filter(item => item.start.slice(0, 10) >= operationalStartDate)
@@ -332,6 +333,7 @@ export const registerPlanningRoutes = (
           start: visibleRangeStart,
           end: location.planningRangeEnd || fallbackRange.end
         },
+        currentDayKeys: getCurrentPlanningDayKeys(now, timezone),
         items,
         lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
         lastSyncError: location.lastPlanningSyncError

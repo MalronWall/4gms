@@ -80,7 +80,8 @@ describe('planning UI structure', () => {
     expect(source).not.toContain('v-if="savePersonalCredentials"')
     expect(source).toContain('class="planning-day-details"')
     expect(source).toContain('getPlanningDayKey')
-    expect(source).toContain('dayStartHour.value === 6')
+    expect(source).toContain('groupVisiblePlanningItems')
+    expect(source).toContain('serverKeys.operational')
   })
 
   it('applies planning settings live and persists every display interaction automatically', () => {

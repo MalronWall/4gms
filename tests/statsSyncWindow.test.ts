@@ -57,7 +57,7 @@ describe('Stats synchronization windows', () => {
   })
 
 
-  it('widens 4escape Stats fetches by one previous day and filters back to the civil target range', () => {
+  it('fetches the minimum 4escape source pages and filters back to the civil target range', () => {
     const target = {
       start: '2026-08-05T00:00:00',
       end: '2026-08-06T00:00:00'
@@ -65,14 +65,16 @@ describe('Stats synchronization windows', () => {
 
     expect(getStatsFetchRange(target)).toEqual({
       start: '2026-08-04T00:00:00',
-      end: '2026-08-07T00:00:00'
+      end: '2026-08-06T00:00:00'
     })
     expect(filterStatsSnapshotRange([
-      { start: '2026-08-04 23:30:00', id: 'previous' },
-      { start: '2026-08-05 00:00:00', id: 'midnight' },
-      { start: '2026-08-05 05:45:00', id: 'early' },
-      { start: '2026-08-06 00:00:00', id: 'next' }
-    ], target).map(item => item.id)).toEqual(['midnight', 'early'])
+      { start: '2026-08-04 23:59:59', id: 'previous', sourcePage: '2026-08-04' },
+      { start: '2026-08-05 00:00:00', id: 'midnight', sourcePage: '2026-08-04' },
+      { start: '2026-08-05 05:59:59', id: 'before-6', sourcePage: '2026-08-04' },
+      { start: '2026-08-05 06:00:00', id: 'at-6', sourcePage: '2026-08-05' },
+      { start: '2026-08-05 23:59:59', id: 'end-of-day', sourcePage: '2026-08-05' },
+      { start: '2026-08-06 00:00:00', id: 'next', sourcePage: '2026-08-05' }
+    ], target).map(item => item.id)).toEqual(['midnight', 'before-6', 'at-6', 'end-of-day'])
   })
 
   it('rejects months older than M-2', () => {

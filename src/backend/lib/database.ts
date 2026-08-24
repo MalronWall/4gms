@@ -572,6 +572,18 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV6MigrationKey, 'done', new Date().toISOString())
   }
 
+  const statsSyncV7MigrationKey = 'migration_stats_sync_v7'
+  const statsSyncV7Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV7MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV7Migration) {
+    // Rebuild every civil month after centralizing 4escape's 06:00 source-page boundaries.
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV7MigrationKey, 'done', new Date().toISOString())
+  }
+
   // Migrate any location created by an earlier schema to the multi-premise table.
   database.prepare(`
     INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)

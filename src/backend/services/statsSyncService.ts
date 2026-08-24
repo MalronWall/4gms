@@ -8,7 +8,11 @@ import {
   setPlanningStatsSyncAt,
   type AppDatabase
 } from '../lib/database.js'
-import { FourEscapeClient } from './fourEscapeClient.js'
+import {
+  filterPlanningItemsToWindow,
+  FourEscapeClient,
+  getFourEscapeRequestWindow
+} from './fourEscapeClient.js'
 import { readLocationCredentials } from './locationService.js'
 import { LogService } from './logService.js'
 import { realtimeService } from './realtimeService.js'
@@ -95,26 +99,14 @@ const shiftCivilDay = (dateKey: string, offset: number) => {
 
 const addCivilDay = (dateKey: string) => shiftCivilDay(dateKey, 1)
 
-// 4escape may attach sessions between midnight and early morning to the previous planning day.
-// Request one civil day on both sides, then keep only sessions whose real start belongs to the Stats range.
-export const getStatsFetchRange = (range: { start: string; end: string }) => ({
-  start: `${shiftCivilDay(range.start.slice(0, 10), -1)}T00:00:00`,
-  end: `${shiftCivilDay(range.end.slice(0, 10), 1)}T00:00:00`
-})
+// Expose the shared 4escape source-page conversion for focused Stats boundary tests.
+export const getStatsFetchRange = (range: { start: string; end: string }) => getFourEscapeRequestWindow(range)
 
 // Keep only actual session starts inside the requested civil Stats range after the widened 4escape fetch.
 export const filterStatsSnapshotRange = <T extends { start: string }>(
   items: T[],
   range: { start: string; end: string }
-) => {
-  const start = range.start.replace(' ', 'T').slice(0, 19)
-  const end = range.end.replace(' ', 'T').slice(0, 19)
-
-  return items.filter(item => {
-    const value = item.start.replace(' ', 'T').slice(0, 19)
-    return value >= start && value < end
-  })
-}
+) => filterPlanningItemsToWindow(items, range)
 
 // Resolve the initial month backfill: full past months, or first day through today inclusive for the current month.
 export const getStatsMonthRange = (monthKey: string, now: Date, timezone: string): StatsMonthRange => {
@@ -234,8 +226,8 @@ const performStatsSync = async (
       ...credentials,
       premiseIds: location.premises.map(premise => premise.id),
       timezone,
-      start: fetchRange.start,
-      end: fetchRange.end
+      start: range.start,
+      end: range.end
     })
     const syncedAt = new Date().toISOString()
     const rangeItems = filterStatsSnapshotRange(snapshot.items, range)

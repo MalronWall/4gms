@@ -8,9 +8,7 @@ import {
   mergeGmMembers,
   replacePlanningCache,
   replacePlanningCacheRange,
-  replacePlanningHistoryRange,
   setPlanningSyncError,
-  upsertPlanningHistory,
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
@@ -197,7 +195,6 @@ const performLocationPlanningSync = async (
 
     mergeGmMembers(database, locationId, snapshot.planningMembers)
     mergeEscapeRooms(database, locationId, snapshot.rooms)
-    upsertPlanningHistory(database, locationId, snapshot.items, syncedAt)
     replacePlanningCache(database, locationId, snapshot.items, range, syncedAt)
     setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
     const members = listGmMembers(database, locationId)
@@ -279,15 +276,14 @@ const performLocationPlanningTodaySync = async (
       ...credentials,
       premiseIds,
       timezone,
-      start: range.fetchStart,
-      end: range.fetchEnd
+      start: range.start,
+      end: range.end
     })
     const items = snapshot.items.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
     const syncedAt = new Date().toISOString()
 
     mergeGmMembers(database, locationId, snapshot.planningMembers)
     mergeEscapeRooms(database, locationId, snapshot.rooms)
-    replacePlanningHistoryRange(database, locationId, range.start, range.end, items, syncedAt)
     replacePlanningCacheRange(database, locationId, range.start, range.end, items, syncedAt)
     setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
     const members = listGmMembers(database, locationId)

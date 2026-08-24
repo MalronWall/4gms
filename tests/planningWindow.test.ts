@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { getPlanningWindow } from '../src/backend/services/planningWindow.js'
+import {
+  getCurrentOperationalPlanningWindow,
+  getCurrentPlanningDayKeys,
+  getPlanningWindow
+} from '../src/backend/services/planningWindow.js'
 
 describe('planning window', () => {
   it('ends after the two full calendar weeks following the current week', () => {
@@ -30,5 +34,34 @@ describe('planning window', () => {
     const window = getPlanningWindow(new Date('2026-08-11T04:00:00Z'), 'Europe/Paris')
 
     expect(window.start).toBe('2026-08-11T00:00:00')
+  })
+
+  it('returns authoritative civil and operational keys in the configured timezone', () => {
+    expect(getCurrentPlanningDayKeys(new Date('2026-08-11T03:59:00Z'), 'Europe/Paris')).toEqual({
+      civil: '2026-08-11',
+      operational: '2026-08-10'
+    })
+    expect(getCurrentPlanningDayKeys(new Date('2026-08-11T04:00:00Z'), 'Europe/Paris')).toEqual({
+      civil: '2026-08-11',
+      operational: '2026-08-11'
+    })
+  })
+
+  it('keeps the 06:00 boundary stable across the Europe/Paris daylight-saving transition', () => {
+    expect(getCurrentPlanningDayKeys(new Date('2026-03-29T03:59:00Z'), 'Europe/Paris')).toEqual({
+      civil: '2026-03-29',
+      operational: '2026-03-28'
+    })
+    expect(getCurrentPlanningDayKeys(new Date('2026-03-29T04:00:00Z'), 'Europe/Paris')).toEqual({
+      civil: '2026-03-29',
+      operational: '2026-03-29'
+    })
+  })
+
+  it('returns the real operational target without leaking separate 4escape fetch dates', () => {
+    expect(getCurrentOperationalPlanningWindow(new Date('2026-08-11T03:59:00Z'), 'Europe/Paris')).toEqual({
+      start: '2026-08-10T06:00:00',
+      end: '2026-08-11T06:00:00'
+    })
   })
 })

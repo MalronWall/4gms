@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import * as cheerio from 'cheerio'
 import type { AvailabilityCatalogOption, AvailabilitySlot, GmMember, PlanningItem } from '../types.js'
 import { APP_VERSION } from '../version.js'
+import { getFourEscapePlanningDate } from './fourEscapePlanningDate.js'
 
 interface FourEscapePremise {
   id: string
@@ -1458,6 +1459,43 @@ const formatCalendarDate = (date: Date) => {
   return `${year}-${month}-${day}T00:00:00`
 }
 
+// Shift one date-only key without applying a runtime timezone conversion.
+const shiftCalendarDate = (dateKey: string, offset: number) => {
+  const date = parseCalendarDate(dateKey)
+  date.setUTCDate(date.getUTCDate() + offset)
+  return formatCalendarDate(date).slice(0, 10)
+}
+
+// Convert one real local-time target window into the 4escape pages that cover it.
+// A page labelled J contains sessions from J 06:00 through J+1 06:00, not the civil day J.
+export const getFourEscapeRequestWindow = (window: PlanningWindow): PlanningWindow => {
+  const endMatch = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(window.end)
+
+  if (!endMatch) {
+    throw new Error('Fenêtre de planning 4escape invalide')
+  }
+
+  const endDate = endMatch[1] as string
+  const endSeconds = Number(endMatch[2]) * 3600 + Number(endMatch[3]) * 60 + Number(endMatch[4])
+  const requestEndDate = endSeconds > 6 * 3600 ? shiftCalendarDate(endDate, 1) : endDate
+
+  return {
+    start: `${getFourEscapePlanningDate(window.start)}T00:00:00`,
+    end: `${requestEndDate}T00:00:00`
+  }
+}
+
+// Keep only sessions whose real local start belongs to the requested target window.
+export const filterPlanningItemsToWindow = <T extends { start: string }>(items: T[], window: PlanningWindow) => {
+  const start = window.start.replace(' ', 'T').slice(0, 19)
+  const end = window.end.replace(' ', 'T').slice(0, 19)
+
+  return items.filter(item => {
+    const value = item.start.replace(' ', 'T').slice(0, 19)
+    return value >= start && value < end
+  })
+}
+
 // Split a larger planning range into the one-day timelineDay requests already proven by the 4escape web flow.
 export const splitPlanningWindowIntoDays = (window: PlanningWindow) => {
   const start = parseCalendarDate(window.start)
@@ -1944,7 +1982,7 @@ export class FourEscapeClient {
     return html
   }
 
-  // Fetch the proven timelineDay flow one day at a time and return the full location snapshot.
+  // Fetch every 06:00-based source page covering the real target window, then trim by actual session starts.
   async fetchPlanningSnapshot(input: PlanningWindow & {
     username: string
     password: string
@@ -1959,14 +1997,15 @@ export class FourEscapeClient {
       premiseId: loginPremiseId
     })
 
-    const firstDate = input.start.slice(0, 10)
+    const requestWindow = getFourEscapeRequestWindow(input)
+    const firstDate = requestWindow.start.slice(0, 10)
     const planningHtml = await this.fetchPlanningDocument(firstDate)
     const rooms = parseRoomsFromPlanningHtml(planningHtml)
     const planningMembers = parseMembersFromPlanningHtml(planningHtml)
     const dailyGroups: PlanningItem[][] = []
     let rawEventCount = 0
     let populatedDayCount = 0
-    const days = splitPlanningWindowIntoDays(input)
+    const days = splitPlanningWindowIntoDays(requestWindow)
 
     for (const day of days) {
       const payload = await this.fetchPlanningPayload(input.premiseIds, day)
@@ -1980,8 +2019,10 @@ export class FourEscapeClient {
       dailyGroups.push(normalized)
     }
 
+    const items = filterPlanningItemsToWindow(mergeNormalizedPlanningItems(dailyGroups), input)
+
     return {
-      items: mergeNormalizedPlanningItems(dailyGroups),
+      items,
       planningMembers,
       rooms: [...rooms.entries()].map(([externalId, name]) => ({ externalId, name })),
       diagnostics: {
@@ -1989,7 +2030,9 @@ export class FourEscapeClient {
         rawEventCount,
         populatedDayCount,
         roomCount: rooms.size,
-        planningMemberCount: planningMembers.length
+        planningMemberCount: planningMembers.length,
+        requestStart: requestWindow.start,
+        requestEnd: requestWindow.end
       }
     }
   }

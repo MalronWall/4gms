@@ -5,7 +5,11 @@ import { apiRequest, getApiErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
-import { getPlanningDayKey as resolvePlanningDayKey } from '../planningDay'
+import {
+  getCurrentPlanningDayKey as resolveCurrentPlanningDayKey,
+  getPlanningDayKey as resolvePlanningDayKey,
+  groupVisiblePlanningItems
+} from '../planningDay'
 import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
@@ -23,6 +27,7 @@ const selectedGmId = ref('')
 const changingIdentity = ref(false)
 const items = ref<PlanningItem[]>([])
 const range = ref<{ start: string; end: string } | null>(null)
+const currentDayKeys = ref<{ civil: string; operational: string } | null>(null)
 const lastSyncAt = ref<string | null>(null)
 const lastSyncError = ref<string | null>(null)
 const planningSyncSchedule = ref<AdminOtherSyncSchedule>({
@@ -69,6 +74,7 @@ const affiliationMessage = ref('')
 
 interface PlanningMemoryEntry {
   range: { start: string; end: string }
+  currentDayKeys: { civil: string; operational: string }
   items: PlanningItem[]
   lastSyncAt: string | null
   lastSyncError: string | null
@@ -108,23 +114,22 @@ const selectedGmName = computed(() => {
 // Convert a 4escape timestamp into the operational Game Master day configured by the user.
 const getPlanningDayKey = (value: string) => resolvePlanningDayKey(value, dayStartHour.value)
 
-const groupedItems = computed(() => {
-  const groups = new Map<string, PlanningItem[]>()
+// Prefer the server's APP_TIMEZONE day keys, with a browser-local fallback during the initial request only.
+const currentPlanningDayKey = computed(() => {
+  const serverKeys = currentDayKeys.value
 
-  for (const item of items.value) {
-    const dateKey = getPlanningDayKey(item.start)
-    const existing = groups.get(dateKey) ?? []
-    existing.push(item)
-    groups.set(dateKey, existing)
+  if (serverKeys) {
+    return dayStartHour.value === 0 ? serverKeys.civil : serverKeys.operational
   }
 
-  return [...groups.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([date, schedule]) => ({
-      date,
-      schedule: schedule.sort((left, right) => left.start.localeCompare(right.start))
-    }))
+  return resolveCurrentPlanningDayKey(new Date(), dayStartHour.value)
 })
+
+const groupedItems = computed(() => groupVisiblePlanningItems(
+  items.value,
+  dayStartHour.value,
+  currentPlanningDayKey.value
+))
 
 // Keep day summaries based on the full schedule while optionally hiding unreserved sessions from every planning layout.
 const displayedGroupedItems = computed(() => groupedItems.value
@@ -181,21 +186,6 @@ const parseDateOnly = (value: string) => {
   return new Date(year || 1970, (month || 1) - 1, day || 1)
 }
 
-// Return the current operational day using the same 06:00 boundary as the planning groups.
-const getCurrentOperationalDayKey = () => {
-  const now = new Date()
-  const date = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-
-  if (dayStartHour.value === 6 && now.getHours() < 6) {
-    date.setDate(date.getDate() - 1)
-  }
-
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
 // Keep every day collapsed except the current or next available operational day.
 const openDefaultPlanningDay = () => {
   const groups = groupedItems.value
@@ -205,7 +195,7 @@ const openDefaultPlanningDay = () => {
     return
   }
 
-  const currentKey = getCurrentOperationalDayKey()
+  const currentKey = currentPlanningDayKey.value
   const target = groups.find(group => group.date >= currentKey) ?? groups[0]
   openDayKeys.value = new Set(target ? [target.date] : [])
 }
@@ -368,6 +358,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   if (!location.verifiedAt) {
     items.value = []
     range.value = null
+    currentDayKeys.value = null
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
     openDayKeys.value = new Set()
@@ -379,6 +370,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   } else {
     items.value = []
     range.value = null
+    currentDayKeys.value = null
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -492,12 +484,21 @@ const saveProfile = async () => {
 
 // Apply one local in-memory schedule snapshot without waiting for another backend request.
 const applyPlanningMemory = (entry: PlanningMemoryEntry, resetOpenDay = false) => {
+  const previousCurrentDayKey = currentPlanningDayKey.value
+  currentDayKeys.value = entry.currentDayKeys
   items.value = entry.items
   range.value = entry.range
   lastSyncAt.value = entry.lastSyncAt
   lastSyncError.value = entry.lastSyncError
+  const visibleDayKeys = new Set(groupedItems.value.map(group => group.date))
+  const hasOpenVisibleDay = [...openDayKeys.value].some(day => visibleDayKeys.has(day))
 
-  if (resetOpenDay || openDayKeys.value.size === 0) {
+  if (
+    resetOpenDay
+    || previousCurrentDayKey !== currentPlanningDayKey.value
+    || openDayKeys.value.size === 0
+    || !hasOpenVisibleDay
+  ) {
     openDefaultPlanningDay()
   }
 }
@@ -518,6 +519,7 @@ const loadPlanningCache = async () => {
   } else {
     items.value = []
     range.value = null
+    currentDayKeys.value = null
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -1314,6 +1316,7 @@ const handleLocationsChanged = async () => {
       selectedLocationId.value = null
       items.value = []
       range.value = null
+      currentDayKeys.value = null
       forgetRememberedLocation()
       return
     }
@@ -1381,6 +1384,7 @@ const handleUserContextChanged = async () => {
   savePersonalCredentials.value = false
   items.value = []
   range.value = null
+  currentDayKeys.value = null
   lastSyncAt.value = null
   lastSyncError.value = null
   bookingAccessMessage.value = ''
@@ -1656,7 +1660,7 @@ onUnmounted(() => {
           <div class="skeleton-card"></div>
           <div class="skeleton-card"></div>
         </div>
-        <div v-else-if="items.length === 0" class="panel empty-state">
+        <div v-else-if="displayedGroupedItems.length === 0" class="panel empty-state">
           <strong>Aucun créneau pour toi.</strong>
           <span v-if="!lastSyncAt"> Le planning n’a pas encore été synchronisé.</span>
           <span v-else> Dernière synchronisation : le {{ formatLastSyncDetails() }}.</span>

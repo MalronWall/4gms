@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -35,6 +35,13 @@ const createItem = (cacheKey: string, start: string, isBooked = true): PlanningI
 })
 
 describe('planning stats history', () => {
+  it('keeps operational Planning jobs from mutating the civil Stats history', () => {
+    const planningSyncService = readFileSync('src/backend/services/planningSyncService.ts', 'utf8')
+
+    expect(planningSyncService).not.toContain('upsertPlanningHistory')
+    expect(planningSyncService).not.toContain('replacePlanningHistoryRange')
+  })
+
   it('keeps month history separately from the future cache and updates changed slots', () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-stats-history-'))
     const database = createDatabase(dataDir)

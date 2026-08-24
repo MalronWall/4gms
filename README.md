@@ -513,7 +513,9 @@ Le backend reproduit les appels de l'interface 4escape vers `/admin/planning-org
 
 Les listes `Tâche` et `Type de disponibilité` sont extraites de `window.App.BookingData.tasks` et `window.App.BookingData.slotAccountStatus`, puis mises en cache par établissement. Le rafraîchissement automatique par défaut est hebdomadaire, le lundi à `06:00`.
 
-Chaque journée est repliable. Toutes sont fermées au chargement sauf la journée Game Master courante ou la prochaine qui contient des créneaux. La journée métier va par défaut de 06:00 à 05:59 le lendemain, de sorte qu’une partie à 01:00 reste rattachée à la veille. L’utilisateur peut repasser à une journée civile démarrant à minuit depuis Paramètres.
+Chaque journée est repliable. Toutes sont fermées au chargement sauf la journée Game Master courante ou la prochaine qui contient des créneaux. La journée métier va par défaut de 06:00 à 05:59 le lendemain, de sorte qu’une partie à 01:00 reste rattachée à la veille. L’utilisateur peut repasser à une journée civile démarrant à minuit depuis Paramètres. Le premier panneau affiché est toujours cette journée courante : les groupes devenus antérieurs sont retirés, mais toutes les sessions réellement rattachées au jour conservé restent présentes, quelle que soit leur heure civile.
+
+Une page `timelineDay` datée J dans 4escape couvre en réalité J 06:00 → J+1 06:00. Le client 4escape convertit donc chaque fenêtre métier demandée en pages source, fusionne leurs résultats puis recoupe les sessions sur leur véritable heure locale de début. Une synchronisation complète lancée après 06:00 redemande ainsi la page précédente nécessaire aux sessions civiles de 00:00 à 05:59. Les clés de journée renvoyées au frontend sont calculées dans `APP_TIMEZONE`, sans dépendre du fuseau du navigateur.
 
 La vue Cartes utilise 2 colonnes sur mobile, 3 sur tablette et 4 sur desktop. Lorsqu'une journée ne contient qu'une seule session visible, cette carte occupe toute la largeur disponible, quel que soit le breakpoint.
 
@@ -595,6 +597,8 @@ Chaque ligne de réservation affiche aussi les photos associées renvoyées par 
 
 Les Stats n’utilisent jamais la limite `06:00` pour leur regroupement : une journée Stats va toujours de `00:00` à `23:59` et une partie est rattachée à la date de son heure de début. En revanche, le clic qui ouvre 4escape tient compte de sa propre règle : une partie démarrant avant `06:00` ouvre le planning 4escape de la veille.
 
+La récupération applique le même contrat source que le Planning : pour reconstruire une journée civile, elle demande notamment la page 4escape précédente qui porte les sessions de 00:00 à 05:59, fusionne les pages adjacentes et filtre ensuite exclusivement sur le vrai début local dans `[00:00, 00:00 le lendemain[`. La date de la page 4escape n’est jamais utilisée pour classer ou compter une partie.
+
 ### Synchronisation Stats
 
 Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions.
@@ -605,6 +609,8 @@ Lorsqu’un mois n’a jamais été synchronisé :
 - M-1 et M-2 : récupération du premier au dernier jour du mois
 
 Après ce remplissage, les jours historiques terminés ne sont plus interrogés à chaque cycle. Le backend resynchronise la journée civile en cours ; lors d’un changement de date ou après une interruption du serveur, il repart de la dernière journée qui était encore mutable afin de finaliser celle-ci et de combler les éventuels jours manqués. Une fois ces jours figés, les cycles suivants ne concernent plus que la journée actuelle.
+
+L’historique SQLite utilisé par cet onglet est écrit uniquement par la synchronisation Stats, avec ses fenêtres civiles. Les synchronisations Planning 06:00 → 06:00 n’y écrivent pas. Lorsqu’une évolution du parsing ou des fenêtres peut réparer des mois déjà considérés comme synchronisés, une migration invalide leur état de remplissage une seule fois afin qu’ils soient reconstruits à la prochaine synchronisation ou consultation.
 
 Un administrateur dispose également d’un bouton `Actualiser` pour forcer la synchronisation du mois sélectionné. La dernière synchronisation réussie est mémorisée séparément pour chaque établissement et chaque mois.
 

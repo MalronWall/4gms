@@ -20,6 +20,11 @@ Pour une livraison de code, réponds uniquement avec :
 3) la liste des fichiers à supprimer, ou « aucun fichier » ;
 4) à la fin, les commandes Git à exécuter.
 
+Exception lorsque l'IA dispose d'un accès direct au dépôt :
+- modifier, tester, committer et pousser directement les fichiers dans le workspace quand la demande l'autorise ;
+- ne pas créer de ZIP sauf demande explicite ;
+- résumer alors simplement la livraison et les vérifications réellement exécutées.
+
 
 Le ZIP doit :
 - contenir UNIQUEMENT les fichiers ajoutés ou modifiés ;
@@ -182,7 +187,11 @@ Vue Cartes :
 
 Journée opérationnelle :
 - 4escape rattache les sessions entre 00:00 et 06:00 au jour précédent dans son planning ;
+- plus précisément, une page `timelineDay` 4escape étiquetée avec le jour J renvoie une fenêtre J 06:00 → J+1 06:00 : la date de la requête est une date source 4escape, jamais une date d'affichage fiable ;
+- toute récupération reçoit d'abord une fenêtre métier réelle, puis le client 4escape détermine les pages source nécessaires, fusionne/dédoublonne leurs réponses et filtre strictement selon le vrai `item.start` local dans la fenêtre demandée ; ne jamais filtrer ou classer une session selon la date de la page source ;
 - 4GMs sait fonctionner en journée 06:00→06:00 ou en journée civile classique selon la préférence utilisateur ;
+- le premier `.planning-day-details` visible est toujours la journée courante selon cette préférence : à 06:00, elle contient toutes les sessions de J 06:00 à J+1 05:59 ; à 00:00, elle contient toutes les sessions civiles de J 00:00 à 23:59, y compris celles renvoyées uniquement par la page 4escape de J-1 ; aucun groupe antérieur ne doit la précéder ;
+- les clés de journée civile et opérationnelle calculées dans `APP_TIMEZONE` par le backend sont autoritaires pour l'affichage, indépendamment du fuseau du navigateur ;
 - lorsqu'un clic doit ouvrir le planning 4escape pour une session démarrant entre 00:00 et 06:00, ouvrir le jour précédent quand cela est nécessaire pour retrouver la session ;
 - dans Stats cette règle s'applique toujours pour l'ouverture de 4escape ;
 - dans Planning, elle est particulièrement importante si l'utilisateur a choisi la journée civile classique.
@@ -392,6 +401,10 @@ Retours :
 11. STATS
 ============================================================
 
+- les fenêtres, regroupements et compteurs Stats utilisent exclusivement le vrai début local des sessions et des journées civiles [00:00, 00:00 le lendemain[, jamais la date de la page source 4escape ;
+- une synchronisation civile doit demander aussi la page source 4escape précédente lorsque la fenêtre commence avant 06:00, fusionner les pages adjacentes, puis exclure par `item.start` tout ce qui est hors de la fenêtre civile cible ; cette règle doit rester centralisée avec l'acquisition Planning ;
+- `planning_history` appartient exclusivement aux synchronisations Stats : les jobs Planning ne doivent ni le remplacer ni le mettre à jour avec leurs fenêtres opérationnelles 06:00→06:00 ;
+- toute correction du parsing ou des fenêtres susceptible de réparer des mois déjà marqués synchronisés doit invalider une fois `stats_sync_state` par une migration afin de déclencher leur reconstruction ;
 - Dans les listes de parties, trier du plus récent au plus ancien : les anciennes parties du mois restent en bas.
 - En vue Jour par jour, seule la journée la plus récente, placée tout en haut, est ouverte par défaut ; les autres sont repliées et l'utilisateur peut ensuite modifier leur état.
 - À l'intérieur d'une journée ou d'une salle, trier également les sessions de la plus récente à la plus ancienne.
