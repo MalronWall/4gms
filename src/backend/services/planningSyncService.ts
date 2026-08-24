@@ -33,6 +33,10 @@ import { getReservationStatusKey, type ReservationStatusKey } from './reservatio
 
 const syncQueues = new Map<number, Promise<unknown>>()
 
+type PlanningSyncNow = Date | (() => Date)
+
+const resolvePlanningSyncNow = (value: PlanningSyncNow) => value instanceof Date ? value : value()
+
 export interface PlanningSyncResult {
   locationId: number
   itemCount: number
@@ -370,7 +374,7 @@ export const syncLocationPlanning = (
   trigger: 'manual' | 'automatic' | 'startup',
   calendarWeeks = 3,
   pastDays = 0,
-  now = new Date()
+  now: PlanningSyncNow = () => new Date()
 ) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningSync(
   database,
   encryptionKey,
@@ -381,7 +385,7 @@ export const syncLocationPlanning = (
   trigger,
   calendarWeeks,
   pastDays,
-  now
+  resolvePlanningSyncNow(now)
 ))
 
 // Queue one lightweight refresh for the current operational planning day.
@@ -394,7 +398,7 @@ export const syncLocationPlanningToday = (
   locationId: number,
   trigger: 'manual' | 'automatic' | 'startup',
   pastDays = 0,
-  now = new Date()
+  now: PlanningSyncNow = () => new Date()
 ) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningTodaySync(
   database,
   encryptionKey,
@@ -404,7 +408,7 @@ export const syncLocationPlanningToday = (
   locationId,
   trigger,
   pastDays,
-  now
+  resolvePlanningSyncNow(now)
 ))
 
 // Return the most recent planning refresh timestamp visible to end users.

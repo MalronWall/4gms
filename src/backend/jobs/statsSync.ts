@@ -18,7 +18,8 @@ export const syncDueStatsLocations = async (
   timezone: string,
   logService: LogService,
   trigger: 'automatic' | 'startup' = 'automatic',
-  now = new Date()
+  now = new Date(),
+  syncNow: Date | (() => Date) = () => new Date()
 ) => {
   const schedule = getOtherSyncSchedule(database, 'stats')
   const pastDays = getOtherSyncScopeValue(database, 'stats') ?? 7
@@ -34,7 +35,7 @@ export const syncDueStatsLocations = async (
     setOtherSyncLastAttemptAt(database, 'stats', location.id, now.toISOString())
 
     try {
-      await syncLocationStatsRolling(database, encryptionKey, timezone, logService, location.id, pastDays, trigger, now)
+      await syncLocationStatsRolling(database, encryptionKey, timezone, logService, location.id, pastDays, trigger, syncNow)
     } catch {
       // The service keeps the previous history and writes the detailed error log.
     }

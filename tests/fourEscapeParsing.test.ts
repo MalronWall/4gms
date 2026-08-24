@@ -679,6 +679,70 @@ describe('played planning events', () => {
     expect(items[0]?.isBooked).toBe(true)
     expect(items[0]?.bookingId).toBe('booking-midnight')
   })
+
+  it('does not mistake a finished-status CSS marker for a shared booking id', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          _id: 'played-morning',
+          start: '2026-08-09 10:00:00',
+          roomName: 'Played room',
+          className: 'played-event booking-session-status-finished-event gamemaster-gm-played'
+        },
+        {
+          _id: 'played-noon',
+          start: '2026-08-09 12:00:00',
+          roomName: 'Played room',
+          className: 'played-event booking-session-status-finished-event gamemaster-gm-played'
+        }
+      ]
+    }, new Map())
+
+    expect(items.map(item => [item.cacheKey, item.bookingId])).toEqual([
+      ['played-morning', null],
+      ['played-noon', null]
+    ])
+  })
+
+  it.each([
+    '2026-08-31T23:30:00Z',
+    '2026-08-31 23:30:00Z',
+    '2026-08-31 23:30:00+00:00'
+  ])('converts the absolute timestamp %s before assigning its civil Stats day', timestamp => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [{
+        _id: 'absolute-time',
+        start: timestamp,
+        roomId: 'room-absolute',
+        className: 'played-event gamemaster-gm-absolute'
+      }]
+    }, new Map(), 'Europe/Paris')
+
+    expect(items[0]?.start).toBe('2026-09-01 01:30:00')
+  })
+
+  it('keeps distinct stable bookings in homonymous rooms when 4escape omits room ids', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          _id: 'event-a',
+          start: '2026-08-09 18:00:00',
+          roomName: 'Shared room',
+          className: 'booked-event booking-booking-a gamemaster-gm-shared',
+          booking: { _id: 'booking-a', game_master: ['gm-shared'], enabled: true }
+        },
+        {
+          _id: 'event-b',
+          start: '2026-08-09 18:00:00',
+          roomName: 'Shared room',
+          className: 'booked-event booking-booking-b gamemaster-gm-shared',
+          booking: { _id: 'booking-b', game_master: ['gm-shared'], enabled: true }
+        }
+      ]
+    }, new Map())
+
+    expect(items.map(item => item.bookingId).sort()).toEqual(['booking-a', 'booking-b'])
+  })
 })
 
 

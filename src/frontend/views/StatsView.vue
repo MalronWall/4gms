@@ -60,6 +60,8 @@ const compensationModalOpen = ref(false)
 const savingCompensation = ref(false)
 const bulkRoomRate = ref(20)
 const openStatsDayKeys = ref<Set<string>>(new Set())
+let latestStatsRequestId = 0
+let latestCompensationRequestId = 0
 
 const selectedLocation = computed(() => locations.value.find(location => location.id === selectedLocationId.value) ?? null)
 
@@ -141,11 +143,19 @@ const estimatedNet = computed(() => estimatedGross.value * ((compensation.value?
 
 // Load the user's room rates and net percentage for the selected escape.
 const loadCompensation = async () => {
-  if (!selectedLocationId.value) return
+  const locationId = selectedLocationId.value
+
+  if (!locationId) return
+
+  const requestId = ++latestCompensationRequestId
 
   try {
-    compensation.value = await apiRequest<CompensationResponse>(`/api/stats/locations/${selectedLocationId.value}/compensation`)
+    const response = await apiRequest<CompensationResponse>(`/api/stats/locations/${locationId}/compensation`)
+
+    if (requestId !== latestCompensationRequestId || selectedLocationId.value !== locationId) return
+    compensation.value = response
   } catch {
+    if (requestId !== latestCompensationRequestId || selectedLocationId.value !== locationId) return
     compensation.value = { netPercent: 78.6, rooms: [] }
   }
 }
@@ -172,16 +182,27 @@ const handleStatsDayToggle = (date: string, event: Event) => {
 
 // Load Stats from SQLite immediately; a missing month backfill is started asynchronously by the backend.
 const loadStats = async (showLoader = true, resetOpenDay = false) => {
-  if (!selectedLocationId.value || !selectedLocation.value?.verifiedAt) {
+  const locationId = selectedLocationId.value
+  const requestedMonth = selectedMonth.value
+
+  if (!locationId || !selectedLocation.value?.verifiedAt) {
     return
   }
 
+  const requestId = ++latestStatsRequestId
   if (showLoader) loadingStats.value = true
   error.value = ''
 
   try {
-    const query = selectedMonth.value ? `?month=${encodeURIComponent(selectedMonth.value)}` : ''
-    const response = await apiRequest<StatsResponse>(`/api/stats/locations/${selectedLocationId.value}${query}`)
+    const query = requestedMonth ? `?month=${encodeURIComponent(requestedMonth)}` : ''
+    const response = await apiRequest<StatsResponse>(`/api/stats/locations/${locationId}${query}`)
+
+    if (
+      requestId !== latestStatsRequestId
+      || selectedLocationId.value !== locationId
+      || selectedMonth.value !== requestedMonth
+    ) return
+
     items.value = response.items.map(item => ({ ...item, iconUrls: item.iconUrls ?? [] }))
     selectedMonth.value = response.month
     allowedMonths.value = response.allowedMonths
@@ -193,15 +214,26 @@ const loadStats = async (showLoader = true, resetOpenDay = false) => {
     const hasOpenVisibleDay = [...openStatsDayKeys.value].some(day => visibleDays.has(day))
     if (resetOpenDay || !hasOpenVisibleDay) resetOpenStatsDay()
   } catch (caughtError) {
+    if (
+      requestId !== latestStatsRequestId
+      || selectedLocationId.value !== locationId
+      || selectedMonth.value !== requestedMonth
+    ) return
+
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les statistiques')
   } finally {
-    if (showLoader) loadingStats.value = false
+    if (showLoader && requestId === latestStatsRequestId && selectedLocationId.value === locationId) {
+      loadingStats.value = false
+    }
   }
 }
 
 // Reuse the same locally remembered escape across Plannings and Stats.
 const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   selectedLocationId.value = location.id
+  latestStatsRequestId += 1
+  latestCompensationRequestId += 1
+  loadingStats.value = false
   bookingAccessMessage.value = ''
 
   try {
@@ -351,8 +383,11 @@ const loadLocations = async (preserveSelected = false) => {
   if (initial) {
     await selectLocation(initial, !preserveSelected)
   } else {
+    latestStatsRequestId += 1
+    latestCompensationRequestId += 1
     selectedLocationId.value = null
     items.value = []
+    compensation.value = null
   }
 }
 
@@ -421,6 +456,8 @@ const handleLocationsChanged = () => {
 
 // Reset all user-scoped Stats data when administrator impersonation changes the effective account.
 const handleUserContextChanged = () => {
+  latestStatsRequestId += 1
+  latestCompensationRequestId += 1
   locations.value = []
   selectedLocationId.value = null
   items.value = []

@@ -7,6 +7,7 @@ import {
   getOtherSyncScopeValue,
   getOtherSyncSettings,
   isOtherSyncScheduleDue,
+  normalizeOtherSyncSchedule,
   normalizeOtherSyncScopeValue,
   setOtherSyncSchedule,
   setOtherSyncScopeValue
@@ -132,6 +133,42 @@ describe('maintenance settings and readable errors', () => {
     expect(isOtherSyncScheduleDue(weekly, '2026-08-10T04:00:00.000Z', new Date('2026-08-17T04:00:00.000Z'), 'Europe/Paris')).toBe(true)
     expect(isOtherSyncScheduleDue(cronSchedule, null, new Date('2026-08-13T14:30:00.000Z'), 'Europe/Paris')).toBe(true)
     expect(isOtherSyncScheduleDue(cronSchedule, null, new Date('2026-08-13T14:31:00.000Z'), 'Europe/Paris')).toBe(false)
+  })
+
+  it('catches up calendar schedules after their exact minute was missed', () => {
+    const daily = {
+      unit: 'days' as const,
+      every: 1,
+      dayOfMonth: 15,
+      weekday: 'mon' as const,
+      time: '06:00',
+      cron: '0 6 * * *'
+    }
+    const weekly = { ...daily, unit: 'weeks' as const }
+    const monthly = { ...daily, unit: 'months' as const }
+
+    expect(isOtherSyncScheduleDue(daily, '2026-08-12T04:00:00.000Z', new Date('2026-08-13T04:01:00.000Z'), 'Europe/Paris')).toBe(true)
+    expect(isOtherSyncScheduleDue(weekly, '2026-08-10T04:00:00.000Z', new Date('2026-08-18T07:00:00.000Z'), 'Europe/Paris')).toBe(true)
+    expect(isOtherSyncScheduleDue(monthly, '2026-07-15T04:00:00.000Z', new Date('2026-08-16T07:00:00.000Z'), 'Europe/Paris')).toBe(true)
+    expect(isOtherSyncScheduleDue(daily, '2026-08-12T04:00:00.000Z', new Date('2026-08-13T03:59:00.000Z'), 'Europe/Paris')).toBe(false)
+  })
+
+  it.each([
+    '0 6 L * *',
+    '0 6 1W * *',
+    '0 6 * * 1#2',
+    '0 6 * * fri-mon',
+    '0 6 * january *',
+    '0 6 * * monday'
+  ])('rejects CRON syntax that the runtime matcher cannot execute safely: %s', expression => {
+    expect(() => normalizeOtherSyncSchedule({
+      unit: 'cron',
+      every: 1,
+      dayOfMonth: 1,
+      weekday: 'mon',
+      time: '06:00',
+      cron: expression
+    })).toThrow(/non prise en charge/)
   })
 
   it('keeps API errors in French and always includes the HTTP code', async () => {

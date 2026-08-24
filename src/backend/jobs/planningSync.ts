@@ -38,7 +38,8 @@ export const syncDuePlanningLocations = async (
   logService: LogService,
   notificationService: NotificationService,
   trigger: 'automatic' | 'startup' = 'automatic',
-  now = new Date()
+  now = new Date(),
+  syncNow: Date | (() => Date) = () => new Date()
 ) => {
   const fullSchedule = getOtherSyncSchedule(database, 'planning')
   const todaySchedule = getOtherSyncSchedule(database, 'planningToday')
@@ -67,7 +68,7 @@ export const syncDuePlanningLocations = async (
           trigger,
           fullCalendarWeeks,
           todayPastDays,
-          now
+          syncNow
         )
       } catch {
         // The sync service already persisted a safe error log and retained the previous snapshot.
@@ -99,7 +100,7 @@ export const syncDuePlanningLocations = async (
         location.id,
         trigger,
         todayPastDays,
-        now
+        syncNow
       )
     } catch {
       // The day refresh keeps the existing multi-week cache intact and records the detailed error in application logs.

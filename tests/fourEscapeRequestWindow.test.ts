@@ -280,6 +280,18 @@ describe('4escape source-page request windows', () => {
     )
   })
 
+  it('rejects an error wrapper even when it exposes a misleading start timestamp', async () => {
+    await expect(fetchSnapshotWithPlanningPayload({
+      start: '2026-08-11 06:00:00',
+      error: 'temporary upstream failure',
+      eventsData: []
+    })).rejects.toThrow(/4escape a refus/)
+  })
+
+  it('rejects a non-empty top-level collection without events or an eventsData envelope', async () => {
+    await expect(fetchSnapshotWithPlanningPayload([{}])).rejects.toThrow(/format inattendu/)
+  })
+
   it('does not confuse an error-like business field on a real event with a transport failure', async () => {
     const event = {
       ...createBookedEvent('valid-with-error-field', '2026-08-11 12:00:00', 'room-valid'),

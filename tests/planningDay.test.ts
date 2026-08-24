@@ -63,6 +63,26 @@ describe('operational Game Master day', () => {
     ])
   })
 
+  it('hides a terminal civil day when the cache stops at 06:00 but keeps the complete operational Sunday', () => {
+    const items = [
+      { id: 'sunday-late', start: '2026-08-16 23:59:00' },
+      { id: 'monday-early', start: '2026-08-17 05:59:00' }
+    ]
+    const range = {
+      start: '2026-08-10T00:00:00',
+      end: '2026-08-17T06:00:00'
+    }
+
+    expect(groupVisiblePlanningItems(items, 0, '2026-08-16', range)).toEqual([{
+      date: '2026-08-16',
+      schedule: [{ id: 'sunday-late', start: '2026-08-16 23:59:00' }]
+    }])
+    expect(groupVisiblePlanningItems(items, 6, '2026-08-16', range)).toEqual([{
+      date: '2026-08-16',
+      schedule: items
+    }])
+  })
+
   it('resolves local midnight and 06:00 rollovers without UTC conversion', () => {
     expect(getCurrentPlanningDayKey(new Date(2026, 7, 11, 0, 0), 0)).toBe('2026-08-11')
     expect(getCurrentPlanningDayKey(new Date(2026, 7, 11, 5, 59), 6)).toBe('2026-08-10')

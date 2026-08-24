@@ -90,10 +90,15 @@ export const dedupeStatsItems = <T extends {
   roomName: string
   bookingId: string | null
   syncedAt?: string
+  isBooked?: boolean
 }>(items: T[]) => {
   const preferItem = (existing: T | undefined, candidate: T) => {
     if (!existing) {
       return candidate
+    }
+
+    if (candidate.isBooked !== existing.isBooked) {
+      return candidate.isBooked ? candidate : existing
     }
 
     const syncedAtComparison = (candidate.syncedAt ?? '').localeCompare(existing.syncedAt ?? '')
@@ -194,9 +199,9 @@ export const registerStatsRoutes = (
       const items = dedupeStatsItems(
         allowedMonths
           .flatMap(allowedMonth => listPlanningHistory(database, locationId, allowedMonth))
+          .filter(item => item.isBooked)
       )
         .filter(item => item.start.slice(0, 7) === monthKey)
-        .filter(item => item.isBooked)
         .filter(item => !isCurrentMonth || normalizePlanningLocalTimestamp(item.start, timezone) <= localNow)
         .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
         .map(item => ({

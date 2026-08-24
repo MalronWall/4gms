@@ -96,9 +96,9 @@ describe('planning cache', () => {
     try {
       const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
       replacePlanningCache(database, locationId, [
-        createItem({ cacheKey: 'today-old', id: 'today-old', start: '2026-08-10 18:00:00' }),
-        createItem({ cacheKey: 'after-midnight-old', id: 'after-midnight-old', start: '2026-08-11 02:00:00' }),
-        createItem({ cacheKey: 'future', id: 'future', start: '2026-08-12 18:00:00' })
+        createItem({ cacheKey: 'today-old', id: 'today-old', bookingId: 'booking-today-old', start: '2026-08-10 18:00:00' }),
+        createItem({ cacheKey: 'after-midnight-old', id: 'after-midnight-old', bookingId: 'booking-after-midnight', start: '2026-08-11 02:00:00' }),
+        createItem({ cacheKey: 'future', id: 'future', bookingId: 'booking-future', start: '2026-08-12 18:00:00' })
       ], {
         start: '2026-08-10T00:00:00',
         end: '2026-08-31T00:00:00'
@@ -109,10 +109,50 @@ describe('planning cache', () => {
         locationId,
         '2026-08-10T06:00:00',
         '2026-08-11T06:00:00',
-        [createItem({ cacheKey: 'today-new', id: 'today-new', start: '2026-08-10 19:00:00' })]
+        [createItem({ cacheKey: 'today-new', id: 'today-new', bookingId: 'booking-today-new', start: '2026-08-10 19:00:00' })]
       )
 
       expect(listPlanningCache(database, locationId).map(item => item.cacheKey)).toEqual(['today-new', 'future'])
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('removes a moved cache identity outside the refreshed range before inserting its new start', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-planning-moved-range-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+      replacePlanningCache(database, locationId, [
+        createItem({
+          cacheKey: 'booking:moved',
+          id: 'moved-old',
+          bookingId: 'moved',
+          start: '2026-08-12 18:00:00'
+        })
+      ], {
+        start: '2026-08-10T00:00:00',
+        end: '2026-08-31T00:00:00'
+      })
+
+      replacePlanningCacheRange(
+        database,
+        locationId,
+        '2026-08-10T06:00:00',
+        '2026-08-11T06:00:00',
+        [createItem({
+          cacheKey: 'booking:moved',
+          id: 'moved-new',
+          bookingId: 'moved',
+          start: '2026-08-10 20:00:00'
+        })]
+      )
+
+      expect(listPlanningCache(database, locationId)).toEqual([
+        expect.objectContaining({ id: 'moved-new', start: '2026-08-10 20:00:00' })
+      ])
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

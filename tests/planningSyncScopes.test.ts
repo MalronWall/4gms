@@ -15,7 +15,7 @@ import {
 import { encryptValue } from '../src/backend/lib/encryption.js'
 import type { LogService } from '../src/backend/services/logService.js'
 import type { NotificationService } from '../src/backend/services/notificationService.js'
-import { syncLocationPlanning } from '../src/backend/services/planningSyncService.js'
+import { syncLocationPlanning, syncLocationPlanningToday } from '../src/backend/services/planningSyncService.js'
 import type { PlanningItem } from '../src/backend/types.js'
 
 const TIMEZONE = 'Europe/Paris'
@@ -94,7 +94,7 @@ const createFixture = () => {
 }
 
 const installPlanningFetch = (
-  payloadForSourceDay: (sourceDay: string, acquisition: number) => unknown
+  payloadForSourceDay: (sourceDay: string, acquisition: number) => unknown | Promise<unknown>
 ) => {
   let acquisition = 0
   const planningCalls: Array<{ acquisition: number; start: string; end: string }> = []
@@ -125,7 +125,7 @@ const installPlanningFetch = (
       const end = body.get('end') || ''
 
       planningCalls.push({ acquisition, start, end })
-      return Response.json(payloadForSourceDay(start.slice(0, 10), acquisition))
+      return Response.json(await payloadForSourceDay(start.slice(0, 10), acquisition))
     }
 
     return new Response('Not found', { status: 404 })
@@ -288,6 +288,62 @@ describe('full planning synchronization scopes', () => {
       lastPlanningSyncAt: locationBefore?.lastPlanningSyncAt,
       planningRangeStart: locationBefore?.planningRangeStart,
       planningRangeEnd: locationBefore?.planningRangeEnd
+    })
+  })
+
+  it('resolves the 06:00 operational boundary when a queued day refresh actually starts', async () => {
+    const {
+      database,
+      encryptionKey,
+      locationId,
+      logService,
+      notificationService
+    } = createFixture()
+    let releaseFirstCall: (() => void) | null = null
+    let markFirstCallStarted: (() => void) | null = null
+    const firstCallStarted = new Promise<void>(resolve => { markFirstCallStarted = resolve })
+    const firstCallGate = new Promise<void>(resolve => { releaseFirstCall = resolve })
+    let blocked = false
+
+    installPlanningFetch(async () => {
+      if (!blocked) {
+        blocked = true
+        markFirstCallStarted?.()
+        await firstCallGate
+      }
+
+      return { eventsData: [] }
+    })
+
+    const first = syncLocationPlanningToday(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      notificationService,
+      locationId,
+      'manual',
+      0,
+      new Date('2026-08-11T03:59:00.000Z')
+    )
+    await firstCallStarted
+    const second = syncLocationPlanningToday(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      notificationService,
+      locationId,
+      'automatic',
+      0,
+      () => new Date('2026-08-11T04:01:00.000Z')
+    )
+
+    releaseFirstCall?.()
+    const [, secondResult] = await Promise.all([first, second])
+    expect(secondResult.range).toEqual({
+      start: '2026-08-11T06:00:00',
+      end: '2026-08-12T06:00:00'
     })
   })
 })

@@ -40,6 +40,15 @@ describe('Stats session deduplication', () => {
     expect(items[0]?.cacheKey).toBe('slot-new')
   })
 
+  it('never lets a newer empty legacy row hide a booked anonymous session', () => {
+    const items = dedupeStatsItems([
+      { cacheKey: 'booked', start: '2026-07-19 13:05:00', roomId: 'room-1', roomName: 'Salle', bookingId: null, isBooked: true, syncedAt: '2026-07-19T13:10:00.000Z' },
+      { cacheKey: 'empty', start: '2026-07-19 13:05:00', roomId: 'room-1', roomName: 'Salle', bookingId: null, isBooked: false, syncedAt: '2026-07-19T13:20:00.000Z' }
+    ])
+
+    expect(items).toEqual([expect.objectContaining({ cacheKey: 'booked', isBooked: true })])
+  })
+
   it('keeps the newest cross-month representation and its current GM assignment', () => {
     const items = dedupeStatsItems([
       {

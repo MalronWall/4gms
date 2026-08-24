@@ -5,13 +5,22 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/backend/app.js'
 import type { AppConfig } from '../src/backend/config.js'
 import { hashSessionToken, SESSION_COOKIE_NAME } from '../src/backend/lib/auth.js'
-import { createDatabase, createSession, createUser } from '../src/backend/lib/database.js'
+import {
+  createDatabase,
+  createSession,
+  createUser,
+  insertLocation,
+  replaceLocationPremises,
+  upsertEncryptedCredentials
+} from '../src/backend/lib/database.js'
+import { encryptValue } from '../src/backend/lib/encryption.js'
 import {
   getOtherSyncSchedule,
   getOtherSyncScopeValue
 } from '../src/backend/services/maintenanceSettings.js'
 
 const directories: string[] = []
+const originalFetch = globalThis.fetch
 
 const createTestConfig = (): AppConfig => {
   const dataDir = mkdtempSync(path.join(tmpdir(), '4gms-maintenance-force-'))
@@ -41,6 +50,8 @@ const createAuthenticatedCookie = (
 }
 
 afterEach(() => {
+  globalThis.fetch = originalFetch
+
   while (directories.length) {
     const directory = directories.pop()
 
@@ -191,6 +202,61 @@ describe('forced administrator maintenance refresh', () => {
         })
       }
 
+      expect(getOtherSyncScopeValue(database, 'stats')).toBe(7)
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('runs a forced Stats refresh through the endpoint for a configured location without saving its temporary scope', async () => {
+    const config = createTestConfig()
+    const database = createDatabase(config.dataDir)
+    const encryptionKey = Buffer.alloc(32, 8)
+    const adminCookie = createAuthenticatedCookie(database, 'force-location-admin@example.com', true)
+    const locationId = insertLocation(database, {
+      label: 'Forced Escape',
+      baseUrl: 'https://forced.4escape.io'
+    })
+    const username = encryptValue('admin@example.com', encryptionKey)
+    const password = encryptValue('password', encryptionKey)
+
+    replaceLocationPremises(database, locationId, [{ id: 'premise-1', name: 'Main premise' }])
+    upsertEncryptedCredentials(database, locationId, {
+      usernameCiphertext: username.ciphertext,
+      usernameIv: username.iv,
+      usernameTag: username.tag,
+      passwordCiphertext: password.ciphertext,
+      passwordIv: password.iv,
+      passwordTag: password.tag
+    })
+
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input)
+      if (url.endsWith('/login') && init.method === 'POST') return new Response('', { status: 302 })
+      if (url.endsWith('/login')) return new Response('<html><body><select name="premise"></select></body></html>')
+      if (url.endsWith('/admin/rooms/members')) return new Response('<html><body>members</body></html>')
+      if (url.includes('/admin/planning?date=')) return new Response('<html><body>planning</body></html>')
+      if (url.endsWith('/admin/planning/json')) return Response.json({ eventsData: [] })
+      return new Response('Not found', { status: 404 })
+    }
+
+    const app = await createApp(config, { database, encryptionKey, logger: false })
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/admin/settings/other-syncs/stats/force',
+        headers: { cookie: adminCookie },
+        payload: { scopeValue: 0 }
+      })
+
+      expect(response.statusCode).toBe(200)
+      expect(response.json()).toMatchObject({
+        success: true,
+        locationCount: 1,
+        successCount: 1,
+        failureCount: 0
+      })
       expect(getOtherSyncScopeValue(database, 'stats')).toBe(7)
     } finally {
       await app.close()

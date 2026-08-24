@@ -25,6 +25,10 @@ export interface ForcedOtherSyncResult {
   }>
 }
 
+type MaintenanceSyncNow = Date | (() => Date)
+
+const resolveMaintenanceSyncNow = (value: MaintenanceSyncNow) => value instanceof Date ? value : value()
+
 // Resolve an optional unsaved administrator scope while preserving defaults for snapshot-only refreshes.
 const resolveForcedScope = (database: AppDatabase, key: OtherSyncKey, rawScopeValue: unknown) => {
   if (rawScopeValue === undefined) {
@@ -43,7 +47,7 @@ export const forceOtherSync = async (
   notificationService: NotificationService,
   key: OtherSyncKey,
   rawScopeValue?: unknown,
-  now = new Date()
+  now: MaintenanceSyncNow = () => new Date()
 ): Promise<ForcedOtherSyncResult> => {
   const scopeValue = resolveForcedScope(database, key, rawScopeValue)
   const locations = listLocations(database)
@@ -106,7 +110,7 @@ export const forceOtherSync = async (
           gmCount: members.length
         })
       } else {
-        const localDate = getCurrentStatsDayRange(now, timezone).start.slice(0, 10)
+        const localDate = getCurrentStatsDayRange(resolveMaintenanceSyncNow(now), timezone).start.slice(0, 10)
         const catalog = await syncAvailabilityCatalogForLocation(database, encryptionKey, location.id, localDate)
         itemCount += catalog.tasks.length + catalog.statuses.length
         logService.write('ok', 'availability-catalog', 'Actualisation forcée des tâches et disponibilités terminée', {

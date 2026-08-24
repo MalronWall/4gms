@@ -128,7 +128,8 @@ const currentPlanningDayKey = computed(() => {
 const groupedItems = computed(() => groupVisiblePlanningItems(
   items.value,
   dayStartHour.value,
-  currentPlanningDayKey.value
+  currentPlanningDayKey.value,
+  range.value
 ))
 
 // Keep day summaries based on the full schedule while optionally hiding unreserved sessions from every planning layout.

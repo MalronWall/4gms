@@ -55,6 +55,29 @@ export const DEFAULT_AVAILABILITY_CATALOG_SYNC_INTERVAL_MINUTES = 7 * 24 * 60
 
 const WEEKDAYS: OtherSyncWeekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 const UNITS: OtherSyncUnit[] = ['months', 'weeks', 'days', 'hours', 'minutes', 'cron']
+const CRON_MONTH_NAMES: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12
+}
+const CRON_WEEKDAY_NAMES: Record<string, number> = {
+  sun: 0,
+  mon: 1,
+  tue: 2,
+  wed: 3,
+  thu: 4,
+  fri: 5,
+  sat: 6
+}
 
 const DEFAULT_SCHEDULE_BY_KEY: Record<OtherSyncKey, OtherSyncSchedule> = {
   planningToday: {
@@ -241,6 +264,40 @@ const normalizeTime = (value: unknown) => {
   return time
 }
 
+// Accept only the CRON subset implemented by the minute matcher so validation and execution cannot diverge.
+const isSupportedCronField = (
+  expression: string,
+  min: number,
+  max: number,
+  names: Record<string, number> = {}
+) => expression.split(',').every(rawPart => {
+  const part = rawPart.trim().toLowerCase()
+  const match = /^(\*|[a-z]{3}|\d+)(?:-([a-z]{3}|\d+))?(?:\/([1-9]\d*))?$/.exec(part)
+
+  if (!match) return false
+
+  const [, rawStart, rawEnd, rawStep] = match
+  if (rawStep && rawStart !== '*' && !rawEnd) return false
+
+  const parse = (value: string) => value in names ? names[value] ?? null : /^\d+$/.test(value) ? Number(value) : null
+  const start = rawStart === '*' ? min : parse(rawStart || '')
+  const end = rawStart === '*' ? max : rawEnd ? parse(rawEnd) : start
+
+  return start !== null && end !== null && start >= min && end <= max && start <= end
+})
+
+const isSupportedCronExpression = (expression: string) => {
+  const fields = expression.trim().split(/\s+/)
+
+  if (fields.length !== 5) return false
+
+  return isSupportedCronField(fields[0] || '', 0, 59)
+    && isSupportedCronField(fields[1] || '', 0, 23)
+    && isSupportedCronField(fields[2] || '', 1, 31)
+    && isSupportedCronField(fields[3] || '', 1, 12, CRON_MONTH_NAMES)
+    && isSupportedCronField(fields[4] || '', 0, 7, CRON_WEEKDAY_NAMES)
+}
+
 // Validate an administrator-defined maintenance schedule.
 export const normalizeOtherSyncSchedule = (value: unknown): OtherSyncSchedule => {
   if (!value || typeof value !== 'object') {
@@ -272,8 +329,8 @@ export const normalizeOtherSyncSchedule = (value: unknown): OtherSyncSchedule =>
     throw new Error('Le jour de la semaine est invalide')
   }
 
-  if (unit === 'cron' && (!cronExpression || cronExpression.split(/\s+/).length !== 5 || !cron.validate(cronExpression))) {
-    throw new Error('Expression CRON invalide : utilise les 5 champs minute, heure, jour, mois et jour de semaine')
+  if (unit === 'cron' && (!cronExpression || !cron.validate(cronExpression) || !isSupportedCronExpression(cronExpression))) {
+    throw new Error('Expression CRON invalide ou non prise en charge : utilise 5 champs simples (valeurs, listes, plages ou pas)')
   }
 
   return {
@@ -466,31 +523,6 @@ export const getOtherSyncScheduleReferenceAt = (
   .filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value as string)))
   .sort((left, right) => Date.parse(right) - Date.parse(left))[0] ?? null
 
-const CRON_MONTH_NAMES: Record<string, number> = {
-  jan: 1,
-  feb: 2,
-  mar: 3,
-  apr: 4,
-  may: 5,
-  jun: 6,
-  jul: 7,
-  aug: 8,
-  sep: 9,
-  oct: 10,
-  nov: 11,
-  dec: 12
-}
-
-const CRON_WEEKDAY_NAMES: Record<string, number> = {
-  sun: 0,
-  mon: 1,
-  tue: 2,
-  wed: 3,
-  thu: 4,
-  fri: 5,
-  sat: 6
-}
-
 // Convert one timezone-aware date into numeric parts used by every automatic schedule.
 const getZonedDateParts = (date: Date, timezone: string) => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
@@ -599,11 +631,36 @@ const cronMatches = (expression: string, now: Date, timezone: string) => {
     && weekdayMatches
 }
 
-// Compare two timezone-local calendar dates without DST affecting day counts.
-const calendarDayDifference = (latest: ReturnType<typeof getZonedDateParts>, previous: ReturnType<typeof getZonedDateParts>) => {
-  const latestSerial = Date.UTC(latest.year, latest.month - 1, latest.day)
-  const previousSerial = Date.UTC(previous.year, previous.month - 1, previous.day)
-  return Math.floor((latestSerial - previousSerial) / 86_400_000)
+// Compare timezone-local calendar occurrences through UTC containers so DST cannot move a scheduled wall-clock slot.
+const getCalendarMinuteSerial = (
+  parts: Pick<ReturnType<typeof getZonedDateParts>, 'year' | 'month' | 'day'>,
+  hour: number,
+  minute: number
+) => Date.UTC(parts.year, parts.month - 1, parts.day, hour, minute)
+
+const getShiftedDaySerial = (
+  parts: ReturnType<typeof getZonedDateParts>,
+  dayOffset: number,
+  hour: number,
+  minute: number
+) => Date.UTC(parts.year, parts.month - 1, parts.day + dayOffset, hour, minute)
+
+const getMonthlyOccurrenceSerial = (
+  year: number,
+  monthIndex: number,
+  dayOfMonth: number,
+  hour: number,
+  minute: number
+) => {
+  const monthStart = new Date(Date.UTC(year, monthIndex, 1))
+  const lastDay = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 0)).getUTCDate()
+  return Date.UTC(
+    monthStart.getUTCFullYear(),
+    monthStart.getUTCMonth(),
+    Math.min(dayOfMonth, lastDay),
+    hour,
+    minute
+  )
 }
 
 // Decide whether one automatic refresh is due according to its persisted schedule and last successful run.
@@ -644,42 +701,47 @@ export const isOtherSyncScheduleDue = (
   }
 
   const [scheduledHour, scheduledMinute] = schedule.time.split(':').map(Number)
+  const hour = scheduledHour ?? 0
+  const minute = scheduledMinute ?? 0
 
-  if (current.hour !== scheduledHour || current.minute !== scheduledMinute) {
-    return false
-  }
+  if (!previous) return true
+
+  const currentSerial = getCalendarMinuteSerial(current, current.hour, current.minute)
+  const previousSerial = getCalendarMinuteSerial(previous, previous.hour, previous.minute)
 
   if (schedule.unit === 'months') {
-    if (current.day !== schedule.dayOfMonth) {
-      return false
-    }
-
-    if (!previous) {
-      return true
-    }
-
-    const monthDifference = (current.year - previous.year) * 12 + current.month - previous.month
-    return monthDifference >= schedule.every
+    const previousOccurrence = getMonthlyOccurrenceSerial(
+      previous.year,
+      previous.month - 1,
+      schedule.dayOfMonth,
+      hour,
+      minute
+    )
+    const monthOffset = previousSerial < previousOccurrence ? schedule.every - 1 : schedule.every
+    const nextOccurrence = getMonthlyOccurrenceSerial(
+      previous.year,
+      previous.month - 1 + monthOffset,
+      schedule.dayOfMonth,
+      hour,
+      minute
+    )
+    return currentSerial >= nextOccurrence
   }
 
   if (schedule.unit === 'weeks') {
     const targetWeekday = WEEKDAYS.indexOf(schedule.weekday) + 1
     const normalizedTargetWeekday = targetWeekday === 7 ? 0 : targetWeekday
+    let daysUntilTarget = (normalizedTargetWeekday - previous.weekday + 7) % 7
+    const sameDayOccurrence = getShiftedDaySerial(previous, 0, hour, minute)
 
-    if (current.weekday !== normalizedTargetWeekday) {
-      return false
+    if (daysUntilTarget === 0 && previousSerial >= sameDayOccurrence) {
+      daysUntilTarget = schedule.every * 7
+    } else {
+      daysUntilTarget += (schedule.every - 1) * 7
     }
 
-    if (!previous) {
-      return true
-    }
-
-    return calendarDayDifference(current, previous) >= schedule.every * 7
+    return currentSerial >= getShiftedDaySerial(previous, daysUntilTarget, hour, minute)
   }
 
-  if (!previous) {
-    return true
-  }
-
-  return calendarDayDifference(current, previous) >= schedule.every
+  return currentSerial >= getShiftedDaySerial(previous, schedule.every, hour, minute)
 }

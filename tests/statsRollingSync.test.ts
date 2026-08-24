@@ -88,7 +88,7 @@ const createFixture = () => {
   }
 }
 
-const installPlanningFetch = (payloadForSourceDay: (sourceDay: string) => unknown) => {
+const installPlanningFetch = (payloadForSourceDay: (sourceDay: string) => unknown | Promise<unknown>) => {
   const planningCalls: Array<{ start: string | null; end: string | null }> = []
 
   globalThis.fetch = async (input, init = {}) => {
@@ -114,7 +114,7 @@ const installPlanningFetch = (payloadForSourceDay: (sourceDay: string) => unknow
       const body = init.body as URLSearchParams
       const start = body.get('start')
       planningCalls.push({ start, end: body.get('end') })
-      return Response.json(payloadForSourceDay(start?.slice(0, 10) || ''))
+      return Response.json(await payloadForSourceDay(start?.slice(0, 10) || ''))
     }
 
     return new Response('Not found', { status: 404 })
@@ -166,6 +166,36 @@ describe('rolling Stats synchronization', () => {
     await Promise.all([first, second])
     expect(planningCalls).toHaveLength(11)
     expect(hasPlanningStatsBackfill(database, locationId, '2026-08')).toBe(true)
+  })
+
+  it('backs off repeated polling backfills after a view-triggered 4escape failure', async () => {
+    const { database, encryptionKey, locationId, logService } = createFixture()
+    const planningCalls = installPlanningFetch(() => ({}))
+    const now = new Date('2026-08-10T10:00:00.000Z')
+
+    await expect(syncLocationStats(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      '2026-08',
+      'view',
+      now
+    )).rejects.toThrow(/planning/)
+    const callsAfterFailure = planningCalls.length
+
+    await expect(syncLocationStats(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      '2026-08',
+      'view',
+      now
+    )).rejects.toThrow(/attend/)
+    expect(planningCalls).toHaveLength(callsAfterFailure)
   })
 
   it('refreshes both month segments at rollover and keeps every after-midnight civil session', async () => {
@@ -338,6 +368,86 @@ describe('rolling Stats synchronization', () => {
     expect(planningCalls.at(-1)?.start).toBe('2026-08-10T00:00:00')
   })
 
+  it('does not let a manual force become the fallback checkpoint for the next automatic run', async () => {
+    const { database, encryptionKey, locationId, logService } = createFixture()
+    setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-08-01T08:00:00.000Z')
+    const planningCalls = installPlanningFetch(() => ({ eventsData: [] }))
+
+    await syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'manual',
+      new Date('2026-08-10T10:00:00.000Z')
+    )
+    const callsBeforeAutomatic = planningCalls.length
+
+    await syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'automatic',
+      new Date('2026-08-12T10:00:00.000Z')
+    )
+
+    expect(planningCalls[callsBeforeAutomatic]?.start).toBe('2026-07-31T00:00:00')
+    expect(getOtherSyncLastRunAt(database, 'stats', locationId)).not.toBeNull()
+  })
+
+  it('resolves an automatic rolling day only when its queued work actually starts', async () => {
+    const { database, encryptionKey, locationId, logService } = createFixture()
+    let releaseFirstCall: (() => void) | null = null
+    let markFirstCallStarted: (() => void) | null = null
+    const firstCallStarted = new Promise<void>(resolve => { markFirstCallStarted = resolve })
+    const firstCallGate = new Promise<void>(resolve => { releaseFirstCall = resolve })
+    let blocked = false
+
+    installPlanningFetch(async () => {
+      if (!blocked) {
+        blocked = true
+        markFirstCallStarted?.()
+        await firstCallGate
+      }
+
+      return { eventsData: [] }
+    })
+
+    const first = syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'manual',
+      new Date('2026-08-10T21:59:00.000Z')
+    )
+    await firstCallStarted
+    const second = syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'automatic',
+      () => new Date('2026-08-10T22:01:00.000Z')
+    )
+
+    releaseFirstCall?.()
+    const [, secondResult] = await Promise.all([first, second])
+    expect(secondResult.range).toEqual({
+      start: '2026-08-11T00:00:00',
+      end: '2026-08-12T00:00:00'
+    })
+  })
+
   it('does not mark a partially refreshed previous month as fully backfilled', async () => {
     const { database, encryptionKey, locationId, logService } = createFixture()
     const currentMonthSyncAt = '2000-01-01T00:00:00.000Z'
@@ -397,6 +507,74 @@ describe('rolling Stats synchronization', () => {
     expect(listPlanningHistory(database, locationId, '2026-08')).toEqual(historyBefore)
     expect(getPlanningStatsSyncAt(database, locationId, '2026-08')).toBe(monthSyncAt)
     expect(getOtherSyncLastRunAt(database, 'stats', locationId)).toBe(rollingSyncAt)
+  })
+
+  it('keeps history when two valid responses disagree about a destructive removal', async () => {
+    const { database, encryptionKey, locationId, logService } = createFixture()
+    const monthSyncAt = '2026-08-10T08:00:00.000Z'
+    const rollingSyncAt = '2026-08-10T08:00:00.000Z'
+    setPlanningStatsSyncAt(database, locationId, '2026-08', monthSyncAt)
+    setOtherSyncLastRunAt(database, 'stats', locationId, rollingSyncAt)
+    upsertPlanningHistory(
+      database,
+      locationId,
+      [createHistoryItem('preserved', '2026-08-10 18:00:00')],
+      monthSyncAt
+    )
+    let currentPageCalls = 0
+
+    installPlanningFetch(sourceDay => {
+      if (sourceDay !== '2026-08-10') return { eventsData: [] }
+      currentPageCalls += 1
+      return {
+        eventsData: currentPageCalls === 1
+          ? []
+          : [createBookedEvent('preserved', '2026-08-10 18:00:00')]
+      }
+    })
+
+    await expect(syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'automatic',
+      new Date('2026-08-10T10:00:00.000Z')
+    )).rejects.toThrow(/incohÃ©rents/)
+
+    expect(listPlanningHistory(database, locationId, '2026-08')).toEqual([
+      expect.objectContaining({ bookingId: 'booking-preserved' })
+    ])
+    expect(getOtherSyncLastRunAt(database, 'stats', locationId)).toBe(rollingSyncAt)
+  })
+
+  it('accepts a genuinely empty civil day only after the destructive result is confirmed twice', async () => {
+    const { database, encryptionKey, locationId, logService } = createFixture()
+    setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-08-10T08:00:00.000Z')
+    setOtherSyncLastRunAt(database, 'stats', locationId, '2026-08-10T08:00:00.000Z')
+    upsertPlanningHistory(
+      database,
+      locationId,
+      [createHistoryItem('cancelled', '2026-08-10 18:00:00')],
+      '2026-08-10T08:00:00.000Z'
+    )
+    const planningCalls = installPlanningFetch(() => ({ eventsData: [] }))
+
+    await syncLocationStatsRolling(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      locationId,
+      0,
+      'automatic',
+      new Date('2026-08-10T10:00:00.000Z')
+    )
+
+    expect(planningCalls).toHaveLength(4)
+    expect(listPlanningHistory(database, locationId, '2026-08')).toEqual([])
   })
 
   it('keeps every month unchanged when a later segment returns an invalid payload', async () => {

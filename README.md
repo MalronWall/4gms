@@ -12,6 +12,9 @@ La version courante fiabilise les journées Planning et Stats autour de minuit, 
 - l'actualisation Stats automatique reprend aujourd'hui et les `7` journées civiles précédentes par défaut, y compris lorsqu'elles traversent un changement de mois ; cette durée est modifiable de `0` à `92` jours
 - les réservations Stats sont désormais canonisées par leur identifiant 4escape et dédoublonnées avant les filtres de mois, de futur ou de Game Master, ce qui évite les doubles comptes lors d'un déplacement de partie ou d'un changement de représentation
 - une réponse 4escape invalide ne peut plus être prise pour un planning vide : toutes les réponses d'une portée multi-mois sont validées avant une écriture transactionnelle, afin de conserver l'historique antérieur en cas d'échec
+- les timestamps 4escape portant explicitement `Z` ou un décalage sont convertis dans `APP_TIMEZONE` même lorsqu'ils utilisent un espace à la place de `T`, et les classes CSS de statut ne sont jamais prises pour des identifiants de réservation
+- toute suppression de parties déjà présentes provoquée par une réponse pourtant valide est acquise une seconde fois ; deux réponses différentes conservent l'historique au lieu de risquer un sous-comptage
+- la migration de réparation reconstruit l'historique Stats ambigu, tandis que les réponses lentes d'un ancien mois/établissement ne peuvent plus écraser la sélection courante dans l'interface
 - chaque ligne de synchronisation Admin propose `Forcer actualisation` ; Planning de la journée, cache Planning et Stats exposent aussi leur portée modifiable, respectivement `0` jour passé, `3` semaines calendaires au total et `7` jours passés par défaut
 - les backfills Stats identiques déclenchés par plusieurs rafraîchissements de vue sont fusionnés, tandis qu'une actualisation forcée reste mise en file et respecte exactement la durée saisie
 
@@ -444,7 +447,7 @@ Conséquences :
 
 ### Fenêtre synchronisée
 
-La période commence aujourd'hui et se termine après la dernière journée opérationnelle du dimanche des semaines conservées, soit le lundi à `06:00`. Les parties du lundi entre `00:00` et `05:59` restent ainsi rattachées au dimanche sans être tronquées.
+La période commence aujourd'hui et se termine après la dernière journée opérationnelle du dimanche des semaines conservées, soit le lundi à `06:00`. Les parties du lundi entre `00:00` et `05:59` restent ainsi rattachées au dimanche sans être tronquées. En préférence civile `00:00`, ce lundi terminal incomplet n'est pas affiché comme une journée séparée : seuls les jours intégralement couverts par le cache sont visibles.
 
 Exemple au lundi 10 août 2026 :
 
@@ -469,11 +472,13 @@ Pour chaque ligne, l'administrateur peut choisir :
 - tous les `N jours`, avec heure
 - toutes les `N heures`
 - toutes les `N minutes`
-- une expression `CRON` standard à 5 champs, avec un lien d'aide vers crontab.guru
+- une expression `CRON` à 5 champs utilisant des valeurs, listes, plages ou pas simples comme `*/N`, avec un lien d'aide vers crontab.guru ; les extensions que le moteur interne ne sait pas exécuter sont refusées à l'enregistrement
 
-Les cinq tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
+Les cinq tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou CRON puisse démarrer à la minute exacte. Un créneau quotidien, hebdomadaire ou mensuel raté pendant un arrêt est rattrapé au redémarrage au lieu d'attendre la période suivante. La journée à récupérer est résolue lorsque le travail démarre réellement dans sa file, donc une attente traversant minuit ou `06:00` ne valide jamais l'ancienne journée. Les anciennes valeurs de Planning, Stats, Game Masters ou catalogue enregistrées uniquement comme intervalle en minutes restent compatibles et sont converties automatiquement au chargement.
 
 Le dernier essai automatique est mémorisé séparément du dernier succès. Une erreur 4escape conserve donc le cache et le checkpoint de rattrapage, puis la tâche attend sa prochaine échéance configurée au lieu de recommencer toutes les minutes.
+
+Un rafraîchissement Game Masters qui ne trouve soudainement aucun membre est considéré comme invalide et conserve la liste précédente. Les backfills Stats demandés par le polling appliquent eux aussi un court délai après un échec, afin qu'une panne 4escape ne déclenche pas un nouveau remplissage complet toutes les 20 secondes.
 
 Chaque ligne possède aussi un bouton `Forcer actualisation`. Les portées de `Planning de la journée` (`0` à `30` jours précédents), `Plannings en cache` (`1` à `4` semaines calendaires) et `Stats` (`0` à `92` jours précédents) sont modifiables sur place. Le bouton utilise immédiatement la valeur affichée sans l'enregistrer ; `Enregistrer` conserve ensemble la planification et la portée pour les prochains passages automatiques.
 
@@ -621,9 +626,9 @@ Lorsqu’un mois n’a jamais été synchronisé :
 
 Après ce remplissage, le backend réactualise à chaque cycle la portée glissante configurée. Elle peut traverser un changement de mois : les derniers jours du mois terminé continuent donc à refléter une annulation, un déplacement ou une modification tardive du planning. Après une interruption, la portée est temporairement élargie jusqu'à la dernière journée synchronisée afin de combler les jours manqués, dans la limite des trois mois visibles.
 
-Une actualisation forcée depuis la ligne Admin respecte au contraire exactement la durée affichée : `N` signifie `[aujourd'hui-N à 00:00, demain à 00:00[`. Elle ne déplace pas le checkpoint du dernier succès automatique, afin que le prochain passage planifié conserve son éventuel rattrapage. Toutes les pages source nécessaires sont validées avant que les segments mensuels soient écrits ensemble ; si 4escape renvoie une erreur ou un JSON sans collection de planning explicite, aucune journée ni aucun état de synchronisation n'est effacé.
+Une actualisation forcée depuis la ligne Admin respecte au contraire exactement la durée affichée : `N` signifie `[aujourd'hui-N à 00:00, demain à 00:00[`. Elle ne déplace pas le checkpoint du dernier succès automatique, afin que le prochain passage planifié conserve son éventuel rattrapage. Toutes les pages source nécessaires sont validées avant que les segments mensuels soient écrits ensemble ; si 4escape renvoie une erreur ou un JSON sans collection de planning explicite, aucune journée ni aucun état de synchronisation n'est effacé. Lorsqu'une réponse valide ferait disparaître une réservation déjà stockée, la plage est relue une seconde fois et n'est appliquée que si les deux acquisitions concordent.
 
-L’historique SQLite utilisé par cet onglet est écrit uniquement par la synchronisation Stats, avec ses fenêtres civiles. Les synchronisations Planning 06:00 → 06:00 n’y écrivent pas. Lorsqu’une évolution du parsing ou des fenêtres peut réparer des mois déjà considérés comme synchronisés, une migration invalide leur état de remplissage une seule fois afin qu’ils soient reconstruits à la prochaine synchronisation ou consultation.
+L’historique SQLite utilisé par cet onglet est écrit uniquement par la synchronisation Stats, avec ses fenêtres civiles. Les synchronisations Planning 06:00 → 06:00 n’y écrivent pas. Lorsqu’une évolution du parsing ou des fenêtres peut réparer des mois déjà considérés comme synchronisés, une migration invalide leur état de remplissage une seule fois afin qu’ils soient reconstruits à la prochaine synchronisation ou consultation. La migration de correction des timestamps et identités supprime également les anciennes lignes ambiguës afin qu'elles ne soient jamais affichées pendant ce nouveau remplissage.
 
 Un administrateur dispose également du bouton `Actualiser` dans la vue Stats pour reconstruire entièrement le mois sélectionné. Le bouton `Forcer actualisation` de la ligne Admin sert, lui, à corriger précisément les derniers jours choisis. La dernière synchronisation réussie est mémorisée séparément pour chaque établissement et chaque mois.
 

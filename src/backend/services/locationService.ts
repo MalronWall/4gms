@@ -253,6 +253,10 @@ export const syncLocationMembers = async (
     const credentials = readLocationCredentials(database, encryptionKey, locationId)
     const members = await fetchMembersForPremises(location.baseUrl, credentials, location.premises)
 
+    if (members.length === 0) {
+      throw new Error('4escape nâ€™a renvoyÃ© aucun Game Master ; la liste prÃ©cÃ©dente a Ã©tÃ© conservÃ©e')
+    }
+
     replaceGmMembers(database, locationId, members)
     updateLocationConnectionStatus(database, locationId, true)
 

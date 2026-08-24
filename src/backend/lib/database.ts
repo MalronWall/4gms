@@ -600,6 +600,20 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV8MigrationKey, 'done', new Date().toISOString())
   }
 
+  const statsSyncV9MigrationKey = 'migration_stats_sync_v9'
+  const statsSyncV9Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV9MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV9Migration) {
+    // Remove ambiguous legacy rows before rebuilding them with fixed timezone and booking identities.
+    database.prepare('DELETE FROM planning_history').run()
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV9MigrationKey, 'done', new Date().toISOString())
+  }
+
   // Migrate any location created by an earlier schema to the multi-premise table.
   database.prepare(`
     INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)
@@ -1516,6 +1530,16 @@ export const replacePlanningCacheRange = (
         AND replace(start_at, ' ', 'T') < ?
     `).run(locationId, start, end)
 
+    const deleteMovedIdentity = database.prepare(`
+      DELETE FROM planning_cache
+      WHERE location_id = ?
+        AND (cache_key = ? OR (? IS NOT NULL AND booking_id = ?))
+    `)
+
+    for (const item of items) {
+      deleteMovedIdentity.run(locationId, item.cacheKey, item.bookingId, item.bookingId)
+    }
+
     const insert = database.prepare(`
       INSERT INTO planning_cache (
         location_id,
@@ -2357,6 +2381,21 @@ export const replacePlanningHistoryRange = (
 
   transaction()
 }
+
+// Return stable identities already stored in one civil range so destructive upstream changes can be confirmed.
+export const listPlanningHistoryRangeIdentities = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string
+) => (database.prepare(`
+  SELECT cache_key, booking_id
+  FROM planning_history
+  WHERE location_id = ?
+    AND replace(start_at, ' ', 'T') >= ?
+    AND replace(start_at, ' ', 'T') < ?
+`).all(locationId, start, end) as Array<{ cache_key: string; booking_id: string | null }>)
+  .map(row => row.booking_id ? `booking:${row.booking_id}` : `cache:${row.cache_key}`)
 
 // Read planning history for one calendar month.
 export const listPlanningHistory = (database: AppDatabase, locationId: number, monthKey: string) => database

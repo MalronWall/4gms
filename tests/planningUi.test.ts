@@ -226,6 +226,15 @@ describe('v0.9 Stats and settings UX', () => {
     expect(statsView).toContain('Appliquer à toutes')
     expect(statsView).not.toContain('20 € par partie sont utilisés par défaut')
   })
+  it('ignores stale Stats and compensation responses after a month or location switch', () => {
+    const statsView = readFrontendFile('src/frontend/views/StatsView.vue')
+
+    expect(statsView).toContain('requestId !== latestStatsRequestId')
+    expect(statsView).toContain('selectedMonth.value !== requestedMonth')
+    expect(statsView).toContain('requestId !== latestCompensationRequestId')
+    expect(statsView).toContain('selectedLocationId.value !== locationId')
+  })
+
   it('offers reservation phone and email fields with direct contact links in every planning layout', () => {
     const planningSource = readFrontendFile('src/frontend/views/PlanningView.vue')
     const preferencesSource = readFrontendFile('src/frontend/planningPreferences.ts')

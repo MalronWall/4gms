@@ -631,15 +631,14 @@ const normalizePlanningTimestamp = (value: string | null, timezone: string) => {
     return null
   }
 
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(value)) {
-    return value.slice(0, 19)
-  }
+  const looksLikePlanningTimestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(value)
+  const hasExplicitTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
 
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?!.*(?:Z|[+-]\d{2}:?\d{2})$)/.test(value)) {
+  if (looksLikePlanningTimestamp && !hasExplicitTimezone) {
     return value.slice(0, 19).replace('T', ' ')
   }
 
-  const parsed = new Date(value)
+  const parsed = new Date(value.replace(/^(\d{4}-\d{2}-\d{2}) /, '$1T'))
 
   if (Number.isNaN(parsed.getTime())) {
     return value.replace('T', ' ').slice(0, 19)
@@ -1230,10 +1229,6 @@ const collectPlanningCandidates = (payload: unknown) => {
 
 // Accept only payloads that explicitly expose a planning event collection.
 const isPlanningPayloadEnvelope = (payload: unknown) => {
-  if (Array.isArray(payload)) {
-    return true
-  }
-
   const visited = new Set<unknown>()
 
   const containsEventsData = (value: unknown, depth: number): boolean => {
@@ -1254,7 +1249,11 @@ const isPlanningPayloadEnvelope = (payload: unknown) => {
     return Object.values(value).some(nested => containsEventsData(nested, depth + 1))
   }
 
-  return containsEventsData(payload, 0)
+  if (Array.isArray(payload) && payload.length === 0) {
+    return true
+  }
+
+  return collectPlanningCandidates(payload).length > 0 || containsEventsData(payload, 0)
 }
 
 // Reject explicit error envelopes at any wrapper level without mistaking fields inside a real timestamped event for transport errors.
@@ -1272,13 +1271,13 @@ const hasExplicitPlanningPayloadError = (payload: unknown) => {
       return value.some(item => walk(item, depth + 1))
     }
 
-    if (extractStart(value)) {
-      return false
-    }
+    const isTimestampedBusinessEvent = Boolean(extractStart(value)) && !Array.isArray(value.eventsData)
 
-    if (value.success === false || Boolean(value.error)) {
+    if (value.success === false || Boolean(value.error) && !isTimestampedBusinessEvent) {
       return true
     }
+
+    if (isTimestampedBusinessEvent) return false
 
     return Object.values(value).some(nested => walk(nested, depth + 1))
   }
@@ -1289,11 +1288,17 @@ const hasExplicitPlanningPayloadError = (payload: unknown) => {
 // Extract the booking identifier used to merge duplicate 4escape representations.
 const extractBookingId = (event: UnknownRecord) => {
   const booking = getRecord(event, 'booking')
+  const bookingClassId = getClassName(event)
+    .split(/\s+/)
+    .filter(className => className.startsWith('booking-'))
+    .map(className => className.slice('booking-'.length))
+    .find(candidate => candidate
+      && !/^(?:level|session-status(?:-|$)|status(?:-|$)|source(?:-|$)|type(?:-|$))/i.test(candidate)) ?? null
 
   return (booking ? getString(booking, '_id') || getString(booking, 'id') : null)
     || getString(event, 'bookingId')
     || extractExternalId(event.booking)
-    || getClassEntityId(event, 'booking')
+    || bookingClassId
 }
 
 // Extract the physical slot identifier used to match empty and booked representations of the same session.
@@ -1351,6 +1356,14 @@ const getPlanningItemRichness = (item: PlanningItem) => (
   + ((item.iconUrls?.length ?? 0) * 2)
   + item.gmExternalIds.length
 )
+
+// Keep stable bookings distinct when 4escape omits a room id, while retaining a physical fallback for anonymous rows.
+const getPlanningPhysicalFallbackKey = (item: PlanningItem) =>
+  `${item.start}|${item.roomId ? `room:${item.roomId}` : `name:${item.roomName}`}`
+
+const getPlanningPhysicalKey = (item: PlanningItem) => !item.roomId && item.bookingId
+  ? `${item.start}|booking:${item.bookingId}`
+  : getPlanningPhysicalFallbackKey(item)
 
 // Give finished/played booking representations priority over stale or background variants returned for the same slot.
 const getRawEventRichness = (event: UnknownRecord) => {
@@ -1466,9 +1479,18 @@ export const normalizePlanningSnapshotItems = (
 
   const physicalSessions = new Map<string, PlanningItem>()
   const physicalScores = new Map<string, number>()
+  const stableFallbackKeys = new Set(
+    [...items.values()]
+      .filter(item => !item.roomId && Boolean(item.bookingId))
+      .map(getPlanningPhysicalFallbackKey)
+  )
 
   for (const item of items.values()) {
-    const physicalKey = `${item.start}|${item.roomId || item.roomName}`
+    if (!item.roomId && !item.bookingId && stableFallbackKeys.has(getPlanningPhysicalFallbackKey(item))) {
+      continue
+    }
+
+    const physicalKey = getPlanningPhysicalKey(item)
     const score = itemScores.get(item.cacheKey) ?? getPlanningItemRichness(item)
     const existing = physicalSessions.get(physicalKey)
     const existingScore = physicalScores.get(physicalKey)
@@ -1592,9 +1614,18 @@ export const mergeNormalizedPlanningItems = (groups: PlanningItem[][]) => {
   }
 
   const physicalSessions = new Map<string, PlanningItem>()
+  const stableFallbackKeys = new Set(
+    [...itemsByCacheKey.values()]
+      .filter(item => !item.roomId && Boolean(item.bookingId))
+      .map(getPlanningPhysicalFallbackKey)
+  )
 
   for (const item of itemsByCacheKey.values()) {
-    const physicalKey = `${item.start}|${item.roomId || item.roomName}`
+    if (!item.roomId && !item.bookingId && stableFallbackKeys.has(getPlanningPhysicalFallbackKey(item))) {
+      continue
+    }
+
+    const physicalKey = getPlanningPhysicalKey(item)
     const existing = physicalSessions.get(physicalKey)
 
     if (
