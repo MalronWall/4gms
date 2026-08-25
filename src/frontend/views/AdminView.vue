@@ -475,12 +475,6 @@ const removeLocation = async (location: AdminLocation) => {
 const getAdminLocationLabel = (locationId: number) =>
   userLocations.value.find(location => location.id === locationId)?.label || `Escape #${locationId}`
 
-// Label registered Game Masters clearly and keep the current administrator selected by default.
-const formatNotificationTestRecipient = (candidate: AdminUser) => {
-  const gmNames = [...new Set(candidate.profiles.map(profile => profile.gmName || profile.gmExternalId).filter(Boolean))]
-  const identity = gmNames.length ? gmNames.join(' / ') : candidate.email
-  return `${candidate.isCurrent ? 'Moi — ' : ''}${identity}${identity === candidate.email ? '' : ` (${candidate.email})`}`
-}
 
 // Format a persisted session reminder delay compactly for the account summary.
 const formatSessionReminderLeadTime = (minutes: number) => {
@@ -1863,7 +1857,7 @@ onUnmounted(() => {
           <span>Destinataire des notifications de test</span>
           <select v-model.number="notificationTestRecipientId" :disabled="loadingUsers || notificationTestRecipients.length === 0">
             <option v-for="candidate in notificationTestRecipients" :key="candidate.id" :value="candidate.id">
-              {{ formatNotificationTestRecipient(candidate) }}
+              {{ `${candidate.isCurrent ? 'Moi — ' : ''}${candidate.email}` }}
             </option>
           </select>
           <small v-if="loadingUsers">Chargement des comptes…</small>
