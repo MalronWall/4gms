@@ -12,7 +12,7 @@ import {
 } from '../planningDay'
 import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
-import { formatPlanningSyncCadence, isPlanningSessionPast, resolvePlanningFocusItem } from '../planningPresentation'
+import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
@@ -36,6 +36,7 @@ const items = ref<PlanningItem[]>([])
 const range = ref<{ start: string; end: string } | null>(null)
 const currentDayKeys = ref<{ civil: string; operational: string } | null>(null)
 const currentLocalTimestamp = ref('')
+const currentInstant = ref<number | null>(null)
 const lastSyncAt = ref<string | null>(null)
 const lastSyncError = ref<string | null>(null)
 const planningSyncSchedule = ref<AdminOtherSyncSchedule>({
@@ -85,6 +86,13 @@ interface PlanningMemoryEntry {
   range: { start: string; end: string }
   currentDayKeys: { civil: string; operational: string }
   currentLocalTimestamp: string
+  currentInstant: string
+  clock: {
+    requestReceivedInstant: string
+    responseSentInstant: string
+  }
+  clockServerTime?: number
+  clockReceivedAt?: number
   items: PlanningItem[]
   lastSyncAt: string | null
   lastSyncError: string | null
@@ -99,6 +107,25 @@ interface PlanningPreferencesChangedDetail {
 }
 
 const planningMemory = new Map<number, PlanningMemoryEntry>()
+let planningClockServerInstant: string | number | null = null
+let planningClockReceivedAt = 0
+
+// Keep time moving between API refreshes and while offline, anchored to the last authoritative server instant.
+const refreshPlanningClock = (browserNow = Date.now()) => {
+  currentInstant.value = getAnchoredPlanningNow(planningClockServerInstant, planningClockReceivedAt, browserNow)
+}
+
+const calibratePlanningClock = (serverInstant: string | number | null, receivedAt: number) => {
+  planningClockServerInstant = serverInstant
+  planningClockReceivedAt = receivedAt
+  refreshPlanningClock()
+}
+
+const clearPlanningClock = () => {
+  planningClockServerInstant = null
+  planningClockReceivedAt = 0
+  currentInstant.value = null
+}
 
 const selectedLocation = computed(() => locations.value.find(location => location.id === selectedLocationId.value) ?? null)
 const visibleFieldSet = computed(() => new Set(visibleFields.value))
@@ -151,7 +178,7 @@ const displayedGroupedItems = computed(() => groupedItems.value
       item.cacheKey === temporarilyVisibleFocusCacheKey.value
       || (
         (!reservedOnly.value || item.isBooked)
-        && (!hidePast.value || !isPlanningSessionPast(item.end, currentLocalTimestamp.value))
+        && (!hidePast.value || !isPlanningSessionPast(item.endInstant, currentInstant.value))
       )
     ))
   }))
@@ -170,6 +197,10 @@ const orderedVisibleFields = computed<PlanningField[]>(() => {
 const tableFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'comments'].includes(field)))
 
 const cardDetailFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'comments'].includes(field)))
+
+// Keep the current session outlined from its exact start through its exact end without styling notification tombstones.
+const isPlanningItemCurrent = (item: PlanningItem) => !item.isNotificationTombstone
+  && isPlanningSessionCurrent(item.startInstant, item.endInstant, currentInstant.value)
 
 // Persist the active 4escape platform locally without storing sensitive information.
 const rememberSelectedLocation = (locationId: number) => {
@@ -461,6 +492,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
     range.value = null
     currentDayKeys.value = null
     currentLocalTimestamp.value = ''
+    clearPlanningClock()
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
     openDayKeys.value = new Set()
@@ -474,6 +506,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
     range.value = null
     currentDayKeys.value = null
     currentLocalTimestamp.value = ''
+    clearPlanningClock()
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -590,6 +623,7 @@ const applyPlanningMemory = (entry: PlanningMemoryEntry, resetOpenDay = false) =
   const previousCurrentDayKey = currentPlanningDayKey.value
   currentDayKeys.value = entry.currentDayKeys
   currentLocalTimestamp.value = entry.currentLocalTimestamp
+  calibratePlanningClock(entry.clockServerTime ?? entry.currentInstant, entry.clockReceivedAt ?? Date.now())
   items.value = entry.items
   range.value = entry.range
   lastSyncAt.value = entry.lastSyncAt
@@ -625,6 +659,7 @@ const loadPlanningCache = async () => {
     range.value = null
     currentDayKeys.value = null
     currentLocalTimestamp.value = ''
+    clearPlanningClock()
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -633,15 +668,28 @@ const loadPlanningCache = async () => {
   error.value = ''
 
   try {
+    const requestStartedAt = Date.now()
     const response = await apiRequest<PlanningMemoryEntry>(`/api/planning/locations/${locationId}/schedule`)
+    const responseReceivedAt = Date.now()
     const isFirstSnapshot = !remembered
-    planningMemory.set(locationId, response)
+    const estimatedServerTime = estimatePlanningServerNowAtReceipt(
+      response.clock.requestReceivedInstant,
+      response.clock.responseSentInstant,
+      requestStartedAt,
+      responseReceivedAt
+    )
+    const memoryEntry = {
+      ...response,
+      clockServerTime: estimatedServerTime ?? Date.parse(response.currentInstant),
+      clockReceivedAt: responseReceivedAt
+    }
+    planningMemory.set(locationId, memoryEntry)
 
     if (selectedLocationId.value !== locationId) {
       return
     }
 
-    applyPlanningMemory(response, isFirstSnapshot)
+    applyPlanningMemory(memoryEntry, isFirstSnapshot)
     location.lastSyncAt = response.lastSyncAt
     location.lastSyncError = response.lastSyncError
     await focusRequestedReservation()
@@ -1394,6 +1442,8 @@ const getEmailHref = (email: string) => `mailto:${email.trim()}`
 
 // Refresh only the local SQLite-backed schedule while the page stays open so automatic syncs appear without a reload.
 const refreshVisibleCache = () => {
+  refreshPlanningClock()
+
   if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt && !syncing.value) {
     void loadPlanningCache()
   }
@@ -1529,6 +1579,7 @@ const handleUserContextChanged = async () => {
   range.value = null
   currentDayKeys.value = null
   currentLocalTimestamp.value = ''
+  clearPlanningClock()
   lastSyncAt.value = null
   lastSyncError.value = null
   bookingAccessMessage.value = ''
@@ -1557,9 +1608,11 @@ const handleRealtimeUpdate = (event: Event) => {
 }
 
 let cacheRefreshTimer: number | null = null
+let planningClockTimer: number | null = null
 
 onMounted(async () => {
   await loadInitialData()
+  planningClockTimer = window.setInterval(refreshPlanningClock, 1_000)
   cacheRefreshTimer = window.setInterval(refreshVisibleCache, 30_000)
   document.addEventListener('visibilitychange', refreshVisibleCache)
   document.addEventListener('pointerdown', closeAvailabilityPickersOnOutsidePointerDown, true)
@@ -1575,6 +1628,9 @@ onMounted(async () => {
 onUnmounted(() => {
   if (cacheRefreshTimer !== null) {
     window.clearInterval(cacheRefreshTimer)
+  }
+  if (planningClockTimer !== null) {
+    window.clearInterval(planningClockTimer)
   }
 
   clearAvailabilityNotice()
@@ -1834,7 +1890,13 @@ onUnmounted(() => {
             </summary>
 
             <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
-              <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="schedule-card" :data-planning-cache-key="item.cacheKey">
+              <article
+                v-for="item in group.visibleSchedule"
+                :key="item.cacheKey"
+                class="schedule-card"
+                :class="{ 'planning-current-session': isPlanningItemCurrent(item) }"
+                :data-planning-cache-key="item.cacheKey"
+              >
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
@@ -1904,7 +1966,10 @@ onUnmounted(() => {
                 <tbody>
                   <template v-for="item in group.visibleSchedule" :key="item.cacheKey">
                     <tr
-                      :class="{ 'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations }"
+                      :class="{
+                        'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations,
+                        'planning-current-session': isPlanningItemCurrent(item)
+                      }"
                       :data-planning-cache-key="item.cacheKey"
                     >
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
@@ -1926,7 +1991,11 @@ onUnmounted(() => {
                         <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
                       </td>
                     </tr>
-                    <tr v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-row">
+                    <tr
+                      v-if="visibleFieldSet.has('comments') && item.observations"
+                      class="planning-comment-row planning-current-session-comment"
+                      :class="{ 'planning-current-session': isPlanningItemCurrent(item) }"
+                    >
                       <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0)">
                         <div class="planning-comment-line">
                           <strong>Commentaire :</strong>
@@ -1958,7 +2027,11 @@ onUnmounted(() => {
               <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="timeline-item">
                 <div class="timeline-marker"></div>
                 <div class="timeline-time">{{ formatTime(item.start) }}</div>
-                <div class="timeline-content" :data-planning-cache-key="item.cacheKey">
+                <div
+                  class="timeline-content"
+                  :class="{ 'planning-current-session': isPlanningItemCurrent(item) }"
+                  :data-planning-cache-key="item.cacheKey"
+                >
                   <div class="timeline-main">
                     <strong v-if="visibleFieldSet.has('room') && item.isNotificationTombstone">{{ item.roomName }}</strong>
                     <a

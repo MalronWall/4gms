@@ -388,7 +388,7 @@ Trois vues existent, dans cet ordre :
 - `Cartes` : lecture détaillée mobile-first
 - `Tableau` : comparaison dense réservée aux écrans d'au moins 980 px
 
-Le choix est persisté pour le compte. Si `Tableau` était la dernière vue choisie et que l'utilisateur ouvre 4GMs sur un écran inférieur à 980 px, ou réduit ensuite la fenêtre sous ce seuil, 4GMs sélectionne et mémorise automatiquement `Timeline`. Les boutons `Parties réservées` et `Cacher passées` sont eux aussi persistés. Le second masque une session dès que son heure de fin est atteinte selon l'horloge `APP_TIMEZONE` renvoyée par le backend ; une fin absente ou invalide ne masque jamais la session.
+Le choix est persisté pour le compte. Si `Tableau` était la dernière vue choisie et que l'utilisateur ouvre 4GMs sur un écran inférieur à 980 px, ou réduit ensuite la fenêtre sous ce seuil, 4GMs sélectionne et mémorise automatiquement `Timeline`. Les boutons `Parties réservées` et `Cacher passées` sont eux aussi persistés. Le second masque une session dès que l'horloge `APP_TIMEZONE` a dépassé son heure de fin ; une fin absente ou invalide ne masque jamais la session. Dans les trois vues, la session en cours reste entourée par la couleur principale du compte de son heure de début à son heure de fin incluses, sans confondre une cible transitoire provenant d'une notification avec une vraie game. Ces bornes sont converties en instants absolus par le backend et comparées chaque seconde à une horloge frontend ancrée sur l'heure serveur ; la bordure reste donc réactive entre les actualisations, hors ligne et pendant les changements d'heure.
 
 La date, l'heure de début et la salle sont toujours affichées. Les cases configurables sont proposées dans cet ordre :
 

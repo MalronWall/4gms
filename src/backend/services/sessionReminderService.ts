@@ -8,6 +8,7 @@ import { getAlertOperationalDayKey } from './alertService.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import { NotificationService } from './notificationService.js'
+import { parseZonedLocalDateTime } from './zonedDateTime.js'
 
 const MAX_SESSION_REMINDER_ATTEMPTS = 3
 const SESSION_REMINDER_RETRY_MINUTES = 10
@@ -35,127 +36,7 @@ interface SessionReminderCandidate {
   reminderAt: number
 }
 
-interface SessionReminderWallClock {
-  year: number
-  month: number
-  day: number
-  hour: number
-  minute: number
-  second: number
-}
-
-const sessionReminderWallClockFormatters = new Map<string, Intl.DateTimeFormat>()
-
-const parseSessionReminderWallClock = (value: string): SessionReminderWallClock | null => {
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/)
-
-  if (!match) return null
-
-  const wallClock = {
-    year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
-    hour: Number(match[4]),
-    minute: Number(match[5]),
-    second: Number(match[6] || 0)
-  }
-  const validationDate = new Date(Date.UTC(
-    wallClock.year,
-    wallClock.month - 1,
-    wallClock.day,
-    wallClock.hour,
-    wallClock.minute,
-    wallClock.second
-  ))
-
-  if (
-    validationDate.getUTCFullYear() !== wallClock.year
-    || validationDate.getUTCMonth() + 1 !== wallClock.month
-    || validationDate.getUTCDate() !== wallClock.day
-    || validationDate.getUTCHours() !== wallClock.hour
-    || validationDate.getUTCMinutes() !== wallClock.minute
-    || validationDate.getUTCSeconds() !== wallClock.second
-  ) return null
-
-  return wallClock
-}
-
-const getSessionReminderWallClock = (instant: Date, timezone: string): SessionReminderWallClock => {
-  let formatter = sessionReminderWallClockFormatters.get(timezone)
-
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23'
-    })
-    sessionReminderWallClockFormatters.set(timezone, formatter)
-  }
-  const values = Object.fromEntries(formatter.formatToParts(instant).map(part => [part.type, part.value]))
-  return {
-    year: Number(values.year),
-    month: Number(values.month),
-    day: Number(values.day),
-    hour: Number(values.hour),
-    minute: Number(values.minute),
-    second: Number(values.second)
-  }
-}
-
-const wallClocksMatch = (left: SessionReminderWallClock, right: SessionReminderWallClock) => (
-  left.year === right.year
-  && left.month === right.month
-  && left.day === right.day
-  && left.hour === right.hour
-  && left.minute === right.minute
-  && left.second === right.second
-)
-
-// Convert a timezone-less 4escape timestamp into a real instant in APP_TIMEZONE.
-// Ambiguous autumn timestamps use their first occurrence; impossible spring timestamps are rejected.
-export const parseSessionReminderInstant = (value: string, timezone: string) => {
-  const wallClock = parseSessionReminderWallClock(value)
-
-  if (!wallClock) return null
-
-  const wallClockAsUtc = Date.UTC(
-    wallClock.year,
-    wallClock.month - 1,
-    wallClock.day,
-    wallClock.hour,
-    wallClock.minute,
-    wallClock.second
-  )
-  const possibleOffsets = new Set<number>()
-
-  // Sampling both sides of the civil time captures every offset around DST transitions.
-  for (let deltaHours = -36; deltaHours <= 36; deltaHours += 3) {
-    const sampleTimestamp = wallClockAsUtc + deltaHours * 60 * 60 * 1000
-    const sample = new Date(sampleTimestamp)
-    const sampleWallClock = getSessionReminderWallClock(sample, timezone)
-    const sampleWallClockAsUtc = Date.UTC(
-      sampleWallClock.year,
-      sampleWallClock.month - 1,
-      sampleWallClock.day,
-      sampleWallClock.hour,
-      sampleWallClock.minute,
-      sampleWallClock.second
-    )
-    possibleOffsets.add(sampleWallClockAsUtc - Math.floor(sampleTimestamp / 1000) * 1000)
-  }
-
-  const matches = [...possibleOffsets]
-    .map(offset => new Date(wallClockAsUtc - offset))
-    .filter(candidate => wallClocksMatch(getSessionReminderWallClock(candidate, timezone), wallClock))
-    .sort((left, right) => left.getTime() - right.getTime())
-
-  return matches[0] ?? null
-}
+export const parseSessionReminderInstant = parseZonedLocalDateTime
 
 // Pick only the first assigned session of each fixed 06:00-to-06:00 operational day.
 export const getFirstSessionByOperationalDay = (items: PlanningItem[]) => {

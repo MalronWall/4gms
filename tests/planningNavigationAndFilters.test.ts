@@ -3,8 +3,11 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { buildBookingLauncher } from '../src/backend/routes/planning.js'
 import {
+  estimatePlanningServerNowAtReceipt,
   formatPlanningCronCadence,
   formatPlanningSyncCadence,
+  getAnchoredPlanningNow,
+  isPlanningSessionCurrent,
   isPlanningSessionPast,
   resolvePlanningFocusItem
 } from '../src/frontend/planningPresentation.js'
@@ -44,12 +47,48 @@ const cronSchedule = (cron: string): AdminOtherSyncSchedule => ({
 })
 
 describe('Planning navigation, focus and visibility', () => {
-  it('compares explicit end times against the APP_TIMEZONE wall clock at the exact boundary', () => {
-    expect(isPlanningSessionPast('2026-08-25 11:00:00', '2026-08-25 10:59:59')).toBe(false)
-    expect(isPlanningSessionPast('2026-08-25T11:00:00', '2026-08-25 11:00:00')).toBe(true)
-    expect(isPlanningSessionPast('2026-08-26 00:20:00', '2026-08-26 00:21:00')).toBe(true)
-    expect(isPlanningSessionPast(null, '2026-08-25 12:00:00')).toBe(false)
-    expect(isPlanningSessionPast('invalid', '2026-08-25 12:00:00')).toBe(false)
+  it('compares absolute end instants at the exact inclusive boundary', () => {
+    expect(isPlanningSessionPast('2026-08-25T09:00:00.000Z', '2026-08-25T08:59:59.000Z')).toBe(false)
+    expect(isPlanningSessionPast('2026-08-25T09:00:00.000Z', '2026-08-25T09:00:00.000Z')).toBe(false)
+    expect(isPlanningSessionPast('2026-08-25T09:00:00.000Z', '2026-08-25T09:00:01.000Z')).toBe(true)
+    expect(isPlanningSessionPast('2026-08-25T22:20:00.000Z', '2026-08-25T22:21:00.000Z')).toBe(true)
+    expect(isPlanningSessionPast(null, '2026-08-25T10:00:00.000Z')).toBe(false)
+    expect(isPlanningSessionPast('2026-08-25 11:00:00', '2026-08-25T10:00:00.000Z')).toBe(false)
+  })
+
+  it('marks a session current at both inclusive boundaries using absolute server instants', () => {
+    expect(isPlanningSessionCurrent('2026-08-25T08:00:00.000Z', '2026-08-25T09:00:00.000Z', '2026-08-25T07:59:59.000Z')).toBe(false)
+    expect(isPlanningSessionCurrent('2026-08-25T08:00:00.000Z', '2026-08-25T09:00:00.000Z', '2026-08-25T08:00:00.000Z')).toBe(true)
+    expect(isPlanningSessionCurrent('2026-08-25T08:00:00.000Z', '2026-08-25T09:00:00.000Z', '2026-08-25T09:00:00.000Z')).toBe(true)
+    expect(isPlanningSessionCurrent('2026-08-25T08:00:00.000Z', '2026-08-25T09:00:00.000Z', '2026-08-25T09:00:01.000Z')).toBe(false)
+    expect(isPlanningSessionCurrent('2026-08-25T21:30:00.000Z', '2026-08-25T22:30:00.000Z', '2026-08-25T22:00:00.000Z')).toBe(true)
+    expect(isPlanningSessionCurrent('2026-10-25T00:30:00.000Z', '2026-10-25T02:30:00.000Z', '2026-10-25T01:30:00.000Z')).toBe(true)
+    expect(isPlanningSessionCurrent('2026-08-25T08:00:00.000Z', null, '2026-08-25T08:30:00.000Z')).toBe(false)
+    expect(isPlanningSessionCurrent('invalid', '2026-08-25T09:00:00.000Z', '2026-08-25T08:30:00.000Z')).toBe(false)
+    expect(isPlanningSessionCurrent('2026-08-25 10:00:00', '2026-08-25T09:00:00.000Z', '2026-08-25T08:30:00.000Z')).toBe(false)
+  })
+
+  it('keeps the authoritative server clock moving when schedule refreshes are delayed or offline', () => {
+    const serverInstant = '2026-08-25T08:00:00.000Z'
+    expect(getAnchoredPlanningNow(serverInstant, 1_000, 61_000)).toBe(Date.parse(serverInstant) + 60_000)
+    expect(getAnchoredPlanningNow('invalid', 1_000, 61_000)).toBeNull()
+    expect(getAnchoredPlanningNow(serverInstant, Number.NaN, 61_000)).toBeNull()
+  })
+
+  it('compensates response latency without counting backend processing as network transit', () => {
+    expect(estimatePlanningServerNowAtReceipt(
+      '2026-08-25T08:00:00.100Z',
+      '2026-08-25T08:00:00.300Z',
+      1_000,
+      1_600
+    )).toBe(Date.parse('2026-08-25T08:00:00.500Z'))
+    expect(estimatePlanningServerNowAtReceipt('invalid', '2026-08-25T08:00:00.300Z', 1_000, 1_600)).toBeNull()
+    expect(estimatePlanningServerNowAtReceipt(
+      '2026-08-25T08:00:00.300Z',
+      '2026-08-25T08:00:00.100Z',
+      1_000,
+      1_600
+    )).toBeNull()
   })
 
   it('falls back from a stale cache key to the stable booking id', () => {
@@ -157,7 +196,8 @@ describe('Planning navigation, focus and visibility', () => {
     expect(planning).toContain("initialSearchParams.get('focusRoomId')")
     expect(planning).toContain('resolvePlanningFocusItem')
     expect(planning).toContain('createNotificationFocusTombstone')
-    expect(planning).toContain('<div class="timeline-content" :data-planning-cache-key="item.cacheKey">')
+    expect(planning).toContain('class="timeline-content"')
+    expect(planning).toContain(':data-planning-cache-key="item.cacheKey"')
     expect(planning).not.toContain('class="timeline-item" :data-planning-cache-key')
     expect(serviceWorker).toContain('if (navigated)')
     expect(serviceWorker).toContain('const opened = await self.clients.openWindow(targetUrl)')
@@ -168,12 +208,39 @@ describe('Planning navigation, focus and visibility', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
 
     expect(planning).toContain('Cacher passées')
-    expect(planning).toContain('!hidePast.value || !isPlanningSessionPast(item.end, currentLocalTimestamp.value)')
+    expect(planning).toContain('!hidePast.value || !isPlanningSessionPast(item.endInstant, currentInstant.value)')
     expect(planning).toContain('item.cacheKey === temporarilyVisibleFocusCacheKey.value')
     expect(planning).not.toContain('hidePast.value = false')
     expect(planning).not.toContain('reservedOnly.value = false')
-    expect(planning).toContain('currentLocalTimestamp.value = entry.currentLocalTimestamp')
+    expect(planning).toContain('calibratePlanningClock(entry.clockServerTime ?? entry.currentInstant, entry.clockReceivedAt ?? Date.now())')
+    expect(planning).toContain('estimatePlanningServerNowAtReceipt(')
+    expect(planning).toContain('window.setInterval(refreshPlanningClock, 1_000)')
     expect(planning).toContain('hidePast: hidePast.value')
+  })
+
+  it('outlines only the live session target in cards, table and timeline layouts', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(planning).toContain('isPlanningSessionCurrent(item.startInstant, item.endInstant, currentInstant.value)')
+    expect(planning.match(/'planning-current-session': isPlanningItemCurrent\(item\)/g)).toHaveLength(4)
+    expect(planning).toContain('!item.isNotificationTombstone')
+    expect(planning).toContain('planning-comment-row planning-current-session-comment')
+    expect(styles).toContain('.schedule-card.planning-current-session')
+    expect(styles).toContain('.timeline-content.planning-current-session')
+    expect(styles).toContain('.planning-table tr.planning-current-session > td')
+    expect(styles).toContain('.planning-table tr.planning-current-session.planning-current-session-comment > td:only-child')
+    expect(styles).toContain('var(--primary)')
+  })
+
+  it('receives APP_TIMEZONE boundaries and an authoritative clock from the backend', () => {
+    const route = read('src/backend/routes/planning.ts')
+
+    expect(route).toContain('startInstant: getPlanningInstant(item.start, timezone)')
+    expect(route).toContain('endInstant: getPlanningInstant(item.end, timezone)')
+    expect(route).toContain('currentInstant: responseSentAt.toISOString()')
+    expect(route).toContain('requestReceivedInstant: requestReceivedAt.toISOString()')
+    expect(route).toContain('responseSentInstant: responseSentAt.toISOString()')
   })
 })
 

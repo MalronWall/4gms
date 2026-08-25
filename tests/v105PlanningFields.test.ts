@@ -26,7 +26,7 @@ describe('v1.0.5 planning booking metadata', () => {
     expect(planning).toContain("if (visibleFieldSet.value.has('comments')) trailingFields.push('comments')")
     expect(planning).toContain("field !== 'icons' || item.iconUrls?.length")
     expect(planning).toContain("visibleFieldSet.has('comments') && item.observations")
-    expect(planning).toContain('class=\"planning-comment-row\"')
+    expect(planning).toContain('class=\"planning-comment-row')
     expect(planning).toContain('class=\"planning-comment-line timeline-comment-line\"')
     expect(styles).toContain('.planning-comment-field')
     expect(styles).toContain('grid-column: 1 / -1')

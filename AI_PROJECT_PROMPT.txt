@@ -148,8 +148,9 @@ Filtres actuels :
 - si un jour possède au moins une réservation, conserver son résumé de journée et masquer seulement les sessions non réservées ;
 - si un jour ne possède aucune réservation, masquer complètement son `.planning-day-details` ;
 - le compteur du résumé reste calculé sur le planning complet.
-- « Cacher passées » est également un bouton On/Off mémorisé ; actif = masquer une session dès que son heure de fin est atteinte dans `APP_TIMEZONE`, sans masquer une session dont la fin est absente ou invalide ;
+- « Cacher passées » est également un bouton On/Off mémorisé ; actif = masquer une session dès que son heure de fin est dépassée dans `APP_TIMEZONE`, sans masquer une session dont la fin est absente ou invalide ;
 - un focus demandé depuis une notification doit rendre temporairement sa session visible même si l'un de ces filtres la masque, sans écraser la préférence persistée.
+- dans Cartes, Tableau et Timeline, entourer en permanence la session en cours avec la couleur principale choisie par l'utilisateur ; une session est en cours lorsque l'heure `APP_TIMEZONE` est supérieure ou égale à son début et inférieure ou égale à sa fin, bornes incluses, et une cible transitoire de notification ne doit jamais recevoir ce style ; le backend fournit les bornes sous forme d'instants absolus et le frontend fait progresser chaque seconde une horloge ancrée sur l'instant serveur, même entre deux actualisations ou hors ligne, afin de rester correct aux changements d'heure.
 
 Ordre général des contrôles du planning :
 - liste des établissements/plannings associés en premier ;

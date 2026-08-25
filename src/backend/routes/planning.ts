@@ -30,6 +30,7 @@ import { getCurrentPlanningDayKeys, getPlanningWindow } from '../services/planni
 import { getOtherSyncInterval, getOtherSyncSchedule } from '../services/maintenanceSettings.js'
 import { getLatestPlanningSyncAt } from '../services/planningSyncService.js'
 import { realtimeService } from '../services/realtimeService.js'
+import { parseZonedLocalDateTime } from '../services/zonedDateTime.js'
 
 interface LocationIdParams {
   id: string
@@ -105,6 +106,11 @@ const getLocalTimestamp = (now: Date, timezone: string) => {
   const values = Object.fromEntries(formatter.formatToParts(now).map(part => [part.type, part.value]))
   return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`
 }
+
+// Send absolute boundaries alongside 4escape wall-clock values so browsers never reinterpret APP_TIMEZONE.
+const getPlanningInstant = (value: string | null, timezone: string) => value
+  ? parseZonedLocalDateTime(value, timezone)?.toISOString() ?? null
+  : null
 
 // Build a short-lived launcher that authenticates the user's browser directly on 4escape and opens the correct planning day.
 export const buildBookingLauncher = (input: {
@@ -357,6 +363,7 @@ export const registerPlanningRoutes = (
   })
 
   app.get<{ Params: LocationIdParams }>('/api/planning/locations/:id/schedule', async (request, reply) => {
+    const requestReceivedAt = new Date()
     const user = requireUser(database, request, reply)
 
     if (!user) {
@@ -393,8 +400,14 @@ export const registerPlanningRoutes = (
       const items = listPlanningCache(database, locationId)
         .filter(item => item.start.slice(0, 10) >= operationalStartDate)
         .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
+        .map(item => ({
+          ...item,
+          startInstant: getPlanningInstant(item.start, timezone),
+          endInstant: getPlanningInstant(item.end, timezone)
+        }))
       const cachedRangeStart = location.planningRangeStart || fallbackRange.start
       const visibleRangeStart = cachedRangeStart > fallbackRange.start ? cachedRangeStart : fallbackRange.start
+      const responseSentAt = new Date()
 
       return {
         range: {
@@ -403,6 +416,11 @@ export const registerPlanningRoutes = (
         },
         currentDayKeys: getCurrentPlanningDayKeys(now, timezone),
         currentLocalTimestamp: getLocalTimestamp(now, timezone),
+        currentInstant: responseSentAt.toISOString(),
+        clock: {
+          requestReceivedInstant: requestReceivedAt.toISOString(),
+          responseSentInstant: responseSentAt.toISOString()
+        },
         items,
         lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
         lastSyncError: location.lastPlanningSyncError

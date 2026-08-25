@@ -20,7 +20,7 @@ describe('planning reserved-only filter', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
 
     expect(planning).toContain('(!reservedOnly.value || item.isBooked)')
-    expect(planning).toContain('(!hidePast.value || !isPlanningSessionPast(item.end, currentLocalTimestamp.value))')
+    expect(planning).toContain('(!hidePast.value || !isPlanningSessionPast(item.endInstant, currentInstant.value))')
     expect(planning).toContain('.filter(group => group.visibleSchedule.length > 0)')
     expect(planning.match(/v-for="group in displayedGroupedItems"/g)).toHaveLength(3)
     expect(planning.match(/v-for="item in group.visibleSchedule"/g)).toHaveLength(3)

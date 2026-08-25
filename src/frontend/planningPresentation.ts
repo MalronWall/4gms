@@ -1,21 +1,76 @@
 import type { AdminOtherSyncSchedule, PlanningItem } from './types'
 
-// Normalize 4escape local date-times without applying the browser timezone.
-const normalizeLocalPlanningTimestamp = (value: string | null | undefined) => {
-  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/)
+type PlanningInstant = string | number | null | undefined
 
-  if (!match) {
-    return ''
-  }
-
-  return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6] || '00'}`
+// Accept only absolute ISO strings or numeric instants so the browser timezone cannot alter comparisons.
+const normalizePlanningInstant = (value: PlanningInstant) => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (!value || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
-// Hide a session only once its explicit end time has been reached in APP_TIMEZONE.
-export const isPlanningSessionPast = (end: string | null, currentLocalTimestamp: string) => {
-  const normalizedEnd = normalizeLocalPlanningTimestamp(end)
-  const normalizedCurrent = normalizeLocalPlanningTimestamp(currentLocalTimestamp)
-  return Boolean(normalizedEnd && normalizedCurrent && normalizedEnd <= normalizedCurrent)
+// Advance an authoritative server instant with elapsed browser time, including while API refreshes fail.
+export const getAnchoredPlanningNow = (
+  serverInstant: PlanningInstant,
+  receivedAt: number,
+  browserNow: number
+) => {
+  const serverTime = normalizePlanningInstant(serverInstant)
+
+  if (serverTime === null || !Number.isFinite(receivedAt) || !Number.isFinite(browserNow)) return null
+  return serverTime + browserNow - receivedAt
+}
+
+// Estimate the server instant at response receipt while excluding measured backend processing time.
+export const estimatePlanningServerNowAtReceipt = (
+  requestReceivedInstant: string,
+  responseSentInstant: string,
+  clientRequestStartedAt: number,
+  clientResponseReceivedAt: number
+) => {
+  const serverReceived = normalizePlanningInstant(requestReceivedInstant)
+  const serverSent = normalizePlanningInstant(responseSentInstant)
+
+  if (
+    serverReceived === null
+    || serverSent === null
+    || serverSent < serverReceived
+    || !Number.isFinite(clientRequestStartedAt)
+    || !Number.isFinite(clientResponseReceivedAt)
+    || clientResponseReceivedAt < clientRequestStartedAt
+  ) return null
+
+  const roundTrip = clientResponseReceivedAt - clientRequestStartedAt
+  const serverProcessing = serverSent - serverReceived
+  const estimatedResponseTransit = Math.max(0, roundTrip - serverProcessing) / 2
+  return serverSent + estimatedResponseTransit
+}
+
+// Hide a session only after its absolute end instant has passed.
+export const isPlanningSessionPast = (endInstant: PlanningInstant, currentInstant: PlanningInstant) => {
+  const normalizedEnd = normalizePlanningInstant(endInstant)
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
+  return normalizedEnd !== null && normalizedCurrent !== null && normalizedEnd < normalizedCurrent
+}
+
+// Highlight a session throughout its inclusive absolute start/end window.
+export const isPlanningSessionCurrent = (
+  startInstant: PlanningInstant,
+  endInstant: PlanningInstant,
+  currentInstant: PlanningInstant
+) => {
+  const normalizedStart = normalizePlanningInstant(startInstant)
+  const normalizedEnd = normalizePlanningInstant(endInstant)
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
+
+  return (
+    normalizedStart !== null
+    && normalizedEnd !== null
+    && normalizedCurrent !== null
+    && normalizedStart <= normalizedCurrent
+    && normalizedCurrent <= normalizedEnd
+  )
 }
 
 // Resolve a notification target after cache-key changes by falling back to the stable booking id.

@@ -129,6 +129,8 @@ export interface PlanningItem {
   cacheKey: string
   start: string
   end: string | null
+  startInstant?: string | null
+  endInstant?: string | null
   roomId: string | null
   roomName: string
   gmExternalIds: string[]

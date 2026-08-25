@@ -4769,6 +4769,46 @@ h3 {
   }
 }
 
+/* Keep the active session surrounded by the account's primary color in every planning layout. */
+.schedule-card.planning-current-session,
+.timeline-content.planning-current-session {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+/* Draw a continuous inset frame around table rows without relying on Safari's row outlines. */
+.planning-table tr.planning-current-session > td {
+  box-shadow: inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session > td:first-child {
+  box-shadow: inset 2px 0 0 var(--primary), inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session > td:last-child {
+  box-shadow: inset -2px 0 0 var(--primary), inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session > td:only-child {
+  box-shadow: inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary), inset 0 2px 0 var(--primary), inset 0 -2px 0 var(--primary);
+}
+
+/* A visible comment row is part of the same game, so frame both rows as one continuous block. */
+.planning-table tr.planning-current-session.planning-row-has-comment > td {
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session.planning-row-has-comment > td:first-child {
+  box-shadow: inset 2px 0 0 var(--primary), inset 0 2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session.planning-row-has-comment > td:last-child {
+  box-shadow: inset -2px 0 0 var(--primary), inset 0 2px 0 var(--primary);
+}
+
+.planning-table tr.planning-current-session.planning-current-session-comment > td:only-child {
+  box-shadow: inset 2px 0 0 var(--primary), inset -2px 0 0 var(--primary), inset 0 -2px 0 var(--primary);
+}
+
 @media (min-width: 680px) {
   .notification-help-row {
     grid-template-columns: minmax(0, 1fr) auto;
