@@ -48,15 +48,21 @@ afterEach(() => {
 })
 
 describe('administrator notification template previews', () => {
-  it('sends every unsaved notification template only to the requesting administrator', async () => {
+  it('sends every unsaved notification template to the selected registered account with device diagnostics', async () => {
     const config = createTestConfig()
     const database = createDatabase(config.dataDir)
     const admin = createAuthenticatedUser(database, 'preview-admin@example.com', true)
+    const recipient = createAuthenticatedUser(database, 'preview-recipient@example.com', false)
     const buildTemplatePayload = vi.fn(() => ({ title: 'Test', body: 'Aperçu', tag: 'preview' }))
-    const sendToUser = vi.fn().mockResolvedValue(1)
+    const sendToUserDetailed = vi.fn().mockResolvedValue({
+      registeredDevices: 1,
+      acceptedDevices: 1,
+      failedDevices: 0,
+      devices: [{ label: 'iPhone', status: 'accepted', statusCode: null, message: null }]
+    })
     const notificationService = {
       buildTemplatePayload,
-      sendToUser,
+      sendToUserDetailed,
       getPublicKey: () => 'test-public-key'
     } as unknown as NotificationService
     const app = await createApp(config, {
@@ -65,7 +71,7 @@ describe('administrator notification template previews', () => {
       logger: false,
       notificationService
     })
-    const kinds: NotificationTemplateKind[] = ['planningReservation', 'gmAlert', 'gmArrival', 'feedback']
+    const kinds: NotificationTemplateKind[] = ['planningReservation', 'sessionReminder', 'gmAlert', 'gmArrival', 'feedback']
 
     try {
       for (const kind of kinds) {
@@ -77,39 +83,50 @@ describe('administrator notification template previews', () => {
           method: 'POST',
           url: `/api/admin/settings/notifications/${kind}/test`,
           headers: { cookie: admin.cookie },
-          payload: { template }
+          payload: { template, recipientUserId: recipient.userId }
         })
 
         expect(response.statusCode, kind).toBe(200)
-        expect(response.json()).toEqual({ success: true, sent: 1 })
+        expect(response.json()).toMatchObject({
+          success: true,
+          outcome: 'accepted',
+          recipient: { id: recipient.userId, email: 'preview-recipient@example.com' },
+          delivery: { registeredDevices: 1, acceptedDevices: 1, failedDevices: 0 },
+          failureReasons: []
+        })
         expect(buildTemplatePayload).toHaveBeenLastCalledWith(
           kind,
           expect.any(Object),
           expect.objectContaining({ previewActions: true }),
           expect.objectContaining({ title: `Brouillon ${kind}` })
         )
-        expect(sendToUser).toHaveBeenLastCalledWith(
-          admin.userId,
+        expect(sendToUserDetailed).toHaveBeenLastCalledWith(
+          recipient.userId,
           expect.objectContaining({ title: 'Test' }),
           expect.objectContaining({ senderUserId: admin.userId })
         )
       }
 
-      expect(sendToUser).toHaveBeenCalledTimes(kinds.length)
+      expect(sendToUserDetailed).toHaveBeenCalledTimes(kinds.length)
     } finally {
       await app.close()
     }
   })
 
-  it('rejects non-admins, invalid drafts and missing active Push devices', async () => {
+  it('rejects unauthorized or invalid requests and reports missing Push devices honestly', async () => {
     const config = createTestConfig()
     const database = createDatabase(config.dataDir)
     const admin = createAuthenticatedUser(database, 'preview-admin-errors@example.com', true)
     const user = createAuthenticatedUser(database, 'preview-user@example.com', false)
-    const sendToUser = vi.fn().mockResolvedValue(0)
+    const sendToUserDetailed = vi.fn().mockResolvedValue({
+      registeredDevices: 0,
+      acceptedDevices: 0,
+      failedDevices: 0,
+      devices: []
+    })
     const notificationService = {
       buildTemplatePayload: vi.fn(() => ({ title: 'Test', body: 'Aperçu', tag: 'preview' })),
-      sendToUser,
+      sendToUserDetailed,
       getPublicKey: () => 'test-public-key'
     } as unknown as NotificationService
     const app = await createApp(config, {
@@ -148,7 +165,16 @@ describe('administrator notification template previews', () => {
         }
       })
       expect(invalid.statusCode).toBe(400)
-      expect(sendToUser).not.toHaveBeenCalled()
+      expect(sendToUserDetailed).not.toHaveBeenCalled()
+
+      const missingRecipient = await app.inject({
+        method: 'POST',
+        url: '/api/admin/settings/notifications/feedback/test',
+        headers: { cookie: admin.cookie },
+        payload: { template: DEFAULT_NOTIFICATION_TEMPLATES.feedback, recipientUserId: 999_999 }
+      })
+      expect(missingRecipient.statusCode).toBe(404)
+      expect(sendToUserDetailed).not.toHaveBeenCalled()
 
       const noDevice = await app.inject({
         method: 'POST',
@@ -156,8 +182,42 @@ describe('administrator notification template previews', () => {
         headers: { cookie: admin.cookie },
         payload: { template: DEFAULT_NOTIFICATION_TEMPLATES.feedback }
       })
-      expect(noDevice.statusCode).toBe(409)
-      expect(noDevice.json().message).toContain('Aucun appareil Push actif')
+      expect(noDevice.statusCode).toBe(200)
+      expect(noDevice.json()).toMatchObject({
+        success: false,
+        outcome: 'failed',
+        delivery: { registeredDevices: 0, acceptedDevices: 0, failedDevices: 0 }
+      })
+      expect(noDevice.json().failureReasons).toContain('Aucun appareil Push actif n’est enregistré pour ce compte.')
+      expect(sendToUserDetailed).toHaveBeenLastCalledWith(
+        admin.userId,
+        expect.any(Object),
+        expect.objectContaining({ senderUserId: admin.userId })
+      )
+
+      sendToUserDetailed.mockResolvedValueOnce({
+        registeredDevices: 2,
+        acceptedDevices: 1,
+        failedDevices: 1,
+        devices: [
+          { label: 'Pixel', status: 'accepted', statusCode: null, message: null },
+          { label: 'iPhone', status: 'expired', statusCode: 410, message: 'Abonnement expiré' }
+        ]
+      })
+      const partial = await app.inject({
+        method: 'POST',
+        url: '/api/admin/settings/notifications/feedback/test',
+        headers: { cookie: admin.cookie },
+        payload: { template: DEFAULT_NOTIFICATION_TEMPLATES.feedback, recipientUserId: user.userId }
+      })
+      expect(partial.statusCode).toBe(200)
+      expect(partial.json()).toMatchObject({
+        success: true,
+        outcome: 'partial',
+        recipient: { id: user.userId, email: 'preview-user@example.com' },
+        delivery: { registeredDevices: 2, acceptedDevices: 1, failedDevices: 1 },
+        failureReasons: ['iPhone : Abonnement expiré']
+      })
     } finally {
       await app.close()
     }

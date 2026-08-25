@@ -34,6 +34,7 @@ describe('user planning preferences', () => {
         fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments'],
         dayStartHour: 6,
         reservedOnly: false,
+        hidePast: false,
         locationOrder: []
       })
       expect(getUserPrimaryColor(database, userId)).toBe('red')
@@ -44,6 +45,8 @@ describe('user planning preferences', () => {
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: true,
         reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: false,
+        sessionReminderLeadMinutes: 120,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -52,7 +55,8 @@ describe('user planning preferences', () => {
         view: 'timeline',
         fields: ['status', 'phone', 'email', 'icons', 'comments'],
         dayStartHour: 0,
-        reservedOnly: true
+        reservedOnly: true,
+        hidePast: true
       })
       setUserNotificationPreference(database, userId, locationId, true)
       setUserPrimaryColor(database, userId, 'blue')
@@ -68,6 +72,7 @@ describe('user planning preferences', () => {
         fields: ['date', 'start', 'room', 'status', 'phone', 'email', 'icons', 'comments'],
         dayStartHour: 0,
         reservedOnly: true,
+        hidePast: true,
         locationOrder: [secondLocationId, locationId]
       })
       expect(getUserNotificationPreference(database, userId, locationId)).toEqual({
@@ -76,6 +81,8 @@ describe('user planning preferences', () => {
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: true,
         reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: false,
+        sessionReminderLeadMinutes: 120,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -87,6 +94,8 @@ describe('user planning preferences', () => {
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: false,
         reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 90,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
@@ -97,6 +106,8 @@ describe('user planning preferences', () => {
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: false,
         reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 90,
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
@@ -114,6 +125,8 @@ describe('user planning preferences', () => {
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: false,
         reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 90,
         alertsOnShiftEnabled: true,
         supportAlertEnabled: false,
         supportDays: []

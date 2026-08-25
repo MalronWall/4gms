@@ -345,7 +345,7 @@ const saveCompensation = async () => {
 
 // Return the personal 4escape launcher URL for the calendar date of one historical reservation.
 const getBookingUrl = (item: StatsItem) => selectedLocationId.value && item.bookingId
-  ? `/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}`
+  ? `/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}?returnTab=stats`
   : '#'
 
 // Prevent 4escape planning opening until personal credentials have explicitly been saved.
@@ -610,8 +610,6 @@ onUnmounted(() => {
                   class="stats-booking-row"
                   :href="getBookingUrl(session)"
                   :title="getBookingTitle()"
-                  target="_blank"
-                  rel="noopener noreferrer"
                   @click="handleBookingClick(session, $event)"
                 >
                   <span class="stats-session-label">
@@ -659,8 +657,6 @@ onUnmounted(() => {
                 :class="{ 'stats-booking-row-disabled': !session.bookingId }"
                 :href="session.bookingId ? getBookingUrl(session) : undefined"
                 :title="session.bookingId ? getBookingTitle() : undefined"
-                :target="session.bookingId ? '_blank' : undefined"
-                :rel="session.bookingId ? 'noopener noreferrer' : undefined"
                 @click="session.bookingId && handleBookingClick(session, $event)"
               >
                 <span class="stats-session-label">

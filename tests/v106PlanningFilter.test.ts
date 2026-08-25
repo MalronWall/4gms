@@ -19,7 +19,8 @@ describe('planning reserved-only filter', () => {
   it('hides unreserved sessions and entire days without reservations without changing day summary counts', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
 
-    expect(planning).toContain('visibleSchedule: reservedOnly.value ? group.schedule.filter(item => item.isBooked) : group.schedule')
+    expect(planning).toContain('(!reservedOnly.value || item.isBooked)')
+    expect(planning).toContain('(!hidePast.value || !isPlanningSessionPast(item.end, currentLocalTimestamp.value))')
     expect(planning).toContain('.filter(group => group.visibleSchedule.length > 0)')
     expect(planning.match(/v-for="group in displayedGroupedItems"/g)).toHaveLength(3)
     expect(planning.match(/v-for="item in group.visibleSchedule"/g)).toHaveLength(3)
@@ -30,8 +31,9 @@ describe('planning reserved-only filter', () => {
   it('keeps notification focus usable when the target is hidden by the reserved-only filter', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
 
-    expect(planning).toContain('if (reservedOnly.value && !item.isBooked)')
-    expect(planning).toContain('reservedOnly.value = false')
+    expect(planning).toContain('item.cacheKey === temporarilyVisibleFocusCacheKey.value')
+    expect(planning).toContain('temporarilyVisibleFocusCacheKey.value = item.cacheKey')
+    expect(planning).not.toContain('reservedOnly.value = false')
   })
 
   it('aligns timeline icons and removes the separator above table comments', () => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import * as cheerio from 'cheerio'
-import type { AvailabilityCatalogOption, AvailabilitySlot, GmMember, PlanningItem } from '../types.js'
+import type { AvailabilityCatalogOption, AvailabilitySlot, GmMember, PlanningItem, PlanningOrderComment } from '../types.js'
 import { APP_VERSION } from '../version.js'
 import { getFourEscapePlanningDate } from './fourEscapePlanningDate.js'
 
@@ -1197,6 +1197,221 @@ const extractBookingObservations = (event: UnknownRecord, isBooked: boolean, tim
   return formatBookingComments(entries)
 }
 
+const PLANNING_COMMENT_CONTENT_KEYS = ['content', 'comment', 'message', 'text', 'note', 'observation', 'observations', 'description', 'value']
+
+// Read the first useful textual value from scalar and historical object variants.
+const extractPlanningCommentContent = (value: unknown, depth = 0): string | null => {
+  if (depth > 6 || value === null || value === undefined) return null
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+
+    if (/^[\[{]/.test(trimmed)) {
+      try {
+        return extractPlanningCommentContent(JSON.parse(trimmed) as unknown, depth + 1)
+      } catch {
+        // Keep a non-JSON source as regular text.
+      }
+    }
+
+    return normalizeBookingCommentContent(trimmed) || null
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const content = extractPlanningCommentContent(item, depth + 1)
+      if (content) return content
+    }
+
+    return null
+  }
+
+  if (!isRecord(value)) return null
+
+  for (const key of PLANNING_COMMENT_CONTENT_KEYS) {
+    const content = extractPlanningCommentContent(value[key], depth + 1)
+    if (content) return content
+  }
+
+  return null
+}
+
+// Read the order object from the nested booking shape or its direct event fallback.
+const extractOrderRecord = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  return (booking ? getRecord(booking, 'order') : null) || getRecord(event, 'order')
+}
+
+// Read the stable order identifier needed by the separate 4escape comments endpoint.
+const extractOrderId = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  return extractExternalId(booking?.order) || extractExternalId(event.order)
+}
+
+// Extract the one Game Master observation embedded in the planning payload.
+const extractBookingObservation = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) return null
+
+  const booking = getRecord(event, 'booking')
+  const candidates = [
+    booking?.observation,
+    booking?.observations,
+    event.observation,
+    event.observations
+  ]
+
+  for (const candidate of candidates) {
+    const content = extractPlanningCommentContent(candidate)
+    if (content) return content
+  }
+
+  return null
+}
+
+// Extract the customer-facing public observation from booking.order.
+const extractClientObservation = (event: UnknownRecord, isBooked: boolean) => {
+  if (!isBooked) return null
+
+  const order = extractOrderRecord(event)
+  if (!order) return null
+
+  for (const key of ['public_observations', 'publicObservations', 'public_observation', 'publicObservation']) {
+    const content = extractPlanningCommentContent(order[key])
+    if (content) return content
+  }
+
+  return null
+}
+
+const FRENCH_MONTHS: Record<string, string> = {
+  janvier: '01',
+  fevrier: '02',
+  mars: '03',
+  avril: '04',
+  mai: '05',
+  juin: '06',
+  juillet: '07',
+  aout: '08',
+  septembre: '09',
+  octobre: '10',
+  novembre: '11',
+  decembre: '12'
+}
+
+// Convert French 4escape dates into a sortable local timestamp.
+const parseOrderCommentDate = (value: string) => {
+  const normalized = value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim()
+  const numeric = normalized.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](\d{2}|\d{4})\s+(?:[àa]\s*)?(\d{1,2}):(\d{2})\b/i)
+
+  if (numeric) {
+    const year = numeric[3]?.length === 2 ? `20${numeric[3]}` : numeric[3]
+    return `${year}-${numeric[2]?.padStart(2, '0')}-${numeric[1]?.padStart(2, '0')} ${numeric[4]?.padStart(2, '0')}:${numeric[5]}`
+  }
+
+  const french = normalized.match(/\b(\d{1,2})\s+([\p{L}.]+)\s+(\d{4})\s+[àa]\s+(\d{1,2}):(\d{2})\b/iu)
+  if (!french) return null
+
+  const monthKey = french[2]
+    ?.replace(/\./g, '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLocaleLowerCase('fr') || ''
+  const month = FRENCH_MONTHS[monthKey]
+  if (!month) return null
+
+  return `${french[3]}-${month}-${french[1]?.padStart(2, '0')} ${french[4]?.padStart(2, '0')}:${french[5]}`
+}
+
+// Parse the HTML fragment returned by the 4escape order comments listing endpoint.
+export const parseOrderCommentsTemplate = (html: string): PlanningOrderComment[] => {
+  const $ = cheerio.load(html)
+  const parsed: Array<PlanningOrderComment & { ordinal: number }> = []
+  let pending: { author: string; createdAt: string | null } | null = null
+
+  $('table tr').each((ordinal, element) => {
+    const row = $(element)
+    const rowText = row.text().replace(/\s+/g, ' ').trim()
+    const linkedAuthor = normalizeBookingCommentContent(row.find('a.fw-medium, a').first().text())
+    const avatarAuthor = normalizeBookingCommentContent(row.find('[name]').first().attr('name') || '')
+    const author = linkedAuthor || avatarAuthor
+    const createdAt = parseOrderCommentDate(rowText)
+    const isHeader = row.hasClass('bg-body-light') || Boolean(createdAt && row.find('a').length)
+    const bodyCell = row.find('td').last()
+    const bodyContent = !isHeader && bodyCell.length > 0
+      ? normalizeBookingCommentContent(bodyCell.html() || bodyCell.text())
+      : ''
+
+    if (author || createdAt) {
+      pending = {
+        author: author || pending?.author || 'Auteur inconnu',
+        createdAt: createdAt || pending?.createdAt || null
+      }
+    }
+
+    if (!bodyContent || !pending) return
+
+    parsed.push({
+      author: pending.author,
+      createdAt: pending.createdAt,
+      content: bodyContent,
+      ordinal
+    })
+    pending = null
+  })
+
+  const unique = new Map<string, PlanningOrderComment & { ordinal: number }>()
+
+  for (const comment of parsed) {
+    unique.set(`${comment.createdAt || ''}\u0000${comment.author}\u0000${comment.content}`, comment)
+  }
+
+  return [...unique.values()]
+    .sort((left, right) => {
+      if (left.createdAt && right.createdAt) return left.createdAt.localeCompare(right.createdAt) || left.ordinal - right.ordinal
+      if (left.createdAt) return -1
+      if (right.createdAt) return 1
+      return left.ordinal - right.ordinal
+    })
+    .map(({ ordinal: _ordinal, ...comment }) => comment)
+}
+
+// Shorten a 4escape author name without exposing more identity than requested in the planning.
+const formatOrderCommentAuthor = (value: string) => {
+  const parts = value.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  if (parts.length <= 1) return parts[0] || 'Auteur inconnu'
+
+  const initial = parts.at(-1)?.charAt(0).toLocaleUpperCase('fr') || ''
+  return `${parts[0]} ${initial}.`
+}
+
+// Render all three comment categories into the backward-compatible planning field.
+export const formatPlanningComments = (
+  bookingObservation: string | null | undefined,
+  clientObservation: string | null | undefined,
+  orderComments: PlanningOrderComment[] = []
+) => {
+  const lines: string[] = []
+
+  if (bookingObservation) lines.push(`Observation : ${bookingObservation}`)
+  if (clientObservation) lines.push(`Client : ${clientObservation}`)
+
+  if (orderComments.length > 0) {
+    lines.push(orderComments.length === 1
+      ? `💬 ${orderComments[0]?.content || ''}`
+      : `💬 ${orderComments.length} commentaires`)
+
+    for (const comment of orderComments) {
+      const match = comment.createdAt?.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
+      const date = match
+        ? `${match[3]}/${match[2]}/${match[1]?.slice(-2)} ${match[4]}:${match[5]}`
+        : '--/--/-- --:--'
+      lines.push(`- ${date} -> ${formatOrderCommentAuthor(comment.author)} : ${comment.content}`)
+    }
+  }
+
+  return lines.join('\n') || null
+}
+
 // Extract the player count from known 4escape event shapes.
 const extractPlayerCount = (event: UnknownRecord) => {
   const booking = getRecord(event, 'booking')
@@ -1515,7 +1730,15 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
   ...primary,
   phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
   customerEmail: primary.customerEmail || secondary.customerEmail || null,
-  observations: mergePlanningObservations(primary.observations, secondary.observations),
+  bookingObservation: primary.bookingObservation || secondary.bookingObservation || null,
+  clientObservation: primary.clientObservation || secondary.clientObservation || null,
+  orderId: primary.orderId || secondary.orderId || null,
+  orderComments: primary.orderComments ?? secondary.orderComments,
+  observations: formatPlanningComments(
+    primary.bookingObservation || secondary.bookingObservation,
+    primary.clientObservation || secondary.clientObservation,
+    primary.orderComments ?? secondary.orderComments ?? []
+  ),
   iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])]
 })
 
@@ -1528,6 +1751,9 @@ const getPlanningItemRichness = (item: PlanningItem) => (
   + (item.playerCount !== null && item.playerCount > 0 ? 5 : 0)
   + (item.phoneNumber ? 3 : 0)
   + (item.customerEmail ? 3 : 0)
+  + (item.bookingObservation ? 3 : 0)
+  + (item.clientObservation ? 3 : 0)
+  + (item.orderId ? 2 : 0)
   + (item.observations ? 3 : 0)
   + ((item.iconUrls?.length ?? 0) * 2)
   + item.gmExternalIds.length
@@ -1613,6 +1839,8 @@ export const normalizePlanningSnapshotItems = (
     const remainingDue = extractRemainingDue(rawEvent)
     const amountTotal = extractAmountTotal(rawEvent)
     const amountPaid = extractAmountPaid(amountTotal, remainingDue)
+    const bookingObservation = extractBookingObservation(rawEvent, isBooked)
+    const clientObservation = extractClientObservation(rawEvent, isBooked)
     const stableId = eventId || cacheKey
     const item: PlanningItem = {
       id: stableId,
@@ -1628,7 +1856,10 @@ export const normalizePlanningSnapshotItems = (
       customerName: extractCustomerName(rawEvent, isBooked),
       phoneNumber: extractPhoneNumber(rawEvent, isBooked),
       customerEmail: extractCustomerEmail(rawEvent, isBooked),
-      observations: extractBookingObservations(rawEvent, isBooked, timezone),
+      bookingObservation,
+      clientObservation,
+      orderId: isBooked ? extractOrderId(rawEvent) : null,
+      observations: formatPlanningComments(bookingObservation, clientObservation),
       paymentStatus: extractPaymentStatus(rawEvent, isBooked, remainingDue),
       remainingDue,
       amountPaid,
@@ -1804,13 +2035,17 @@ export const mergeNormalizedPlanningItems = (groups: PlanningItem[][]) => {
     const physicalKey = getPlanningPhysicalKey(item)
     const existing = physicalSessions.get(physicalKey)
 
-    if (
-      !existing
-      || item.isBooked && !existing.isBooked
-      || item.isBooked === existing.isBooked && getPlanningItemRichness(item) > getPlanningItemRichness(existing)
-    ) {
+    if (!existing) {
       physicalSessions.set(physicalKey, item)
+      continue
     }
+
+    const itemWins = item.isBooked && !existing.isBooked
+      || item.isBooked === existing.isBooked && getPlanningItemRichness(item) > getPlanningItemRichness(existing)
+    physicalSessions.set(
+      physicalKey,
+      mergePlanningItemMetadata(itemWins ? item : existing, itemWins ? existing : item)
+    )
   }
 
   return [...physicalSessions.values()].sort((a, b) => a.start.localeCompare(b.start))
@@ -2206,6 +2441,58 @@ export class FourEscapeClient {
     }
 
     return payload
+  }
+
+  // Fetch comments attached to one order with the already authenticated planning session.
+  async fetchOrderComments(orderId: string, refererDate: string): Promise<PlanningOrderComment[]> {
+    const normalizedOrderId = orderId.trim()
+
+    if (!normalizedOrderId || normalizedOrderId.length > 200) {
+      throw new Error('Identifiant de commande 4escape invalide')
+    }
+
+    const response = await this.request(`/admin/comments/listing/order/${encodeURIComponent(normalizedOrderId)}/template`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/javascript, */*; q=0.01',
+        'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        origin: this.baseUrl,
+        referer: `${this.baseUrl}/admin/planning?date=${encodeURIComponent(refererDate)}`,
+        'x-requested-with': 'XMLHttpRequest'
+      },
+      body: new URLSearchParams()
+    })
+
+    if (!response.ok) {
+      throw new Error(`Impossible de charger les commentaires 4escape (HTTP ${response.status})`)
+    }
+
+    const responseText = await response.text()
+
+    if (looksLikeLoginPage(responseText)) {
+      throw new Error('La session 4escape a expiré pendant le chargement des commentaires')
+    }
+
+    let payload: unknown
+
+    try {
+      payload = JSON.parse(responseText) as unknown
+    } catch {
+      throw new Error('4escape a renvoyé des commentaires dans un format inattendu')
+    }
+
+    if (!isRecord(payload) || payload.success !== true || typeof payload.templateLoaded !== 'string') {
+      throw new Error('4escape a refusé la récupération des commentaires')
+    }
+
+    const comments = parseOrderCommentsTemplate(payload.templateLoaded)
+    const visibleText = cheerio.load(payload.templateLoaded).text().replace(/\s+/g, ' ').trim()
+
+    if (comments.length === 0 && visibleText && !/aucun commentaire|pas de commentaire|no comments?/i.test(visibleText)) {
+      throw new Error('4escape a renvoyé des commentaires dans un format inattendu')
+    }
+
+    return comments
   }
 
   // Fetch the authenticated booking modal fragment for one cached booking.

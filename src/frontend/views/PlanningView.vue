@@ -12,6 +12,7 @@ import {
 } from '../planningDay'
 import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
+import { formatPlanningSyncCadence, isPlanningSessionPast, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
@@ -20,6 +21,12 @@ const props = defineProps<{ isAdmin: boolean }>()
 const initialSearchParams = new URLSearchParams(window.location.search)
 const requestedLocationId = Number.parseInt(initialSearchParams.get('locationId') || '', 10)
 const requestedFocusCacheKey = ref(initialSearchParams.get('focus') || '')
+const requestedFocusBookingId = ref(initialSearchParams.get('focusBookingId') || '')
+const requestedFocusStart = ref(initialSearchParams.get('focusStart') || '')
+const requestedFocusEnd = ref(initialSearchParams.get('focusEnd') || '')
+const requestedFocusRoomId = ref(initialSearchParams.get('focusRoomId') || '')
+const requestedFocusRoomName = ref(initialSearchParams.get('focusRoomName') || '')
+const temporarilyVisibleFocusCacheKey = ref('')
 
 const locations = ref<PlanningLocation[]>([])
 const selectedLocationId = ref<number | null>(null)
@@ -28,6 +35,7 @@ const changingIdentity = ref(false)
 const items = ref<PlanningItem[]>([])
 const range = ref<{ start: string; end: string } | null>(null)
 const currentDayKeys = ref<{ civil: string; operational: string } | null>(null)
+const currentLocalTimestamp = ref('')
 const lastSyncAt = ref<string | null>(null)
 const lastSyncError = ref<string | null>(null)
 const planningSyncSchedule = ref<AdminOtherSyncSchedule>({
@@ -52,6 +60,7 @@ const viewMode = ref<PlanningViewMode>('cards')
 const visibleFields = ref<PlanningField[]>([...DEFAULT_PLANNING_FIELDS])
 const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
+const hidePast = ref(false)
 const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
 const availabilityModalOpen = ref(false)
 const availabilityDate = ref(getSecondUpcomingMonday())
@@ -75,6 +84,7 @@ const affiliationMessage = ref('')
 interface PlanningMemoryEntry {
   range: { start: string; end: string }
   currentDayKeys: { civil: string; operational: string }
+  currentLocalTimestamp: string
   items: PlanningItem[]
   lastSyncAt: string | null
   lastSyncError: string | null
@@ -85,6 +95,7 @@ interface PlanningPreferencesChangedDetail {
   fields: PlanningField[]
   dayStartHour: 0 | 6
   reservedOnly: boolean
+  hidePast: boolean
 }
 
 const planningMemory = new Map<number, PlanningMemoryEntry>()
@@ -132,11 +143,17 @@ const groupedItems = computed(() => groupVisiblePlanningItems(
   range.value
 ))
 
-// Keep day summaries based on the full schedule while optionally hiding unreserved sessions from every planning layout.
+// Keep day summaries based on the full schedule while applying both quick filters to every layout.
 const displayedGroupedItems = computed(() => groupedItems.value
   .map(group => ({
     ...group,
-    visibleSchedule: reservedOnly.value ? group.schedule.filter(item => item.isBooked) : group.schedule
+    visibleSchedule: group.schedule.filter(item => (
+      item.cacheKey === temporarilyVisibleFocusCacheKey.value
+      || (
+        (!reservedOnly.value || item.isBooked)
+        && (!hidePast.value || !isPlanningSessionPast(item.end, currentLocalTimestamp.value))
+      )
+    ))
   }))
   .filter(group => group.visibleSchedule.length > 0))
 
@@ -189,7 +206,7 @@ const parseDateOnly = (value: string) => {
 
 // Keep every day collapsed except the current or next available operational day.
 const openDefaultPlanningDay = () => {
-  const groups = groupedItems.value
+  const groups = displayedGroupedItems.value
 
   if (groups.length === 0) {
     openDayKeys.value = new Set()
@@ -201,38 +218,107 @@ const openDefaultPlanningDay = () => {
   openDayKeys.value = new Set(target ? [target.date] : [])
 }
 
+// Move to the current or next visible day when active filters remove the previously open group.
+const ensureOpenPlanningDayIsVisible = () => {
+  const visibleDayKeys = new Set(displayedGroupedItems.value.map(group => group.date))
+  if (![...openDayKeys.value].some(day => visibleDayKeys.has(day))) openDefaultPlanningDay()
+}
+
 // Remove focus-only query parameters after the requested reservation has been located.
 const clearFocusQuery = () => {
   const url = new URL(window.location.href)
   url.searchParams.delete('locationId')
   url.searchParams.delete('focus')
+  url.searchParams.delete('focusBookingId')
+  url.searchParams.delete('focusStart')
+  url.searchParams.delete('focusEnd')
+  url.searchParams.delete('focusRoomId')
+  url.searchParams.delete('focusRoomName')
   window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
+// Render a short-lived target when a cancellation or reassignment removed the original row entirely.
+const createNotificationFocusTombstone = (start: string): PlanningItem => ({
+  id: `notification-focus:${requestedFocusBookingId.value || requestedFocusCacheKey.value || start}`,
+  cacheKey: `notification-focus:${requestedFocusBookingId.value || requestedFocusCacheKey.value || start}`,
+  start,
+  end: requestedFocusEnd.value || null,
+  roomId: requestedFocusRoomId.value || null,
+  roomName: requestedFocusRoomName.value || 'Créneau retiré',
+  gmExternalIds: selectedGmId.value ? [selectedGmId.value] : [],
+  isBooked: false,
+  playerCount: null,
+  teamCount: null,
+  customerName: null,
+  paymentStatus: 'not_applicable',
+  remainingDue: null,
+  amountPaid: null,
+  amountTotal: null,
+  bookingId: null,
+  bookingReference: null,
+  bookingSource: null,
+  isNotificationTombstone: true
+})
+
 // Open only the requested reservation day, center the row/card and blink it three times with the active theme color.
 const focusRequestedReservation = async () => {
-  const cacheKey = requestedFocusCacheKey.value
+  const requestedCacheKey = requestedFocusCacheKey.value
+  const requestedBookingId = requestedFocusBookingId.value
+  const requestedStart = requestedFocusStart.value
 
-  if (!cacheKey) {
+  if (!requestedCacheKey && !requestedBookingId && !requestedStart) {
     return
   }
 
-  const item = items.value.find(candidate => candidate.cacheKey === cacheKey)
+  let item = resolvePlanningFocusItem(
+    items.value,
+    requestedCacheKey,
+    requestedBookingId,
+    requestedStart,
+    requestedFocusRoomId.value,
+    requestedFocusRoomName.value
+  )
+
+  if (!item && requestedStart) {
+    const tombstone = createNotificationFocusTombstone(requestedStart)
+    items.value = [...items.value, tombstone]
+    item = tombstone
+  }
 
   if (!item) {
+    if (requestedStart) {
+      const requestedDayKey = getPlanningDayKey(requestedStart)
+      if (groupedItems.value.some(group => group.date === requestedDayKey)) {
+        openDayKeys.value = new Set([requestedDayKey])
+      }
+    }
+
+    requestedFocusCacheKey.value = ''
+    requestedFocusBookingId.value = ''
+    requestedFocusStart.value = ''
+    requestedFocusEnd.value = ''
+    requestedFocusRoomId.value = ''
+    requestedFocusRoomName.value = ''
+    clearFocusQuery()
     return
   }
 
-  if (reservedOnly.value && !item.isBooked) {
-    reservedOnly.value = false
-  }
-
+  temporarilyVisibleFocusCacheKey.value = item.cacheKey
   openDayKeys.value = new Set([getPlanningDayKey(item.start)])
   await nextTick()
   const elements = [...document.querySelectorAll<HTMLElement>('[data-planning-cache-key]')]
-  const element = elements.find(candidate => candidate.dataset.planningCacheKey === cacheKey)
+  const element = elements.find(candidate => candidate.dataset.planningCacheKey === item.cacheKey)
 
   if (!element) {
+    if (item.isNotificationTombstone) items.value = items.value.filter(candidate => candidate.cacheKey !== item.cacheKey)
+    temporarilyVisibleFocusCacheKey.value = ''
+    requestedFocusCacheKey.value = ''
+    requestedFocusBookingId.value = ''
+    requestedFocusStart.value = ''
+    requestedFocusEnd.value = ''
+    requestedFocusRoomId.value = ''
+    requestedFocusRoomName.value = ''
+    clearFocusQuery()
     return
   }
 
@@ -240,8 +326,21 @@ const focusRequestedReservation = async () => {
   void element.offsetWidth
   element.classList.add('planning-focus-highlight')
   element.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-  window.setTimeout(() => element.classList.remove('planning-focus-highlight'), 2600)
+  window.setTimeout(() => {
+    element.classList.remove('planning-focus-highlight')
+    if (temporarilyVisibleFocusCacheKey.value === item.cacheKey) {
+      temporarilyVisibleFocusCacheKey.value = ''
+    }
+    if (item.isNotificationTombstone) {
+      items.value = items.value.filter(candidate => candidate.cacheKey !== item.cacheKey)
+    }
+  }, 2600)
   requestedFocusCacheKey.value = ''
+  requestedFocusBookingId.value = ''
+  requestedFocusStart.value = ''
+  requestedFocusEnd.value = ''
+  requestedFocusRoomId.value = ''
+  requestedFocusRoomName.value = ''
   clearFocusQuery()
 }
 
@@ -276,6 +375,7 @@ const loadInitialData = async () => {
     visibleFields.value = [...settingsResponse.planning.fields]
     dayStartHour.value = settingsResponse.planning.dayStartHour
     reservedOnly.value = settingsResponse.planning.reservedOnly
+    hidePast.value = settingsResponse.planning.hidePast
 
     if (viewMode.value !== savedView) {
       await changeView(viewMode.value)
@@ -360,6 +460,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
     items.value = []
     range.value = null
     currentDayKeys.value = null
+    currentLocalTimestamp.value = ''
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
     openDayKeys.value = new Set()
@@ -372,6 +473,7 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
     items.value = []
     range.value = null
     currentDayKeys.value = null
+    currentLocalTimestamp.value = ''
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -487,11 +589,12 @@ const saveProfile = async () => {
 const applyPlanningMemory = (entry: PlanningMemoryEntry, resetOpenDay = false) => {
   const previousCurrentDayKey = currentPlanningDayKey.value
   currentDayKeys.value = entry.currentDayKeys
+  currentLocalTimestamp.value = entry.currentLocalTimestamp
   items.value = entry.items
   range.value = entry.range
   lastSyncAt.value = entry.lastSyncAt
   lastSyncError.value = entry.lastSyncError
-  const visibleDayKeys = new Set(groupedItems.value.map(group => group.date))
+  const visibleDayKeys = new Set(displayedGroupedItems.value.map(group => group.date))
   const hasOpenVisibleDay = [...openDayKeys.value].some(day => visibleDayKeys.has(day))
 
   if (
@@ -521,6 +624,7 @@ const loadPlanningCache = async () => {
     items.value = []
     range.value = null
     currentDayKeys.value = null
+    currentLocalTimestamp.value = ''
     lastSyncAt.value = location.lastSyncAt
     lastSyncError.value = location.lastSyncError
   }
@@ -571,15 +675,35 @@ const refreshPlanning = async () => {
   }
 }
 
+// Share quick Planning choices with the always-mounted Settings view before persisting them.
+const broadcastPlanningPreferences = () => {
+  window.dispatchEvent(new CustomEvent('4gms-planning-preferences-changed', {
+    detail: {
+      view: viewMode.value,
+      fields: [...visibleFields.value],
+      dayStartHour: dayStartHour.value,
+      reservedOnly: reservedOnly.value,
+      hidePast: hidePast.value
+    }
+  }))
+}
+
 // Persist a quick view change while preserving all other planning preferences.
 const changeView = async (mode: PlanningViewMode) => {
   const responsiveMode = getResponsivePlanningView(mode, window.innerWidth)
   viewMode.value = responsiveMode
+  broadcastPlanningPreferences()
 
   try {
     await apiRequest('/api/settings/planning', {
       method: 'PUT',
-      body: JSON.stringify({ view: responsiveMode, fields: visibleFields.value, dayStartHour: dayStartHour.value, reservedOnly: reservedOnly.value })
+      body: JSON.stringify({
+        view: responsiveMode,
+        fields: visibleFields.value,
+        dayStartHour: dayStartHour.value,
+        reservedOnly: reservedOnly.value,
+        hidePast: hidePast.value
+      })
     })
   } catch {
     // Keep the local choice responsive even if persistence temporarily fails.
@@ -589,6 +713,9 @@ const changeView = async (mode: PlanningViewMode) => {
 // Persist the reserved-only filter with the same planning preference record as the selected view.
 const toggleReservedOnly = async () => {
   reservedOnly.value = !reservedOnly.value
+  await nextTick()
+  ensureOpenPlanningDayIsVisible()
+  broadcastPlanningPreferences()
 
   try {
     await apiRequest('/api/settings/planning', {
@@ -597,11 +724,35 @@ const toggleReservedOnly = async () => {
         view: viewMode.value,
         fields: visibleFields.value,
         dayStartHour: dayStartHour.value,
-        reservedOnly: reservedOnly.value
+        reservedOnly: reservedOnly.value,
+        hidePast: hidePast.value
       })
     })
   } catch {
     // Keep the filter responsive; the next settings reload restores the last persisted value if saving failed.
+  }
+}
+
+// Persist the ended-session filter alongside the other Planning display preferences.
+const toggleHidePast = async () => {
+  hidePast.value = !hidePast.value
+  await nextTick()
+  ensureOpenPlanningDayIsVisible()
+  broadcastPlanningPreferences()
+
+  try {
+    await apiRequest('/api/settings/planning', {
+      method: 'PUT',
+      body: JSON.stringify({
+        view: viewMode.value,
+        fields: visibleFields.value,
+        dayStartHour: dayStartHour.value,
+        reservedOnly: reservedOnly.value,
+        hidePast: hidePast.value
+      })
+    })
+  } catch {
+    // Keep the filter responsive; a future settings reload restores the last persisted value.
   }
 }
 
@@ -1048,43 +1199,20 @@ const formatRange = () => {
   return `${formatter.format(start)} → ${formatter.format(end)}`
 }
 
-// Format the automatic Planning schedule without exposing CRON syntax to regular users.
-const formatPlanningSyncCadence = () => {
-  const schedule = planningSyncSchedule.value
-
-  if (schedule.unit === 'minutes') return `MAJ toutes les ${schedule.every} min`
-  if (schedule.unit === 'hours') return `MAJ toutes les ${schedule.every} h`
-  if (schedule.unit === 'days') return `MAJ tous les ${schedule.every} jour(s) à ${schedule.time}`
-
-  if (schedule.unit === 'weeks') {
-    const weekdays: Record<AdminOtherSyncSchedule['weekday'], string> = {
-      mon: 'lundi',
-      tue: 'mardi',
-      wed: 'mercredi',
-      thu: 'jeudi',
-      fri: 'vendredi',
-      sat: 'samedi',
-      sun: 'dimanche'
-    }
-    return `MAJ toutes les ${schedule.every} semaine(s) le ${weekdays[schedule.weekday]} à ${schedule.time}`
-  }
-
-  if (schedule.unit === 'months') return `MAJ tous les ${schedule.every} mois le ${schedule.dayOfMonth} à ${schedule.time}`
-  return 'MAJ automatique personnalisée'
-}
-
 // Format the latest successful synchronization in local browser time.
 const formatLastSyncDetails = () => {
   if (!lastSyncAt.value) {
     return 'Jamais synchronisé'
   }
 
-  return `${new Intl.DateTimeFormat('fr-FR', {
+  const date = new Intl.DateTimeFormat('fr-FR', {
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
     minute: '2-digit'
-  }).format(new Date(lastSyncAt.value))} (${formatPlanningSyncCadence()})`
+  }).format(new Date(lastSyncAt.value))
+  const cadence = formatPlanningSyncCadence(planningSyncSchedule.value)
+  return `${date}${cadence ? ` (${cadence})` : ''}`
 }
 
 // Format the latest successful synchronization for the planning toolbar.
@@ -1099,6 +1227,10 @@ const isAnonymousReservation = (item: PlanningItem) => item.isBooked && (
 
 // Return the user-facing reservation status requested for planning and push notifications.
 const formatReservationStatus = (item: PlanningItem) => {
+  if (item.isNotificationTombstone) {
+    return 'Créneau retiré'
+  }
+
   if (!item.isBooked) {
     return 'Non réservé'
   }
@@ -1184,10 +1316,10 @@ const getBookingUrl = (item: PlanningItem) => {
   }
 
   if (item.bookingId) {
-    return `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}`
+    return `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}?returnTab=planning`
   }
 
-  return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}`
+  return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}?returnTab=planning`
 }
 
 // Explain or launch one personal 4escape planning action without ever exposing admin credentials.
@@ -1210,8 +1342,9 @@ const getBookingTitle = () => selectedLocation.value?.hasStoredCredentials
 
 // Summarize booked slots against every assigned slot for one planning day.
 const formatReservedCount = (schedule: PlanningItem[]) => {
-  const booked = schedule.filter(item => item.isBooked).length
-  return `${booked}/${schedule.length} créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}`
+  const persistedSchedule = schedule.filter(item => !item.isNotificationTombstone)
+  const booked = persistedSchedule.filter(item => item.isBooked).length
+  return `${booked}/${persistedSchedule.length} créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}`
 }
 
 // Return a readable value for any configurable planning field.
@@ -1295,6 +1428,8 @@ const handlePlanningPreferencesChanged = (event: Event) => {
   visibleFields.value = [...detail.fields]
   dayStartHour.value = detail.dayStartHour
   reservedOnly.value = detail.reservedOnly
+  hidePast.value = detail.hidePast
+  void nextTick().then(ensureOpenPlanningDayIsVisible)
 
   if (responsiveView !== detail.view) {
     void changeView(responsiveView)
@@ -1393,6 +1528,7 @@ const handleUserContextChanged = async () => {
   items.value = []
   range.value = null
   currentDayKeys.value = null
+  currentLocalTimestamp.value = ''
   lastSyncAt.value = null
   lastSyncError.value = null
   bookingAccessMessage.value = ''
@@ -1636,6 +1772,16 @@ onUnmounted(() => {
                 <span class="planning-filter-indicator" aria-hidden="true"></span>
                 Parties réservées
               </button>
+              <button
+                type="button"
+                class="planning-filter-toggle"
+                :class="{ active: hidePast }"
+                :aria-pressed="hidePast"
+                @click="toggleHidePast"
+              >
+                <span class="planning-filter-indicator" aria-hidden="true"></span>
+                Cacher passées
+              </button>
             </div>
           </div>
 
@@ -1692,12 +1838,12 @@ onUnmounted(() => {
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
+                    <span v-if="item.isNotificationTombstone">{{ item.roomName }}</span>
                     <a
+                      v-else
                       class="booking-link"
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"
-                      target="_blank"
-                      rel="noopener noreferrer"
                       @click="handleBookingClick(item, $event)"
                     >{{ item.roomName }}</a>
                   </div>
@@ -1764,14 +1910,13 @@ onUnmounted(() => {
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                       <td v-for="field in tableFields" :key="field">
                         <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                        <span v-else-if="field === 'room' && item.isNotificationTombstone">{{ getFieldValue(item, field) }}</span>
                         <a
                           v-else-if="field === 'room'"
                           class="booking-link"
                           :href="getBookingUrl(item)"
                           :title="getBookingTitle()"
-                          target="_blank"
                           @click="handleBookingClick(item, $event)"
-                          rel="noopener noreferrer"
                         >{{ getFieldValue(item, field) }}</a>
                         <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
                         <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
@@ -1810,18 +1955,17 @@ onUnmounted(() => {
             </summary>
 
             <div class="timeline-track planning-day-content">
-              <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="timeline-item" :data-planning-cache-key="item.cacheKey">
+              <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="timeline-item">
                 <div class="timeline-marker"></div>
                 <div class="timeline-time">{{ formatTime(item.start) }}</div>
-                <div class="timeline-content">
+                <div class="timeline-content" :data-planning-cache-key="item.cacheKey">
                   <div class="timeline-main">
+                    <strong v-if="visibleFieldSet.has('room') && item.isNotificationTombstone">{{ item.roomName }}</strong>
                     <a
-                      v-if="visibleFieldSet.has('room')"
+                      v-else-if="visibleFieldSet.has('room')"
                       class="booking-link"
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"
-                      target="_blank"
-                      rel="noopener noreferrer"
                       @click="handleBookingClick(item, $event)"
                     ><strong>{{ item.roomName }}</strong></a>
                     <strong v-else>{{ visibleFieldSet.has('room') ? item.roomName : formatReservationStatus(item) }}</strong>

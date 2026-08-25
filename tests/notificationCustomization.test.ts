@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createDatabase } from '../src/backend/lib/database.js'
 import { LogService } from '../src/backend/services/logService.js'
 import { NotificationService } from '../src/backend/services/notificationService.js'
@@ -55,6 +55,9 @@ describe('administrator notification customization', () => {
         }
       })
 
+      expect(saved.planningReservation.actions).toEqual([{ label: 'Ouvrir réservation', target: 'booking' }])
+      expect(saved.gmArrival.actions).toEqual([])
+      expect(saved.sessionReminder).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.sessionReminder)
       expect(getNotificationTemplates(database)).toEqual(saved)
       expect(renderNotificationText('{heure} · {salle} · {client} · {nb_joueurs} joueurs', {
         heure: '18:30',
@@ -79,12 +82,18 @@ describe('administrator notification customization', () => {
       const saved = setNotificationTemplates(database, {
         planningReservation: {
           ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
-          actions: [{ label: 'Ancien planning', target: 'planning' }]
+          clickTarget: 'close',
+          actions: [
+            { label: 'Ancien planning', target: 'planning' },
+            { label: 'Ancien Fermer', target: 'close' }
+          ]
         },
         gmAlert: DEFAULT_NOTIFICATION_TEMPLATES.gmAlert
       })
 
       expect(saved.planningReservation.actions).toEqual([{ label: 'Ancien planning', target: 'app' }])
+      expect(saved.planningReservation.clickTarget).toBe('app')
+      expect(saved.sessionReminder).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.sessionReminder)
       expect(saved.gmArrival).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.gmArrival)
       expect(saved.feedback).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.feedback)
     } finally {
@@ -112,7 +121,7 @@ describe('administrator notification customization', () => {
           ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
           actions: [
             { label: 'A', target: 'app' },
-            { label: 'B', target: 'close' },
+            { label: 'B', target: 'app' },
             { label: 'C', target: 'app' }
           ]
         },
@@ -134,7 +143,7 @@ describe('administrator notification customization', () => {
     }
   })
 
-  it('builds safe preview actions and stable close-prefixed identifiers', () => {
+  it('keeps context-dependent preview actions inert and supports resilient booking links', async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-preview-payload-'))
     const database = createDatabase(dataDir)
 
@@ -151,18 +160,69 @@ describe('administrator notification customization', () => {
         previewActions: true
       }, {
         ...DEFAULT_NOTIFICATION_TEMPLATES.gmAlert,
-        clickTarget: 'close',
-        actions: [
-          { label: "J'arrive", target: 'arrive' },
-          { label: 'Fermer', target: 'close' }
-        ]
+        clickTarget: 'app',
+        actions: [{ label: "J'arrive", target: 'arrive' }]
       })
 
-      expect(payload.clickHandler).toEqual(expect.objectContaining({ behavior: 'close' }))
+      expect(payload.clickHandler).toEqual(expect.objectContaining({ behavior: 'navigate' }))
       expect(payload.actions).toEqual([
-        expect.objectContaining({ action: 'arrive:gmAlert:0', behavior: 'close' }),
-        expect.objectContaining({ action: 'close:gmAlert:1', behavior: 'close' })
+        expect.objectContaining({ action: 'arrive:gmAlert:0', behavior: 'close' })
       ])
+
+      const reminder = service.buildTemplatePayload('sessionReminder', {
+        etablissement: 'Escape démo',
+        jour: 'mardi',
+        date: '25/08',
+        heure: '18:30',
+        salle: 'Salle démo',
+        client: 'Camille',
+        reference: 'DEMO-123',
+        nb_joueurs: '4',
+        delai: '02:00'
+      }, {
+        tag: 'reminder-preview',
+        bookingUrl: '/?tab=planning&focus=session-test'
+      })
+
+      expect(reminder.clickHandler).toEqual(expect.objectContaining({
+        behavior: 'navigate',
+        url: '/?tab=planning&focus=session-test'
+      }))
+      expect(reminder.actions).toEqual([
+        expect.objectContaining({ action: 'booking:sessionReminder:0', behavior: 'navigate' })
+      ])
+
+      const sendToUser = vi.spyOn(service, 'sendToUser').mockResolvedValue(1)
+      await service.sendPlanningTransition(42, 7, 'Escape démo', {
+        id: 'event-1',
+        cacheKey: 'cache-1',
+        start: '2026-08-25 18:30:00',
+        end: '2026-08-25 19:30:00',
+        roomId: 'room-1',
+        roomName: 'Salle démo',
+        gmExternalIds: ['gm-1'],
+        isBooked: true,
+        playerCount: 4,
+        teamCount: null,
+        customerName: 'Camille',
+        paymentStatus: 'paid',
+        remainingDue: 0,
+        amountPaid: 100,
+        amountTotal: 100,
+        bookingId: 'booking-1',
+        bookingReference: 'DEMO-123',
+        bookingSource: null
+      }, 'open', 'booked')
+
+      expect(sendToUser).toHaveBeenCalledOnce()
+      expect(sendToUser.mock.calls[0]?.[0]).toBe(42)
+      const focusUrl = new URL(sendToUser.mock.calls[0]?.[1].url || '/', 'https://4gms.local')
+      expect(focusUrl.searchParams.get('focus')).toBe('cache-1')
+      expect(focusUrl.searchParams.get('focusBookingId')).toBe('booking-1')
+      expect(focusUrl.searchParams.get('focusStart')).toBe('2026-08-25 18:30:00')
+      expect(focusUrl.searchParams.get('focusEnd')).toBe('2026-08-25 19:30:00')
+      expect(focusUrl.searchParams.get('focusRoomId')).toBe('room-1')
+      expect(focusUrl.searchParams.get('focusRoomName')).toBe('Salle démo')
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

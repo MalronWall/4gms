@@ -47,6 +47,26 @@ interface OtherSyncForceResponse {
   }>
 }
 
+interface NotificationTestResult {
+  success: boolean
+  outcome: 'accepted' | 'partial' | 'failed'
+  recipient: { id: number; email: string }
+  delivery: {
+    registeredDevices: number
+    acceptedDevices: number
+    failedDevices: number
+    devices: Array<{
+      label: string
+      status: 'accepted' | 'expired' | 'failed'
+      statusCode: number | null
+      message: string | null
+    }>
+  }
+  failureReasons: string[]
+  possibleDisplayCauses: string[]
+  confirmationLimit: string
+}
+
 interface UserDraft {
   isAdmin: boolean
   affiliations: Record<string, boolean>
@@ -113,6 +133,8 @@ const otherSyncWeekdayOptions: Array<{ value: AdminOtherSyncWeekday; label: stri
 ]
 const savingNotificationTemplates = ref(false)
 const testingNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
+const notificationTestRecipientId = ref<number | null>(null)
+const notificationTestResult = ref<NotificationTestResult | null>(null)
 const feedbackEntries = ref<FeedbackEntry[]>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
@@ -130,8 +152,7 @@ const notificationHistoryRecipientsEntry = ref<AdminNotificationHistoryEntry | n
 let notificationHistorySearchTimer: number | null = null
 const notificationTemplates = ref<NotificationTemplates | null>(null)
 const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
-  { value: 'app', label: 'Ouvrir 4GMs' },
-  { value: 'close', label: 'Fermer la notification' }
+  { value: 'app', label: 'Ouvrir 4GMs' }
 ]
 const gmAlertArrivalAction: { value: NotificationActionTarget; label: string } = { value: 'arrive', label: "Envoyer « J'arrive » à ceux sur place" }
 const planningBookingAction: { value: NotificationActionTarget; label: string } = { value: 'booking', label: 'Ouvrir réservation' }
@@ -141,6 +162,12 @@ const notificationTemplateMeta = [
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
     variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}']
+  },
+  {
+    key: 'sessionReminder' as const,
+    title: 'Rappel de session',
+    description: 'Notification envoyée avant la première game attribuée au GM sur sa journée opérationnelle 06:00 → 06:00.',
+    variables: ['{etablissement}', '{jour}', '{date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}']
   },
   {
     key: 'gmAlert' as const,
@@ -161,6 +188,7 @@ const notificationTemplateMeta = [
     variables: ['{email}', '{date}', '{message}']
   }
 ]
+const notificationTestRecipients = computed(() => users.value.filter(candidate => candidate.isCurrent || candidate.profiles.length > 0))
 const logLevels: AppLogLevel[] = ['info', 'ok', 'warning', 'error']
 const logFilters = reactive<Record<AppLogLevel, boolean>>({
   info: true,
@@ -447,17 +475,31 @@ const removeLocation = async (location: AdminLocation) => {
 const getAdminLocationLabel = (locationId: number) =>
   userLocations.value.find(location => location.id === locationId)?.label || `Escape #${locationId}`
 
-// Build a compact notification summary including reservation, shift-alert and support-alert choices.
+// Label registered Game Masters clearly and keep the current administrator selected by default.
+const formatNotificationTestRecipient = (candidate: AdminUser) => {
+  const gmNames = [...new Set(candidate.profiles.map(profile => profile.gmName || profile.gmExternalId).filter(Boolean))]
+  const identity = gmNames.length ? gmNames.join(' / ') : candidate.email
+  return `${candidate.isCurrent ? 'Moi — ' : ''}${identity}${identity === candidate.email ? '' : ` (${candidate.email})`}`
+}
+
+// Format a persisted session reminder delay compactly for the account summary.
+const formatSessionReminderLeadTime = (minutes: number) => {
+  const safeMinutes = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1439 ? minutes : 120
+  return `${Math.floor(safeMinutes / 60).toString().padStart(2, '0')}:${(safeMinutes % 60).toString().padStart(2, '0')}`
+}
+
+// Build a compact notification summary including reservation, session-reminder, shift-alert and support-alert choices.
 const getUserNotificationSummary = (user: AdminUser) => {
   if (user.notificationPreferences.length === 0) {
     return 'Aucune'
   }
 
   return user.notificationPreferences
-    .filter(preference => preference.reservationEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled)
+    .filter(preference => preference.reservationEnabled || preference.sessionReminderEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled)
     .map(preference => {
       const categories = [
         preference.reservationEnabled ? 'réservations' : '',
+        preference.sessionReminderEnabled ? `rappel (${formatSessionReminderLeadTime(preference.sessionReminderLeadMinutes)})` : '',
         preference.alertsOnShiftEnabled ? 'alertes planning' : '',
         preference.supportAlertEnabled ? `soutien (${preference.supportDays.join(', ') || 'aucun jour'})` : ''
       ].filter(Boolean)
@@ -474,7 +516,7 @@ const filteredUsers = computed(() => {
     if (accountRoleFilter.value === 'user' && user.isAdmin) return false
 
     const hasNotifications = user.notificationPreferences.some(preference =>
-      preference.reservationEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled
+      preference.reservationEnabled || preference.sessionReminderEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled
     )
     if (accountNotificationFilter.value === 'enabled' && !hasNotifications) return false
     if (accountNotificationFilter.value === 'disabled' && hasNotifications) return false
@@ -606,6 +648,14 @@ const loadUsers = async () => {
     }>('/api/admin/users')
     users.value = response.users
     userLocations.value = response.locations
+    const availableRecipients = response.users.filter(candidate => candidate.isCurrent || candidate.profiles.length > 0)
+
+    if (!availableRecipients.some(candidate => candidate.id === notificationTestRecipientId.value)) {
+      notificationTestRecipientId.value = availableRecipients.find(candidate => candidate.isCurrent)?.id
+        ?? availableRecipients[0]?.id
+        ?? null
+    }
+
     accountPage.value = 1
     rebuildUserDrafts()
   } catch (caughtError) {
@@ -1001,7 +1051,7 @@ const getNotificationTemplate = (key: keyof NotificationTemplates) => notificati
 // Return the actions supported by one notification kind without allowing recursive arrival replies.
 const getNotificationActionTargets = (key: keyof NotificationTemplates) => {
   if (key === 'gmAlert') return [...notificationActionTargets, gmAlertArrivalAction]
-  if (key === 'planningReservation') return [...notificationActionTargets, planningBookingAction]
+  if (key === 'planningReservation' || key === 'sessionReminder') return [...notificationActionTargets, planningBookingAction]
   return notificationActionTargets
 }
 
@@ -1026,12 +1076,15 @@ const renderNotificationPreview = (template: NotificationTemplate, field: 'sourc
   const sampleValues: Record<string, string> = {
     etablissement: 'The Hostel',
     date: '11/08/2026',
+    jour: 'mar.',
     statut: 'Réservé',
     statut_precedent: 'Paiement incomplet',
     heure: '18:30',
     salle: 'La Chambre',
     client: 'Jean DUPONT',
+    reference: 'TH-12345',
     nb_joueurs: '5',
+    delai: '02:00',
     type: 'Joueurs compliqués',
     gm: 'Alice GM',
     message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
@@ -1094,20 +1147,24 @@ const saveNotificationTemplates = async () => {
   }
 }
 
-// Send the currently edited template to the administrator without persisting the draft.
+// Send the currently edited template to the selected registered account without persisting the draft.
 const testNotificationTemplate = async (key: keyof NotificationTemplates) => {
-  if (!notificationTemplates.value || testingNotificationTemplateKey.value) return
+  if (!notificationTemplates.value || testingNotificationTemplateKey.value || !notificationTestRecipientId.value) return
 
   testingNotificationTemplateKey.value = key
+  notificationTestResult.value = null
   error.value = ''
   message.value = ''
 
   try {
-    const response = await apiRequest<{ success: true; sent: number }>(`/api/admin/settings/notifications/${key}/test`, {
+    const response = await apiRequest<NotificationTestResult>(`/api/admin/settings/notifications/${key}/test`, {
       method: 'POST',
-      body: JSON.stringify({ template: notificationTemplates.value[key] })
+      body: JSON.stringify({
+        template: notificationTemplates.value[key],
+        recipientUserId: notificationTestRecipientId.value
+      })
     })
-    message.value = `Notification de test envoyée sur ${response.sent} appareil${response.sent > 1 ? 's' : ''}.`
+    notificationTestResult.value = response
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer cette notification de test')
   } finally {
@@ -1175,7 +1232,7 @@ const selectAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'personalization') {
-    await loadPersonalizationSettings()
+    await Promise.all([loadPersonalizationSettings(), loadUsers()])
   } else if (tab === 'feedback') {
     await loadFeedback()
   } else if (tab === 'history') {
@@ -1802,6 +1859,18 @@ onUnmounted(() => {
           </div>
         </div>
 
+        <label class="field compact-field admin-notification-click-action">
+          <span>Destinataire des notifications de test</span>
+          <select v-model.number="notificationTestRecipientId" :disabled="loadingUsers || notificationTestRecipients.length === 0">
+            <option v-for="candidate in notificationTestRecipients" :key="candidate.id" :value="candidate.id">
+              {{ formatNotificationTestRecipient(candidate) }}
+            </option>
+          </select>
+          <small v-if="loadingUsers">Chargement des comptes…</small>
+          <small v-else-if="notificationTestRecipients.length === 0">Aucun compte avec une identité GM n’est disponible.</small>
+          <small v-else>Le compte administrateur courant est sélectionné par défaut.</small>
+        </label>
+
         <p v-if="!notificationTemplates" class="muted">Chargement de la personnalisation…</p>
 
         <div v-else class="admin-notification-template-list">
@@ -1814,11 +1883,11 @@ onUnmounted(() => {
               <button
                 class="button button-secondary button-small admin-notification-test-button"
                 type="button"
-                :disabled="testingNotificationTemplateKey !== null || savingNotificationTemplates"
+                :disabled="testingNotificationTemplateKey !== null || savingNotificationTemplates || !notificationTestRecipientId"
                 @click="testNotificationTemplate(meta.key)"
               >
                 <RefreshCw :size="15" :class="{ spinning: testingNotificationTemplateKey === meta.key }" />
-                {{ testingNotificationTemplateKey === meta.key ? 'Envoi…' : 'Tester sur moi' }}
+                {{ testingNotificationTemplateKey === meta.key ? 'Envoi…' : 'Tester' }}
               </button>
             </div>
 
@@ -1908,6 +1977,58 @@ onUnmounted(() => {
           </button>
         </div>
       </article>
+
+      <div
+        v-if="notificationTestResult"
+        class="modal-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="notification-test-result-title"
+        @click.self="notificationTestResult = null"
+      >
+        <section class="modal-card notification-history-recipients-modal">
+          <div class="modal-heading">
+            <div>
+              <p class="eyebrow">Test Push · {{ notificationTestResult.recipient.email }}</p>
+              <h2 id="notification-test-result-title">
+                {{ notificationTestResult.outcome === 'accepted' ? 'Notification acceptée' : notificationTestResult.outcome === 'partial' ? 'Envoi partiel' : 'Notification non remise' }}
+              </h2>
+            </div>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="notificationTestResult = null"><X :size="20" /></button>
+          </div>
+
+          <p class="muted compact">
+            Le service Push a accepté la notification pour {{ notificationTestResult.delivery.acceptedDevices }}/{{ notificationTestResult.delivery.registeredDevices }} appareil{{ notificationTestResult.delivery.registeredDevices > 1 ? 's' : '' }}.
+          </p>
+
+          <div v-if="notificationTestResult.delivery.devices.length" class="notification-history-recipient-list">
+            <div v-for="(device, index) in notificationTestResult.delivery.devices" :key="`${device.label}-${index}`" class="notification-history-recipient-row">
+              <span>
+                <strong>{{ device.label }}</strong>
+                <small v-if="device.message" class="muted">{{ device.message }}</small>
+              </span>
+              <span class="status-pill" :class="device.status === 'accepted' ? 'status-ok' : 'status-danger'">
+                {{ device.status === 'accepted' ? 'Acceptée' : device.status === 'expired' ? 'Expirée' : 'Échec' }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="notificationTestResult.failureReasons.length">
+            <h3>Échec identifié</h3>
+            <ul>
+              <li v-for="reason in notificationTestResult.failureReasons" :key="reason">{{ reason }}</li>
+            </ul>
+          </div>
+
+          <div>
+            <h3>Si elle n’apparaît pas sur le téléphone</h3>
+            <p class="muted compact">{{ notificationTestResult.confirmationLimit }}</p>
+            <ul>
+              <li v-for="cause in notificationTestResult.possibleDisplayCauses" :key="cause">{{ cause }}</li>
+            </ul>
+          </div>
+        </section>
+      </div>
     </template>
 
     <template v-else-if="activeAdminTab === 'feedback'">

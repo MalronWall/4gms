@@ -83,12 +83,13 @@ const parsePlanningPreferences = (value: unknown) => {
 
   const dayStartHour: 0 | 6 | null = record.dayStartHour === 0 ? 0 : record.dayStartHour === 6 ? 6 : null
   const reservedOnly = record.reservedOnly === true
+  const hidePast = record.hidePast === true
 
   if (!view || !fields || fields.length === 0 || dayStartHour === null) {
     throw new Error('Choisis une vue, au moins un champ et un début de journée valide')
   }
 
-  return { view, fields, dayStartHour, reservedOnly }
+  return { view, fields, dayStartHour, reservedOnly, hidePast }
 }
 
 // Parse a positive configured location identifier.
@@ -140,6 +141,8 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled: notificationPreferences.get(location.id)?.reservationCancellationEnabled ?? true,
         reservationAnonymousEnabled: notificationPreferences.get(location.id)?.reservationAnonymousEnabled ?? true,
         reservationUnfinalizedEnabled: notificationPreferences.get(location.id)?.reservationUnfinalizedEnabled ?? true,
+        sessionReminderEnabled: notificationPreferences.get(location.id)?.sessionReminderEnabled ?? false,
+        sessionReminderLeadMinutes: notificationPreferences.get(location.id)?.sessionReminderLeadMinutes ?? 120,
         alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? false,
         supportAlertEnabled: notificationPreferences.get(location.id)?.supportAlertEnabled ?? false,
         supportDays: notificationPreferences.get(location.id)?.supportDays ?? [],
@@ -291,6 +294,8 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled?: unknown
         reservationAnonymousEnabled?: unknown
         reservationUnfinalizedEnabled?: unknown
+        sessionReminderEnabled?: unknown
+        sessionReminderLeadMinutes?: unknown
         alertsOnShiftEnabled?: unknown
         supportAlertEnabled?: unknown
         supportDays?: unknown
@@ -319,7 +324,18 @@ export const registerSettingsRoutes = (
       const reservationUnfinalizedEnabled = typeof body.reservationUnfinalizedEnabled === 'boolean'
         ? body.reservationUnfinalizedEnabled
         : current.reservationUnfinalizedEnabled
-      const anyNotificationEnabled = body.enabled || alertsOnShiftEnabled || supportAlertEnabled
+      const sessionReminderEnabled = typeof body.sessionReminderEnabled === 'boolean'
+        ? body.sessionReminderEnabled
+        : current.sessionReminderEnabled
+      const sessionReminderLeadMinutes = body.sessionReminderLeadMinutes === undefined
+        ? current.sessionReminderLeadMinutes
+        : body.sessionReminderLeadMinutes
+
+      if (!Number.isInteger(sessionReminderLeadMinutes) || (sessionReminderLeadMinutes as number) < 1 || (sessionReminderLeadMinutes as number) > 1439) {
+        throw new Error('Le délai du rappel de session doit être compris entre 00:01 et 23:59')
+      }
+
+      const anyNotificationEnabled = body.enabled || sessionReminderEnabled || alertsOnShiftEnabled || supportAlertEnabled
 
       if (anyNotificationEnabled && (!getUserGmProfile(database, user.id, locationId) || !getUserLocationVerifiedAt(database, user.id, locationId))) {
         return reply.code(409).send({ message: 'Vérifie ton affiliation 4escape et ton identité GM avant d’activer les notifications' })
@@ -331,6 +347,8 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
+        sessionReminderEnabled,
+        sessionReminderLeadMinutes: sessionReminderLeadMinutes as number,
         alertsOnShiftEnabled,
         supportAlertEnabled,
         supportDays
@@ -348,6 +366,8 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
+        sessionReminderEnabled,
+        sessionReminderLeadMinutes,
         alertsOnShiftEnabled,
         supportAlertEnabled,
         supportDays

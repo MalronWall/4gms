@@ -38,6 +38,7 @@ const selectedView = ref<PlanningViewMode>('cards')
 const selectedFields = ref<PlanningField[]>([])
 const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
+const hidePast = ref(false)
 const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
 const primaryColor = ref<ThemePrimaryColor>('red')
 const backgroundTheme = ref<ThemeBackground>('dark')
@@ -58,7 +59,7 @@ const pushSecureContext = typeof window === 'undefined'
 const selectedFieldSet = computed(() => new Set(selectedFields.value))
 const availablePlanningViews = computed(() => PLANNING_VIEW_OPTIONS.filter(view => view.value !== 'table' || tableViewAvailable.value))
 const anyNotificationEnabled = computed(() => settings.value?.locations.some(location =>
-  location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled
+  location.notificationsEnabled || location.sessionReminderEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled
 ) ?? false)
 const supportWeekdays = [
   { value: 'mon', label: 'Lundi' },
@@ -100,6 +101,7 @@ const loadSettings = async (preserveOpenState = true) => {
     selectedFields.value = [...response.planning.fields]
     dayStartHour.value = response.planning.dayStartHour
     reservedOnly.value = response.planning.reservedOnly
+    hidePast.value = response.planning.hidePast
     primaryColor.value = response.theme.primaryColor
     backgroundTheme.value = response.theme.background
 
@@ -162,7 +164,8 @@ const broadcastPlanningPreferences = () => {
       view: selectedView.value,
       fields: [...selectedFields.value],
       dayStartHour: dayStartHour.value,
-      reservedOnly: reservedOnly.value
+      reservedOnly: reservedOnly.value,
+      hidePast: hidePast.value
     }
   }))
 }
@@ -187,7 +190,8 @@ const savePlanningPreferences = async (showSuccessMessage = true) => {
         view: selectedView.value,
         fields: selectedFields.value,
         dayStartHour: dayStartHour.value,
-      reservedOnly: reservedOnly.value
+        reservedOnly: reservedOnly.value,
+        hidePast: hidePast.value
       })
     })
 
@@ -377,7 +381,7 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
   message.value = ''
 
   try {
-    if (enablePush && (location.notificationsEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
+    if (enablePush && (location.notificationsEnabled || location.sessionReminderEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
       await enablePushOnCurrentDevice()
 
       if (pwaInstalled.value && !notificationGuideShownThisSession.value) {
@@ -394,6 +398,8 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
         reservationCancellationEnabled: location.reservationCancellationEnabled,
         reservationAnonymousEnabled: location.reservationAnonymousEnabled,
         reservationUnfinalizedEnabled: location.reservationUnfinalizedEnabled,
+        sessionReminderEnabled: location.sessionReminderEnabled,
+        sessionReminderLeadMinutes: location.sessionReminderLeadMinutes,
         alertsOnShiftEnabled: location.alertsOnShiftEnabled,
         supportAlertEnabled: location.supportAlertEnabled,
         supportDays: location.supportDays
@@ -429,6 +435,36 @@ const updateReservationNotification = (
   enabled: boolean
 ) => {
   location[key] = enabled
+  void saveNotificationOptions(location)
+}
+
+// Render the persisted minute delay as the HH:mm duration expected by the native time input.
+const formatSessionReminderLeadTime = (minutes: number) => {
+  const safeMinutes = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1439 ? minutes : 120
+  const hours = Math.floor(safeMinutes / 60).toString().padStart(2, '0')
+  const remainingMinutes = (safeMinutes % 60).toString().padStart(2, '0')
+  return `${hours}:${remainingMinutes}`
+}
+
+// Enable the opt-in session reminder and request Push permission only on activation.
+const updateSessionReminder = (location: SettingsLocation, enabled: boolean) => {
+  location.sessionReminderEnabled = enabled
+  void saveNotificationOptions(location, enabled)
+}
+
+// Convert one HH:mm duration into minutes and persist only values supported by the reminder scheduler.
+const updateSessionReminderLead = (location: SettingsLocation, event: Event) => {
+  const input = event.target as HTMLInputElement
+  const match = /^(\d{2}):(\d{2})$/.exec(input.value)
+  const minutes = match ? Number.parseInt(match[1]!, 10) * 60 + Number.parseInt(match[2]!, 10) : 0
+
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) {
+    input.value = formatSessionReminderLeadTime(location.sessionReminderLeadMinutes)
+    error.value = 'Choisis un délai compris entre 00:01 et 23:59.'
+    return
+  }
+
+  location.sessionReminderLeadMinutes = minutes
   void saveNotificationOptions(location)
 }
 
@@ -532,6 +568,24 @@ const handleAffiliationChanged = (event: Event) => {
   ensureCredentialDraft(location).saveCredentials = location.hasStoredCredentials
 }
 
+// Keep hidden Settings state aligned with quick filters changed from the always-mounted Planning view.
+const handlePlanningPreferencesChanged = (event: Event) => {
+  const detail = (event as CustomEvent<{
+    view?: PlanningViewMode
+    fields?: PlanningField[]
+    dayStartHour?: 0 | 6
+    reservedOnly?: boolean
+    hidePast?: boolean
+  }>).detail
+
+  if (!detail) return
+  if (detail.view) selectedView.value = detail.view
+  if (Array.isArray(detail.fields)) selectedFields.value = [...detail.fields]
+  if (detail.dayStartHour === 0 || detail.dayStartHour === 6) dayStartHour.value = detail.dayStartHour
+  if (typeof detail.reservedOnly === 'boolean') reservedOnly.value = detail.reservedOnly
+  if (typeof detail.hidePast === 'boolean') hidePast.value = detail.hidePast
+}
+
 // Reload every user-scoped setting after administrator impersonation enters or leaves another account.
 const handleUserContextChanged = () => {
   settings.value = null
@@ -548,6 +602,7 @@ onMounted(() => {
   window.addEventListener('resize', handlePlanningViewportResize)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.addEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   void loadSettings(false)
 })
@@ -556,6 +611,7 @@ onUnmounted(() => {
   window.removeEventListener('resize', handlePlanningViewportResize)
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
+  window.removeEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
 })
 </script>
@@ -753,6 +809,38 @@ onUnmounted(() => {
                     :checked="location.reservationUnfinalizedEnabled"
                     :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
                     @change="updateReservationNotification(location, 'reservationUnfinalizedEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
+              </div>
+
+              <label class="toggle-row notification-detail-row">
+                <span>
+                  <strong>Rappel de session</strong>
+                  <small>Si tu l’actives, tu recevras une notification {{ formatSessionReminderLeadTime(location.sessionReminderLeadMinutes) }} avant la première game qui t’est attribuée sur chaque journée de Game Master (06:00–06:00), pour ne pas oublier de te préparer et d’arriver à l’heure. Elle précisera le jour, la date et l’heure de cette game.</small>
+                </span>
+                <input
+                  type="checkbox"
+                  :checked="location.sessionReminderEnabled"
+                  :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                  @change="updateSessionReminder(location, ($event.target as HTMLInputElement).checked)"
+                >
+              </label>
+
+              <div class="reservation-notification-options" :class="{ disabled: !location.sessionReminderEnabled }">
+                <label class="reservation-notification-option field">
+                  <span>
+                    <strong>Délai avant la première game (HH:mm)</strong>
+                    <small>Par défaut : 02:00 avant la première game attribuée de la journée 06:00–06:00.</small>
+                  </span>
+                  <input
+                    type="time"
+                    min="00:01"
+                    max="23:59"
+                    step="60"
+                    :value="formatSessionReminderLeadTime(location.sessionReminderLeadMinutes)"
+                    :disabled="!location.sessionReminderEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    aria-label="Délai du rappel de session au format heures et minutes"
+                    @change="updateSessionReminderLead(location, $event)"
                   >
                 </label>
               </div>

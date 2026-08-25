@@ -115,6 +115,30 @@ const sendArrivalReply = handler => {
   }).then(() => undefined).catch(() => undefined)
 }
 
+// Open the deep link even when an existing PWA client cannot be navigated on a mobile browser.
+const openNotificationUrl = async targetUrl => {
+  const windowClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  const sameOriginClients = windowClients.filter(client => client.url.startsWith(self.location.origin))
+  const existing = sameOriginClients.find(client => client.focused)
+    || sameOriginClients.find(client => client.visibilityState === 'visible')
+    || sameOriginClients[0]
+
+  if (existing) {
+    try {
+      const navigated = await existing.navigate(targetUrl)
+      if (navigated) {
+        await navigated.focus()
+        return
+      }
+    } catch {
+      // Fall through to openWindow when WindowClient.navigate is unavailable or rejected.
+    }
+  }
+
+  const opened = await self.clients.openWindow(targetUrl)
+  if (opened) await opened.focus()
+}
+
 // Focus an existing 4GMs window or open one when the user taps a navigation action or the notification itself.
 self.addEventListener('notificationclick', event => {
   event.notification.close()
@@ -147,15 +171,5 @@ self.addEventListener('notificationclick', event => {
     : null
   const targetUrl = new URL(actionUrl || event.notification.data?.url || '/', self.location.origin).href
 
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
-      const existing = clients.find(client => client.url.startsWith(self.location.origin))
-
-      if (existing) {
-        return existing.navigate(targetUrl).then(client => client ? client.focus() : existing.focus())
-      }
-
-      return self.clients.openWindow(targetUrl)
-    })
-  )
+  event.waitUntil(openNotificationUrl(targetUrl))
 })

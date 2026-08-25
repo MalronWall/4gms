@@ -66,6 +66,8 @@ export interface AdminUserNotificationPreference {
   reservationCancellationEnabled: boolean
   reservationAnonymousEnabled: boolean
   reservationUnfinalizedEnabled: boolean
+  sessionReminderEnabled: boolean
+  sessionReminderLeadMinutes: number
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -116,6 +118,12 @@ export interface AdminNotificationHistoryEntry {
   createdAt: string
 }
 
+export interface PlanningOrderComment {
+  author: string
+  createdAt: string | null
+  content: string
+}
+
 export interface PlanningItem {
   id: string
   cacheKey: string
@@ -130,6 +138,10 @@ export interface PlanningItem {
   customerName: string | null
   phoneNumber?: string | null
   customerEmail?: string | null
+  bookingObservation?: string | null
+  clientObservation?: string | null
+  orderId?: string | null
+  orderComments?: PlanningOrderComment[]
   observations?: string | null
   iconUrls?: string[]
   paymentStatus: 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
@@ -139,6 +151,7 @@ export interface PlanningItem {
   bookingId: string | null
   bookingReference: string | null
   bookingSource: string | null
+  isNotificationTombstone?: boolean
 }
 
 export type PlanningViewMode = 'cards' | 'table' | 'timeline'
@@ -162,6 +175,7 @@ export interface UserPlanningPreferences {
   fields: PlanningField[]
   dayStartHour: 0 | 6
   reservedOnly: boolean
+  hidePast: boolean
   locationOrder: number[]
 }
 
@@ -235,6 +249,8 @@ export interface SettingsLocation {
   reservationCancellationEnabled: boolean
   reservationAnonymousEnabled: boolean
   reservationUnfinalizedEnabled: boolean
+  sessionReminderEnabled: boolean
+  sessionReminderLeadMinutes: number
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -243,7 +259,7 @@ export interface SettingsLocation {
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'
-export type NotificationActionTarget = 'app' | 'close' | 'arrive' | 'booking'
+export type NotificationActionTarget = 'app' | 'arrive' | 'booking'
 
 export interface NotificationActionTemplate {
   label: string
@@ -261,6 +277,7 @@ export interface NotificationTemplate {
 
 export interface NotificationTemplates {
   planningReservation: NotificationTemplate
+  sessionReminder: NotificationTemplate
   gmAlert: NotificationTemplate
   gmArrival: NotificationTemplate
   feedback: NotificationTemplate

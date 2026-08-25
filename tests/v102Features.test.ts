@@ -69,6 +69,7 @@ describe('v1.0.2 planning and notification refinements', () => {
     expect(notificationSettings).toContain("'statut_precedent'")
     expect(notificationSettings).toContain("'booking'")
     expect(notificationService).toContain('bookingUrl')
-    expect(serviceWorker).toContain('existing.navigate(targetUrl).then')
+    expect(serviceWorker).toContain('const navigated = await existing.navigate(targetUrl)')
+    expect(serviceWorker).toContain('const opened = await self.clients.openWindow(targetUrl)')
   })
 })

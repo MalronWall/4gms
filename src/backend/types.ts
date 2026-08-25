@@ -57,6 +57,8 @@ export interface AdminUserNotificationPreference {
   reservationCancellationEnabled: boolean
   reservationAnonymousEnabled: boolean
   reservationUnfinalizedEnabled: boolean
+  sessionReminderEnabled: boolean
+  sessionReminderLeadMinutes: number
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -102,6 +104,12 @@ export interface AdminNotificationHistoryEntry {
 
 export type PlanningPaymentStatus = 'paid' | 'unpaid' | 'unknown' | 'not_applicable'
 
+export interface PlanningOrderComment {
+  author: string
+  createdAt: string | null
+  content: string
+}
+
 export interface PlanningItem {
   id: string
   cacheKey: string
@@ -116,6 +124,10 @@ export interface PlanningItem {
   customerName: string | null
   phoneNumber?: string | null
   customerEmail?: string | null
+  bookingObservation?: string | null
+  clientObservation?: string | null
+  orderId?: string | null
+  orderComments?: PlanningOrderComment[]
   observations?: string | null
   paymentStatus: PlanningPaymentStatus
   remainingDue: number | null
@@ -151,6 +163,7 @@ export interface UserPlanningPreferences {
   fields: PlanningField[]
   dayStartHour: 0 | 6
   reservedOnly: boolean
+  hidePast: boolean
   locationOrder: number[]
 }
 

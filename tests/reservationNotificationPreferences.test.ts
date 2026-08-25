@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { createApp } from '../src/backend/app.js'
 import type { AppConfig } from '../src/backend/config.js'
 import { hashSessionToken, SESSION_COOKIE_NAME } from '../src/backend/lib/auth.js'
-import { createDatabase, createSession, createUser, insertLocation } from '../src/backend/lib/database.js'
+import { createDatabase, createSession, createUser, insertLocation, markUserLocationVerified } from '../src/backend/lib/database.js'
 
 const read = (relativePath: string) => readFileSync(path.resolve(process.cwd(), relativePath), 'utf8')
 
@@ -37,6 +37,23 @@ describe('reservation notification category preferences', () => {
     })
 
     try {
+      const rejectedWithoutIdentity = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminderEnabled: true,
+          sessionReminderLeadMinutes: 120,
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(rejectedWithoutIdentity.statusCode).toBe(409)
+
+      markUserLocationVerified(database, userId, locationId, 'gm-session-reminder')
+
       const saved = await app.inject({
         method: 'PUT',
         url: `/api/settings/locations/${locationId}/notifications`,
@@ -47,6 +64,8 @@ describe('reservation notification category preferences', () => {
           reservationCancellationEnabled: true,
           reservationAnonymousEnabled: false,
           reservationUnfinalizedEnabled: true,
+          sessionReminderEnabled: true,
+          sessionReminderLeadMinutes: 90,
           alertsOnShiftEnabled: false,
           supportAlertEnabled: false,
           supportDays: []
@@ -57,7 +76,9 @@ describe('reservation notification category preferences', () => {
         reservationBookedEnabled: false,
         reservationCancellationEnabled: true,
         reservationAnonymousEnabled: false,
-        reservationUnfinalizedEnabled: true
+        reservationUnfinalizedEnabled: true,
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 90
       })
 
       const legacy = await app.inject({
@@ -72,6 +93,28 @@ describe('reservation notification category preferences', () => {
         }
       })
       expect(legacy.statusCode).toBe(200)
+      expect(legacy.json()).toMatchObject({
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 90
+      })
+
+      for (const sessionReminderLeadMinutes of [0, 1440, 12.5, '02:00']) {
+        const invalid = await app.inject({
+          method: 'PUT',
+          url: `/api/settings/locations/${locationId}/notifications`,
+          headers: { cookie },
+          payload: {
+            enabled: false,
+            sessionReminderEnabled: true,
+            sessionReminderLeadMinutes,
+            alertsOnShiftEnabled: false,
+            supportAlertEnabled: false,
+            supportDays: []
+          }
+        })
+        expect(invalid.statusCode).toBe(400)
+        expect(invalid.json().message).toContain('00:01')
+      }
 
       const settings = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } })
       expect(settings.statusCode).toBe(200)
@@ -81,9 +124,35 @@ describe('reservation notification category preferences', () => {
           reservationBookedEnabled: false,
           reservationCancellationEnabled: true,
           reservationAnonymousEnabled: false,
-          reservationUnfinalizedEnabled: true
+          reservationUnfinalizedEnabled: true,
+          sessionReminderEnabled: true,
+          sessionReminderLeadMinutes: 90
         })
       ]))
+
+      const savedPlanning = await app.inject({
+        method: 'PUT',
+        url: '/api/settings/planning',
+        headers: { cookie },
+        payload: {
+          view: 'timeline',
+          fields: ['comments'],
+          dayStartHour: 0,
+          reservedOnly: true,
+          hidePast: true
+        }
+      })
+      expect(savedPlanning.statusCode).toBe(200)
+      expect(savedPlanning.json().planning).toMatchObject({
+        view: 'timeline',
+        dayStartHour: 0,
+        reservedOnly: true,
+        hidePast: true
+      })
+
+      const refreshedSettings = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } })
+      expect(refreshedSettings.statusCode).toBe(200)
+      expect(refreshedSettings.json().planning).toMatchObject({ reservedOnly: true, hidePast: true })
     } finally {
       await app.close()
       rmSync(dataDir, { recursive: true, force: true })
@@ -103,5 +172,21 @@ describe('reservation notification category preferences', () => {
     expect(sync).toContain('cancellation: preference.reservationCancellationEnabled')
     expect(sync).toContain('anonymous: preference.reservationAnonymousEnabled')
     expect(sync).toContain('unfinalized: preference.reservationUnfinalizedEnabled')
+  })
+
+  it('shows the opt-in 06:00 session reminder between reservations and GM alerts with a bounded HH:mm duration', () => {
+    const settings = read('src/frontend/views/SettingsView.vue')
+    const reminderIndex = settings.indexOf('<strong>Rappel de session</strong>')
+
+    expect(reminderIndex).toBeGreaterThan(settings.indexOf('<strong>Réservations de mes créneaux</strong>'))
+    expect(reminderIndex).toBeLessThan(settings.indexOf('<strong>Notification des alertes de la part d’autres GMs</strong>'))
+    expect(settings).toContain('première game qui t’est attribuée sur chaque journée de Game Master (06:00–06:00)')
+    expect(settings).toContain('sessionReminderEnabled')
+    expect(settings).toContain('sessionReminderLeadMinutes')
+    expect(settings).toContain('type="time"')
+    expect(settings).toContain('min="00:01"')
+    expect(settings).toContain('max="23:59"')
+    expect(settings).toContain(':disabled="!location.sessionReminderEnabled ||')
+    expect(settings).toContain('minutes <= 1439 ? minutes : 120')
   })
 })

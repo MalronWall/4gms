@@ -43,6 +43,10 @@ interface PlanningItemParams extends LocationIdParams {
   cacheKey: string
 }
 
+interface BookingLauncherQuery {
+  returnTab?: string
+}
+
 // Parse a location identifier from a planning route.
 const parseLocationId = (value: string) => {
   const id = Number.parseInt(value, 10)
@@ -83,13 +87,33 @@ const escapeHtmlAttribute = (value: string) => value
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;')
 
+// Keep launcher return navigation on one known 4GMs tab and prevent open redirects.
+const parseLauncherReturnTab = (value: unknown): 'planning' | 'stats' => value === 'stats' ? 'stats' : 'planning'
+
+// Return the current wall-clock timestamp in the configured 4escape timezone.
+const getLocalTimestamp = (now: Date, timezone: string) => {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  })
+  const values = Object.fromEntries(formatter.formatToParts(now).map(part => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`
+}
+
 // Build a short-lived launcher that authenticates the user's browser directly on 4escape and opens the correct planning day.
-const buildBookingLauncher = (input: {
+export const buildBookingLauncher = (input: {
   baseUrl: string
   username: string
   password: string
   premiseId?: string
   date: string
+  appReturnPath: string
 }) => {
   const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}`
   const premiseField = input.premiseId
@@ -113,7 +137,51 @@ const buildBookingLauncher = (input: {
     <input type="hidden" name="password" value="${escapeHtmlAttribute(input.password)}">
     ${premiseField}
   </form>
-  <script>document.getElementById('fourEscapeLogin').submit()</script>
+  <script>
+    (() => {
+      const form = document.getElementById('fourEscapeLogin')
+      const launcherReturnTab = new URLSearchParams(location.search).get('returnTab') === 'stats' ? 'stats' : 'planning'
+      const markerKey = '4gms-launcher:' + location.pathname + ':' + launcherReturnTab
+      const appReturnPath = ${JSON.stringify(input.appReturnPath)}
+      let submitted = false
+
+      const returnTo4Gms = () => {
+        try { sessionStorage.removeItem(markerKey) } catch {}
+
+        if (history.length > 1) {
+          const fallbackTimer = window.setTimeout(() => location.replace(appReturnPath), 800)
+          window.addEventListener('pagehide', () => window.clearTimeout(fallbackTimer), { once: true })
+          history.back()
+        } else {
+          location.replace(appReturnPath)
+        }
+      }
+
+      window.addEventListener('pageshow', event => {
+        const navigationEntry = performance.getEntriesByType('navigation')[0]
+        const isHistoryReturn = event.persisted || navigationEntry?.type === 'back_forward'
+        let markerSubmitted = false
+        try { markerSubmitted = sessionStorage.getItem(markerKey) === 'submitted' } catch {}
+
+        if (submitted || (isHistoryReturn && markerSubmitted)) {
+          returnTo4Gms()
+          return
+        }
+
+        if (isHistoryReturn) {
+          location.replace(appReturnPath)
+          return
+        }
+
+        // Make a non-BFCache Back navigation reload 4GMs directly instead of refetching this credential launcher.
+        history.replaceState({ fourEscapeLauncher: true }, '', appReturnPath)
+        submitted = true
+        try { sessionStorage.removeItem(markerKey) } catch {}
+        try { sessionStorage.setItem(markerKey, 'submitted') } catch {}
+        form.submit()
+      })
+    })()
+  </script>
 </body>
 </html>`
 }
@@ -334,6 +402,7 @@ export const registerPlanningRoutes = (
           end: location.planningRangeEnd || fallbackRange.end
         },
         currentDayKeys: getCurrentPlanningDayKeys(now, timezone),
+        currentLocalTimestamp: getLocalTimestamp(now, timezone),
         items,
         lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
         lastSyncError: location.lastPlanningSyncError
@@ -348,7 +417,7 @@ export const registerPlanningRoutes = (
     }
   })
 
-  app.get<{ Params: PlanningItemParams }>('/api/planning/locations/:id/items/:cacheKey', async (request, reply) => {
+  app.get<{ Params: PlanningItemParams; Querystring: BookingLauncherQuery }>('/api/planning/locations/:id/items/:cacheKey', async (request, reply) => {
     const user = requireUser(database, request, reply)
 
     if (!user) {
@@ -418,7 +487,8 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: getFourEscapePlanningDate(planningItem.start)
+        date: getFourEscapePlanningDate(planningItem.start),
+        appReturnPath: `/?tab=${parseLauncherReturnTab(request.query.returnTab)}&locationId=${locationId}`
       })
 
       return reply
@@ -436,7 +506,7 @@ export const registerPlanningRoutes = (
     }
   })
 
-  app.get<{ Params: BookingParams }>('/api/planning/locations/:id/bookings/:bookingId', async (request, reply) => {
+  app.get<{ Params: BookingParams; Querystring: BookingLauncherQuery }>('/api/planning/locations/:id/bookings/:bookingId', async (request, reply) => {
     const user = requireUser(database, request, reply)
 
     if (!user) {
@@ -509,7 +579,8 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: getFourEscapePlanningDate(bookingItem.start)
+        date: getFourEscapePlanningDate(bookingItem.start),
+        appReturnPath: `/?tab=${parseLauncherReturnTab(request.query.returnTab)}&locationId=${locationId}`
       })
 
       return reply

@@ -2,11 +2,12 @@ import type { FastifyInstance } from 'fastify'
 import { requireAdmin, requireUser } from '../lib/auth.js'
 import {
   deletePushSubscription,
+  listAdminUsers,
   upsertPushSubscription,
   type AppDatabase
 } from '../lib/database.js'
 import { LogService } from '../services/logService.js'
-import { NotificationService } from '../services/notificationService.js'
+import { NotificationService, type PushDeliveryReport } from '../services/notificationService.js'
 import {
   parseNotificationTemplate,
   type NotificationTemplateKind
@@ -18,6 +19,7 @@ interface NotificationTemplateTestParams {
 
 const NOTIFICATION_TEMPLATE_KINDS = new Set<NotificationTemplateKind>([
   'planningReservation',
+  'sessionReminder',
   'gmAlert',
   'gmArrival',
   'feedback'
@@ -34,6 +36,17 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     client: 'Camille MARTIN',
     reference: 'DEMO-123',
     nb_joueurs: '4'
+  },
+  sessionReminder: {
+    etablissement: 'Escape démo',
+    jour: 'mar.',
+    date: '25/08',
+    heure: '18:30',
+    salle: 'Salle démo',
+    client: 'Camille MARTIN',
+    reference: 'DEMO-123',
+    nb_joueurs: '4',
+    delai: '02:00'
   },
   gmAlert: {
     etablissement: 'Escape démo',
@@ -54,6 +67,25 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     date: '24/08/26 18:30',
     message: 'Ceci est un retour utilisateur de démonstration.'
   }
+}
+
+const PUSH_DISPLAY_CAUSES = [
+  'Les notifications sont désactivées pour 4GMs dans les réglages du téléphone ou du navigateur.',
+  'Un mode Concentration ou Ne pas déranger masque la notification.',
+  'L’appareil est hors ligne : le fournisseur peut conserver la notification et la remettre plus tard.',
+  'Les restrictions de batterie ou d’activité en arrière-plan retardent le navigateur ou la PWA.',
+  'Sur iPhone, 4GMs doit être installée sur l’écran d’accueil et autorisée à envoyer des notifications.'
+]
+
+// Build actionable provider failures while keeping operating-system display limitations explicit and separate.
+const getPushFailureReasons = (report: PushDeliveryReport) => {
+  if (report.registeredDevices === 0) {
+    return ['Aucun appareil Push actif n’est enregistré pour ce compte.']
+  }
+
+  return report.devices
+    .filter(device => device.status !== 'accepted')
+    .map(device => `${device.label} : ${device.message || 'le service Push a refusé la notification.'}`)
 }
 
 // Convert a browser User-Agent and optional model hint into a concise admin-facing device label.
@@ -221,7 +253,18 @@ export const registerPushRoutes = (
     }
 
     try {
-      const body = request.body as { template?: unknown }
+      const body = request.body as { template?: unknown; recipientUserId?: unknown }
+      const recipientUserId = body?.recipientUserId === undefined ? admin.id : Number(body.recipientUserId)
+
+      if (!Number.isInteger(recipientUserId) || recipientUserId <= 0) {
+        return reply.code(400).send({ message: 'Destinataire de test invalide' })
+      }
+
+      const recipient = listAdminUsers(database).find(candidate => candidate.id === recipientUserId)
+      if (!recipient) {
+        return reply.code(404).send({ message: 'Compte destinataire introuvable' })
+      }
+
       const template = parseNotificationTemplate(kind, body?.template)
       const now = Date.now()
       const payload = notificationService.buildTemplatePayload(
@@ -235,17 +278,35 @@ export const registerPushRoutes = (
         },
         template
       )
-      const sent = await notificationService.sendToUser(admin.id, payload, {
+      const delivery = await notificationService.sendToUserDetailed(recipient.id, payload, {
         senderUserId: admin.id,
-        historyBatchId: `4gms-template-test-${kind}-${admin.id}-${now}`
+        historyBatchId: `4gms-template-test-${kind}-${admin.id}-${recipient.id}-${now}`
+      })
+      const outcome = delivery.acceptedDevices === 0
+        ? 'failed'
+        : delivery.failedDevices > 0
+          ? 'partial'
+          : 'accepted'
+      const failureReasons = getPushFailureReasons(delivery)
+
+      logService.write(outcome === 'failed' ? 'warning' : 'ok', 'push', 'Notification de personnalisation testée', {
+        adminUserId: admin.id,
+        recipientUserId: recipient.id,
+        kind,
+        outcome,
+        acceptedDevices: delivery.acceptedDevices,
+        failedDevices: delivery.failedDevices
       })
 
-      if (sent === 0) {
-        return reply.code(409).send({ message: 'Aucun appareil Push actif pour ton compte administrateur' })
+      return {
+        success: outcome !== 'failed',
+        outcome,
+        recipient: { id: recipient.id, email: recipient.email },
+        delivery,
+        failureReasons,
+        possibleDisplayCauses: PUSH_DISPLAY_CAUSES,
+        confirmationLimit: 'Une acceptation par le service Push ne garantit pas que le téléphone a effectivement affiché la notification.'
       }
-
-      logService.write('ok', 'push', 'Notification de personnalisation envoyée', { userId: admin.id, kind, sent })
-      return { success: true, sent }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Modèle de notification invalide'
       return reply.code(400).send({ message })

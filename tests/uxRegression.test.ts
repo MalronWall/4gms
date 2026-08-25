@@ -38,8 +38,8 @@ describe('v1.0 UX regressions', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const planningRoute = read('src/backend/routes/planning.ts')
 
-    expect(planning).toContain("return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}`")
-    expect(stats).toContain("`/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}`")
+    expect(planning).toContain("return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}?returnTab=planning`")
+    expect(stats).toContain("`/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}?returnTab=stats`")
     expect(planningRoute).toContain('const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}`')
     expect(planningRoute).not.toContain("searchParams.set('bookingId'")
     expect(planningRoute).not.toContain("searchParams.set('slotId'")
@@ -203,7 +203,7 @@ describe('v1.0 UX regressions', () => {
     expect(planning).toContain('const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}`')
   })
 
-  it('supports editable notification content, provenance, persistence and up to two actions', () => {
+  it('supports editable notification content, recipient diagnostics and safe actions', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const serviceWorker = read('public/sw.js')
     const notificationService = read('src/backend/services/notificationService.ts')
@@ -220,8 +220,11 @@ describe('v1.0 UX regressions', () => {
     expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
     expect(serviceWorker).toContain("credentials: 'include'")
     expect(notificationService).toContain("buildTemplatePayload('planningReservation'")
-    expect(admin).toContain("label: 'Fermer la notification'")
+    expect(admin).not.toContain("label: 'Fermer la notification'")
     expect(admin).toContain("label: \"Envoyer « J'arrive » à ceux sur place\"")
+    expect(admin).toContain("key: 'sessionReminder' as const")
+    expect(admin).toContain('v-model.number="notificationTestRecipientId"')
+    expect(admin).toContain('notificationTestResult.confirmationLimit')
     expect(admin).toContain("key: 'gmArrival' as const")
   })
 

@@ -163,7 +163,7 @@ describe('planning realtime and reservation UX', () => {
     expect(planningView).toContain('formatReservedCount')
     expect(planningView).toContain("créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}")
     expect(planningView).toContain('Paramètres → Établissements → Accès personnel 4escape')
-    expect(planningView).toContain('formatPlanningSyncCadence()')
+    expect(planningView).toContain('formatPlanningSyncCadence(planningSyncSchedule.value)')
   })
 })
 

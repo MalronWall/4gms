@@ -2,11 +2,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import webpush from 'web-push'
 import {
   createDatabase,
   createNotificationHistoryEntry,
   createUser,
-  listNotificationHistory
+  listNotificationHistory,
+  listPushSubscriptionsForUser,
+  upsertPushSubscription
 } from '../src/backend/lib/database.js'
 import type { LogService } from '../src/backend/services/logService.js'
 import { NotificationService } from '../src/backend/services/notificationService.js'
@@ -15,6 +18,72 @@ const root = path.resolve(process.cwd())
 const read = (file: string) => readFileSync(path.join(root, file), 'utf8')
 
 describe('administrator notification history', () => {
+  it('reports accepted and expired devices independently while removing stale subscriptions', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-delivery-report-'))
+    const database = createDatabase(dataDir)
+    const logService = { write: vi.fn() } as unknown as LogService
+    const sendNotification = vi.spyOn(webpush, 'sendNotification')
+      .mockResolvedValueOnce({ statusCode: 201 } as never)
+      .mockRejectedValueOnce(Object.assign(new Error('Gone'), { statusCode: 410 }))
+      .mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }))
+
+    try {
+      const userId = createUser(database, 'delivery-report@example.com', 'hash', false)
+      upsertPushSubscription(database, userId, {
+        endpoint: 'https://push.example.test/active',
+        p256dh: 'active-key',
+        auth: 'active-auth',
+        deviceLabel: 'Pixel actif',
+        userAgent: null
+      })
+      upsertPushSubscription(database, userId, {
+        endpoint: 'https://push.example.test/expired',
+        p256dh: 'expired-key',
+        auth: 'expired-auth',
+        deviceLabel: 'iPhone expiré',
+        userAgent: null
+      })
+      upsertPushSubscription(database, userId, {
+        endpoint: 'https://push.example.test/rejected',
+        p256dh: 'rejected-key',
+        auth: 'rejected-auth',
+        deviceLabel: 'Safari refusé',
+        userAgent: null
+      })
+      const service = new NotificationService(dataDir, database, logService)
+      const report = await service.sendToUserDetailed(userId, { title: 'Test', body: 'Diagnostic' })
+
+      expect(report).toEqual({
+        registeredDevices: 3,
+        acceptedDevices: 1,
+        failedDevices: 2,
+        devices: [
+          { label: 'Pixel actif', status: 'accepted', statusCode: null, message: null },
+          {
+            label: 'iPhone expiré',
+            status: 'expired',
+            statusCode: 410,
+            message: 'Abonnement Push expiré et supprimé (HTTP 410)'
+          },
+          {
+            label: 'Safari refusé',
+            status: 'failed',
+            statusCode: 403,
+            message: 'Authentification Push refusée par le fournisseur (HTTP 403)'
+          }
+        ]
+      })
+      expect(listPushSubscriptionsForUser(database, userId).map(subscription => subscription.deviceLabel)).toEqual([
+        'Pixel actif',
+        'Safari refusé'
+      ])
+    } finally {
+      sendNotification.mockRestore()
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps one received row per recipient and groups one user-triggered send across all recipients', async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-'))
     const database = createDatabase(dataDir)

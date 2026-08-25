@@ -1,7 +1,7 @@
 import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 
-export type NotificationActionTarget = 'app' | 'close' | 'arrive' | 'booking'
-export type NotificationTemplateKind = 'planningReservation' | 'gmAlert' | 'gmArrival' | 'feedback'
+export type NotificationActionTarget = 'app' | 'arrive' | 'booking'
+export type NotificationTemplateKind = 'planningReservation' | 'sessionReminder' | 'gmAlert' | 'gmArrival' | 'feedback'
 
 export interface NotificationActionTemplate {
   label: string
@@ -19,17 +19,19 @@ export interface NotificationTemplate {
 
 export interface NotificationTemplates {
   planningReservation: NotificationTemplate
+  sessionReminder: NotificationTemplate
   gmAlert: NotificationTemplate
   gmArrival: NotificationTemplate
   feedback: NotificationTemplate
 }
 
 const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
-const ACTION_TARGETS = new Set<NotificationActionTarget>(['app', 'close', 'arrive', 'booking'])
+const ACTION_TARGETS = new Set<NotificationActionTarget>(['app', 'arrive', 'booking'])
 const LEGACY_NAVIGATION_TARGETS = new Set(['planning', 'stats', 'settings'])
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
+  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   feedback: new Set(['email', 'date', 'message'])
@@ -43,6 +45,14 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
     requireInteraction: false,
     clickTarget: 'booking',
     actions: []
+  },
+  sessionReminder: {
+    source: '',
+    title: 'Rappel de session',
+    body: 'Prépare-toi pour être à l’heure : ta prochaine game est le {jour} {date} à {heure}.',
+    requireInteraction: false,
+    clickTarget: 'booking',
+    actions: [{ label: 'Ouvrir réservation', target: 'booking' }]
   },
   gmAlert: {
     source: '',
@@ -58,7 +68,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
     body: '{etablissement} · {salle} · {type}',
     requireInteraction: false,
     clickTarget: 'app',
-    actions: [{ label: 'Fermer', target: 'close' }]
+    actions: []
   },
   feedback: {
     source: '{email}',
@@ -88,6 +98,11 @@ const normalizeActionTarget = (value: unknown): NotificationActionTarget | null 
     return 'app'
   }
 
+  // Previously saved close targets are retired from customization and safely become the app entry point.
+  if (value === 'close') {
+    return 'app'
+  }
+
   return ACTION_TARGETS.has(value as NotificationActionTarget)
     ? value as NotificationActionTarget
     : null
@@ -100,7 +115,7 @@ const actionTargetAllowedForKind = (kind: NotificationTemplateKind, target: Noti
   }
 
   if (target === 'booking') {
-    return kind === 'planningReservation'
+    return kind === 'planningReservation' || kind === 'sessionReminder'
   }
 
   return true
@@ -136,7 +151,12 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
   const requireInteraction = record.requireInteraction === true
   const normalizedClickTarget = normalizeActionTarget(record.clickTarget) ?? 'app'
   const clickTarget = actionTargetAllowedForKind(kind, normalizedClickTarget) ? normalizedClickTarget : 'app'
-  const actions = Array.isArray(record.actions) ? record.actions.map(action => parseAction(kind, action)) : []
+  // Drop retired close buttons from persisted legacy templates without invalidating the remaining customization.
+  const actions = Array.isArray(record.actions)
+    ? record.actions
+        .filter(action => !action || typeof action !== 'object' || (action as Record<string, unknown>).target !== 'close')
+        .map(action => parseAction(kind, action))
+    : []
 
   if (!title || title.length > 140 || !body || body.length > 300 || source.length > 80 || actions.length > 2) {
     throw new Error('Contenu de notification invalide')
@@ -168,6 +188,9 @@ export const parseNotificationTemplates = (value: unknown): NotificationTemplate
 
   return {
     planningReservation: parseTemplate('planningReservation', record.planningReservation),
+    sessionReminder: record.sessionReminder === undefined
+      ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).sessionReminder
+      : parseTemplate('sessionReminder', record.sessionReminder),
     gmAlert: parseTemplate('gmAlert', record.gmAlert),
     gmArrival: record.gmArrival === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).gmArrival

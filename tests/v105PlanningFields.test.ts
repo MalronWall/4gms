@@ -14,6 +14,7 @@ describe('v1.0.5 planning booking metadata', () => {
     expect(settingsRoute).toContain("'icons'")
     expect(settingsRoute).toContain("'comments'")
     expect(database).toContain("['observations', 'TEXT']")
+    expect(database).toContain("['order_comments_json', \"TEXT NOT NULL DEFAULT '[]'\"]")
     expect(database).toContain("['icon_urls_json', \"TEXT NOT NULL DEFAULT '[]'\"]")
   })
 
@@ -31,12 +32,13 @@ describe('v1.0.5 planning booking metadata', () => {
     expect(styles).toContain('grid-column: 1 / -1')
   })
 
-  it('extracts observations from the booking object and reuses the booking image URLs', () => {
+  it('separates booking, customer and order comments while reusing booking image URLs', () => {
     const fourEscape = read('src/backend/services/fourEscapeClient.ts')
 
-    expect(fourEscape).toContain('collectBookingComments(booking.observations')
-    expect(fourEscape).toContain('return `- ${hour} ${entry.content}`')
-    expect(fourEscape).toContain('observations: extractBookingObservations(rawEvent, isBooked, timezone)')
+    expect(fourEscape).toContain('booking?.observations')
+    expect(fourEscape).toContain("'public_observations'")
+    expect(fourEscape).toContain('parseOrderCommentsTemplate')
+    expect(fourEscape).toContain('observations: formatPlanningComments(bookingObservation, clientObservation)')
     expect(fourEscape).toContain('iconUrls: extractIconUrls(rawEvent)')
   })
 })

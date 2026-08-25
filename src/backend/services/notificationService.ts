@@ -64,6 +64,33 @@ interface NotificationSendOptions {
   historyBatchId?: string | null
 }
 
+export type PushDeviceDeliveryStatus = 'accepted' | 'expired' | 'failed'
+
+export interface PushDeviceDeliveryResult {
+  label: string
+  status: PushDeviceDeliveryStatus
+  statusCode: number | null
+  message: string | null
+}
+
+export interface PushDeliveryReport {
+  registeredDevices: number
+  acceptedDevices: number
+  failedDevices: number
+  devices: PushDeviceDeliveryResult[]
+}
+
+// Translate provider status codes into administrator-facing causes without exposing subscription secrets.
+const describePushFailure = (statusCode: number, fallback: string) => {
+  if (statusCode === 400) return 'Abonnement ou contenu Push refusé par le fournisseur (HTTP 400)'
+  if (statusCode === 401 || statusCode === 403) return `Authentification Push refusée par le fournisseur (HTTP ${statusCode})`
+  if (statusCode === 413) return 'Notification trop volumineuse pour le fournisseur Push (HTTP 413)'
+  if (statusCode === 429) return 'Fournisseur Push temporairement saturé ou limité (HTTP 429)'
+  if (statusCode >= 500) return `Fournisseur Push temporairement indisponible (HTTP ${statusCode})`
+  if (statusCode > 0) return `${fallback} (HTTP ${statusCode})`
+  return `Erreur réseau ou fournisseur Push inaccessible : ${fallback}`
+}
+
 // Load persisted VAPID keys or generate them once inside the private data directory.
 const loadOrCreateVapidKeys = (dataDir: string): VapidKeys => {
   const secretsDir = path.join(dataDir, 'secrets')
@@ -105,10 +132,6 @@ const buildPushAction = (
   options: TemplatePayloadOptions
 ): PushAction | null => {
   const action = `${target}:${kind}:${index}`
-
-  if (target === 'close') {
-    return { action, title: label, behavior: 'close' }
-  }
 
   if (target === 'arrive') {
     if (!options.alertContext) {
@@ -187,11 +210,10 @@ export class NotificationService {
     }
   }
 
-  // Send one arbitrary notification to all devices registered for a user.
-  async sendToUser(userId: number, payload: PushPayload, options: NotificationSendOptions = {}) {
+  // Send one arbitrary notification and retain a truthful provider-level result for every registered device.
+  async sendToUserDetailed(userId: number, payload: PushPayload, options: NotificationSendOptions = {}): Promise<PushDeliveryReport> {
     const subscriptions = listPushSubscriptionsForUser(this.database, userId)
-    let sent = 0
-    let lastErrorMessage = subscriptions.length === 0 ? 'Aucun appareil Push actif pour ce compte' : null
+    const devices: PushDeviceDeliveryResult[] = []
 
     for (const subscription of subscriptions) {
       try {
@@ -205,7 +227,12 @@ export class NotificationService {
           TTL: 86_400,
           urgency: 'high'
         })
-        sent += 1
+        devices.push({
+          label: subscription.deviceLabel,
+          status: 'accepted',
+          statusCode: null,
+          message: null
+        })
       } catch (error) {
         const statusCode = typeof error === 'object' && error !== null && 'statusCode' in error
           ? Number((error as { statusCode?: unknown }).statusCode)
@@ -214,17 +241,32 @@ export class NotificationService {
         if (statusCode === 404 || statusCode === 410) {
           deletePushSubscription(this.database, subscription.endpoint)
           this.logService.write('warning', 'push', 'Subscription Push expirée supprimée', { userId, statusCode })
-          lastErrorMessage = `Subscription Push expirée (code HTTP ${statusCode})`
+          devices.push({
+            label: subscription.deviceLabel,
+            status: 'expired',
+            statusCode,
+            message: `Abonnement Push expiré et supprimé (HTTP ${statusCode})`
+          })
           continue
         }
 
         const message = error instanceof Error ? error.message : 'Erreur Web Push inconnue'
-        lastErrorMessage = message
+        devices.push({
+          label: subscription.deviceLabel,
+          status: 'failed',
+          statusCode: statusCode || null,
+          message: describePushFailure(statusCode, message)
+        })
         this.logService.write('error', 'push', 'Échec d’envoi d’une notification Push', { userId, statusCode, message })
       }
     }
 
-    const status = sent > 0 ? 'ok' : 'error'
+    const acceptedDevices = devices.filter(device => device.status === 'accepted').length
+    const failedDevices = subscriptions.length - acceptedDevices
+    const lastErrorMessage = subscriptions.length === 0
+      ? 'Aucun appareil Push actif pour ce compte'
+      : devices.findLast(device => device.status !== 'accepted')?.message ?? null
+    const status = acceptedDevices > 0 ? 'ok' : 'error'
 
     try {
       createNotificationHistoryEntry(this.database, {
@@ -255,7 +297,18 @@ export class NotificationService {
       this.logService.write('warning', 'push', 'Impossible d’enregistrer l’historique de notification', { userId, message })
     }
 
-    return sent
+    return {
+      registeredDevices: subscriptions.length,
+      acceptedDevices,
+      failedDevices,
+      devices
+    }
+  }
+
+  // Preserve the numeric API used by automatic notifications while detailed administrator tests use the full report.
+  async sendToUser(userId: number, payload: PushPayload, options: NotificationSendOptions = {}) {
+    const report = await this.sendToUserDetailed(userId, payload, options)
+    return report.acceptedDevices
   }
 
   // Send one reservation status transition with both the previous and current states available to customization.
@@ -268,7 +321,17 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
-    const bookingUrl = `/?tab=planning&locationId=${encodeURIComponent(String(locationId))}&focus=${encodeURIComponent(item.cacheKey)}`
+    const focusParameters = new URLSearchParams({
+      tab: 'planning',
+      locationId: String(locationId),
+      focus: item.cacheKey,
+      focusBookingId: item.bookingId || '',
+      focusStart: item.start,
+      focusEnd: item.end || '',
+      focusRoomId: item.roomId || '',
+      focusRoomName: item.roomName
+    })
+    const bookingUrl = `/?${focusParameters.toString()}`
     const payload = this.buildTemplatePayload('planningReservation', {
       etablissement: locationLabel,
       date: formatPlanningDate(item.start),

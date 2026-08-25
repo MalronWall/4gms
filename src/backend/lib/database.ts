@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningOrderComment, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
 
 export type AppDatabase = Database.Database
 
@@ -192,6 +192,10 @@ export const createDatabase = (dataDir: string) => {
       customer_name TEXT,
       phone_number TEXT,
       customer_email TEXT,
+      booking_observation TEXT,
+      client_observation TEXT,
+      order_id TEXT,
+      order_comments_json TEXT NOT NULL DEFAULT '[]',
       observations TEXT,
       icon_urls_json TEXT NOT NULL DEFAULT '[]',
       payment_status TEXT NOT NULL,
@@ -263,6 +267,7 @@ export const createDatabase = (dataDir: string) => {
       planning_fields_json TEXT NOT NULL,
       planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
       planning_reserved_only INTEGER NOT NULL DEFAULT 0,
+      planning_hide_past INTEGER NOT NULL DEFAULT 0,
       primary_color TEXT NOT NULL DEFAULT 'red',
       background_theme TEXT NOT NULL DEFAULT 'dark',
       location_order_json TEXT NOT NULL DEFAULT '[]',
@@ -300,6 +305,8 @@ export const createDatabase = (dataDir: string) => {
       reservation_cancellation_enabled INTEGER NOT NULL DEFAULT 1,
       reservation_anonymous_enabled INTEGER NOT NULL DEFAULT 1,
       reservation_unfinalized_enabled INTEGER NOT NULL DEFAULT 1,
+      session_reminder_enabled INTEGER NOT NULL DEFAULT 0,
+      session_reminder_lead_minutes INTEGER NOT NULL DEFAULT 120,
       alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 0,
       support_alert_enabled INTEGER NOT NULL DEFAULT 0,
       support_days_json TEXT NOT NULL DEFAULT '[]',
@@ -308,6 +315,23 @@ export const createDatabase = (dataDir: string) => {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS session_reminder_deliveries (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      operational_day_key TEXT NOT NULL,
+      session_cache_key TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_attempt_at TEXT,
+      delivered_at TEXT,
+      last_error TEXT,
+      PRIMARY KEY (user_id, location_id, operational_day_key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_cleanup
+      ON session_reminder_deliveries(operational_day_key);
 
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -401,6 +425,10 @@ export const createDatabase = (dataDir: string) => {
     database.exec('ALTER TABLE user_preferences ADD COLUMN planning_reserved_only INTEGER NOT NULL DEFAULT 0')
   }
 
+  if (!preferenceColumns.some(column => column.name === 'planning_hide_past')) {
+    database.exec('ALTER TABLE user_preferences ADD COLUMN planning_hide_past INTEGER NOT NULL DEFAULT 0')
+  }
+
   if (!preferenceColumns.some(column => column.name === 'primary_color')) {
     database.exec("ALTER TABLE user_preferences ADD COLUMN primary_color TEXT NOT NULL DEFAULT 'red'")
   }
@@ -434,6 +462,10 @@ export const createDatabase = (dataDir: string) => {
     ['booking_id', 'TEXT'],
     ['phone_number', 'TEXT'],
     ['customer_email', 'TEXT'],
+    ['booking_observation', 'TEXT'],
+    ['client_observation', 'TEXT'],
+    ['order_id', 'TEXT'],
+    ['order_comments_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['observations', 'TEXT'],
     ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"]
   ] as const
@@ -463,6 +495,8 @@ export const createDatabase = (dataDir: string) => {
     ['reservation_cancellation_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['reservation_anonymous_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['reservation_unfinalized_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['session_reminder_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session_reminder_lead_minutes', 'INTEGER NOT NULL DEFAULT 120'],
     ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_alert_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_days_json', "TEXT NOT NULL DEFAULT '[]'"]
@@ -1237,6 +1271,8 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservation_cancellation_enabled AS reservationCancellationEnabled,
       reservation_anonymous_enabled AS reservationAnonymousEnabled,
       reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
+      session_reminder_enabled AS sessionReminderEnabled,
+      session_reminder_lead_minutes AS sessionReminderLeadMinutes,
       alerts_on_shift_enabled AS alertsOnShiftEnabled,
       support_alert_enabled AS supportAlertEnabled,
       support_days_json AS supportDaysJson
@@ -1259,6 +1295,8 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservationCancellationEnabled: number
       reservationAnonymousEnabled: number
       reservationUnfinalizedEnabled: number
+      sessionReminderEnabled: number
+      sessionReminderLeadMinutes: number
       alertsOnShiftEnabled: number
       supportAlertEnabled: number
       supportDaysJson: string
@@ -1281,6 +1319,8 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
         reservationCancellationEnabled: row.reservationCancellationEnabled === 1,
         reservationAnonymousEnabled: row.reservationAnonymousEnabled === 1,
         reservationUnfinalizedEnabled: row.reservationUnfinalizedEnabled === 1,
+        sessionReminderEnabled: row.sessionReminderEnabled === 1,
+        sessionReminderLeadMinutes: row.sessionReminderLeadMinutes,
         alertsOnShiftEnabled: row.alertsOnShiftEnabled === 1,
         supportAlertEnabled: row.supportAlertEnabled === 1,
         supportDays
@@ -1373,6 +1413,10 @@ interface PlanningCacheRow {
   customer_name: string | null
   phone_number: string | null
   customer_email: string | null
+  booking_observation: string | null
+  client_observation: string | null
+  order_id: string | null
+  order_comments_json: string
   observations: string | null
   icon_urls_json: string
   payment_status: PlanningItem['paymentStatus']
@@ -1388,6 +1432,7 @@ interface PlanningCacheRow {
 const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
   let gmExternalIds: string[] = []
   let iconUrls: string[] = []
+  let orderComments: PlanningOrderComment[] = []
 
   try {
     const parsed = JSON.parse(row.gm_external_ids_json) as unknown
@@ -1407,6 +1452,21 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     iconUrls = []
   }
 
+  try {
+    const parsed = JSON.parse(row.order_comments_json) as unknown
+    orderComments = Array.isArray(parsed)
+      ? parsed.filter((value): value is PlanningOrderComment => {
+          if (!value || typeof value !== 'object') return false
+          const record = value as Record<string, unknown>
+          return typeof record.author === 'string'
+            && typeof record.content === 'string'
+            && (record.createdAt === null || typeof record.createdAt === 'string')
+        })
+      : []
+  } catch {
+    orderComments = []
+  }
+
   return {
     id: row.event_id,
     cacheKey: row.cache_key,
@@ -1421,6 +1481,10 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     customerName: row.customer_name,
     phoneNumber: row.phone_number,
     customerEmail: row.customer_email,
+    bookingObservation: row.booking_observation,
+    clientObservation: row.client_observation,
+    orderId: row.order_id,
+    orderComments,
     observations: row.observations,
     iconUrls,
     paymentStatus: row.payment_status,
@@ -1450,6 +1514,10 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       customer_name,
       phone_number,
       customer_email,
+      booking_observation,
+      client_observation,
+      order_id,
+      order_comments_json,
       observations,
       icon_urls_json,
       payment_status,
@@ -1492,6 +1560,10 @@ export const replacePlanningCache = (
         customer_name,
         phone_number,
         customer_email,
+        booking_observation,
+        client_observation,
+        order_id,
+        order_comments_json,
         observations,
         icon_urls_json,
         payment_status,
@@ -1502,7 +1574,7 @@ export const replacePlanningCache = (
         booking_reference,
         booking_source,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1521,6 +1593,10 @@ export const replacePlanningCache = (
         item.customerName,
         item.phoneNumber ?? null,
         item.customerEmail ?? null,
+        item.bookingObservation ?? null,
+        item.clientObservation ?? null,
+        item.orderId ?? null,
+        JSON.stringify(item.orderComments ?? []),
         item.observations ?? null,
         JSON.stringify(item.iconUrls ?? []),
         item.paymentStatus,
@@ -1591,6 +1667,10 @@ export const replacePlanningCacheRange = (
         customer_name,
         phone_number,
         customer_email,
+        booking_observation,
+        client_observation,
+        order_id,
+        order_comments_json,
         observations,
         icon_urls_json,
         payment_status,
@@ -1601,7 +1681,7 @@ export const replacePlanningCacheRange = (
         booking_reference,
         booking_source,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1620,6 +1700,10 @@ export const replacePlanningCacheRange = (
         item.customerName,
         item.phoneNumber ?? null,
         item.customerEmail ?? null,
+        item.bookingObservation ?? null,
+        item.clientObservation ?? null,
+        item.orderId ?? null,
+        JSON.stringify(item.orderComments ?? []),
         item.observations ?? null,
         JSON.stringify(item.iconUrls ?? []),
         item.paymentStatus,
@@ -1734,6 +1818,8 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
            reservation_cancellation_enabled AS reservationCancellationEnabled,
            reservation_anonymous_enabled AS reservationAnonymousEnabled,
            reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
+           session_reminder_enabled AS sessionReminderEnabled,
+           session_reminder_lead_minutes AS sessionReminderLeadMinutes,
            alerts_on_shift_enabled AS alertsOnShiftEnabled,
            support_alert_enabled AS supportAlertEnabled, support_days_json AS supportDaysJson
     FROM user_notification_preferences
@@ -1744,6 +1830,8 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationCancellationEnabled: number
     reservationAnonymousEnabled: number
     reservationUnfinalizedEnabled: number
+    sessionReminderEnabled: number
+    sessionReminderLeadMinutes: number
     alertsOnShiftEnabled: number
     supportAlertEnabled: number
     supportDaysJson: string
@@ -1768,6 +1856,8 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationCancellationEnabled: row ? row.reservationCancellationEnabled === 1 : true,
     reservationAnonymousEnabled: row ? row.reservationAnonymousEnabled === 1 : true,
     reservationUnfinalizedEnabled: row ? row.reservationUnfinalizedEnabled === 1 : true,
+    sessionReminderEnabled: row?.sessionReminderEnabled === 1,
+    sessionReminderLeadMinutes: row?.sessionReminderLeadMinutes ?? 120,
     alertsOnShiftEnabled: row?.alertsOnShiftEnabled === 1,
     supportAlertEnabled: row?.supportAlertEnabled === 1,
     supportDays
@@ -1796,6 +1886,8 @@ export const setUserNotificationOptions = (
     reservationCancellationEnabled?: boolean
     reservationAnonymousEnabled?: boolean
     reservationUnfinalizedEnabled?: boolean
+    sessionReminderEnabled?: boolean
+    sessionReminderLeadMinutes?: number
     alertsOnShiftEnabled: boolean
     supportAlertEnabled: boolean
     supportDays: string[]
@@ -1806,20 +1898,29 @@ export const setUserNotificationOptions = (
   const reservationCancellationEnabled = options.reservationCancellationEnabled ?? current.reservationCancellationEnabled
   const reservationAnonymousEnabled = options.reservationAnonymousEnabled ?? current.reservationAnonymousEnabled
   const reservationUnfinalizedEnabled = options.reservationUnfinalizedEnabled ?? current.reservationUnfinalizedEnabled
+  const sessionReminderEnabled = options.sessionReminderEnabled ?? current.sessionReminderEnabled
+  const sessionReminderLeadMinutes = options.sessionReminderLeadMinutes ?? current.sessionReminderLeadMinutes
+
+  if (!Number.isInteger(sessionReminderLeadMinutes) || sessionReminderLeadMinutes < 1 || sessionReminderLeadMinutes > 1439) {
+    throw new Error('Le délai du rappel de session doit être compris entre 00:01 et 23:59')
+  }
 
   database.prepare(`
     INSERT INTO user_notification_preferences (
       user_id, location_id, enabled,
       reservation_booked_enabled, reservation_cancellation_enabled,
       reservation_anonymous_enabled, reservation_unfinalized_enabled,
+      session_reminder_enabled, session_reminder_lead_minutes,
       alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, location_id) DO UPDATE SET
       enabled = excluded.enabled,
       reservation_booked_enabled = excluded.reservation_booked_enabled,
       reservation_cancellation_enabled = excluded.reservation_cancellation_enabled,
       reservation_anonymous_enabled = excluded.reservation_anonymous_enabled,
       reservation_unfinalized_enabled = excluded.reservation_unfinalized_enabled,
+      session_reminder_enabled = excluded.session_reminder_enabled,
+      session_reminder_lead_minutes = excluded.session_reminder_lead_minutes,
       alerts_on_shift_enabled = excluded.alerts_on_shift_enabled,
       support_alert_enabled = excluded.support_alert_enabled,
       support_days_json = excluded.support_days_json,
@@ -1832,6 +1933,8 @@ export const setUserNotificationOptions = (
     reservationCancellationEnabled ? 1 : 0,
     reservationAnonymousEnabled ? 1 : 0,
     reservationUnfinalizedEnabled ? 1 : 0,
+    sessionReminderEnabled ? 1 : 0,
+    sessionReminderLeadMinutes,
     options.alertsOnShiftEnabled ? 1 : 0,
     options.supportAlertEnabled ? 1 : 0,
     JSON.stringify(options.supportDays),
@@ -2081,13 +2184,14 @@ export const listNotificationHistory = (
 export const getUserPlanningPreferences = (database: AppDatabase, userId: number): UserPlanningPreferences => {
   const row = database.prepare(`
     SELECT planning_view AS planningView, planning_fields_json AS planningFieldsJson, planning_day_start_hour AS planningDayStartHour,
-           planning_reserved_only AS planningReservedOnly, location_order_json AS locationOrderJson
+           planning_reserved_only AS planningReservedOnly, planning_hide_past AS planningHidePast,
+           location_order_json AS locationOrderJson
     FROM user_preferences
     WHERE user_id = ?
-  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number; planningReservedOnly: number; locationOrderJson: string } | undefined
+  `).get(userId) as { planningView: string; planningFieldsJson: string; planningDayStartHour: number; planningReservedOnly: number; planningHidePast: number; locationOrderJson: string } | undefined
 
   if (!row) {
-    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6, reservedOnly: false, locationOrder: [] }
+    return { view: 'cards', fields: [...DEFAULT_PLANNING_FIELDS], dayStartHour: 6, reservedOnly: false, hidePast: false, locationOrder: [] }
   }
 
   let fields = [...DEFAULT_PLANNING_FIELDS]
@@ -2117,25 +2221,41 @@ export const getUserPlanningPreferences = (database: AppDatabase, userId: number
   }
 
   fields = [...new Set<PlanningField>(['date', 'start', 'room', ...fields])]
-  return { view, fields, dayStartHour, reservedOnly: row.planningReservedOnly === 1, locationOrder }
+  return {
+    view,
+    fields,
+    dayStartHour,
+    reservedOnly: row.planningReservedOnly === 1,
+    hidePast: row.planningHidePast === 1,
+    locationOrder
+  }
 }
 
 // Persist a user's planning view and visible field selection.
 export const setUserPlanningPreferences = (
   database: AppDatabase,
   userId: number,
-  preferences: Pick<UserPlanningPreferences, 'view' | 'fields' | 'dayStartHour' | 'reservedOnly'>
+  preferences: Pick<UserPlanningPreferences, 'view' | 'fields' | 'dayStartHour' | 'reservedOnly' | 'hidePast'>
 ) => {
   database.prepare(`
-    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, planning_hide_past, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       planning_view = excluded.planning_view,
       planning_fields_json = excluded.planning_fields_json,
       planning_day_start_hour = excluded.planning_day_start_hour,
       planning_reserved_only = excluded.planning_reserved_only,
+      planning_hide_past = excluded.planning_hide_past,
       updated_at = excluded.updated_at
-  `).run(userId, preferences.view, JSON.stringify(preferences.fields), preferences.dayStartHour, preferences.reservedOnly ? 1 : 0, new Date().toISOString())
+  `).run(
+    userId,
+    preferences.view,
+    JSON.stringify(preferences.fields),
+    preferences.dayStartHour,
+    preferences.reservedOnly ? 1 : 0,
+    preferences.hidePast ? 1 : 0,
+    new Date().toISOString()
+  )
 }
 
 
@@ -2143,12 +2263,12 @@ export const setUserPlanningPreferences = (
 export const setUserLocationOrder = (database: AppDatabase, userId: number, locationOrder: number[]) => {
   const existing = getUserPlanningPreferences(database, userId)
   database.prepare(`
-    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, background_theme, location_order_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO user_preferences (user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, planning_hide_past, primary_color, background_theme, location_order_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       location_order_json = excluded.location_order_json,
       updated_at = excluded.updated_at
-  `).run(userId, existing.view, JSON.stringify(existing.fields), existing.dayStartHour, existing.reservedOnly ? 1 : 0, getUserPrimaryColor(database, userId), getUserThemeBackground(database, userId), JSON.stringify(locationOrder), new Date().toISOString())
+  `).run(userId, existing.view, JSON.stringify(existing.fields), existing.dayStartHour, existing.reservedOnly ? 1 : 0, existing.hidePast ? 1 : 0, getUserPrimaryColor(database, userId), getUserThemeBackground(database, userId), JSON.stringify(locationOrder), new Date().toISOString())
 }
 
 // Sort locations according to the user's saved order while keeping new establishments at the end.
@@ -2247,8 +2367,8 @@ export const setUserThemeBackground = (database: AppDatabase, userId: number, ba
   const primaryColor = getUserPrimaryColor(database, userId)
   database.prepare(`
     INSERT INTO user_preferences (
-      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, background_theme, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, planning_hide_past, primary_color, background_theme, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       background_theme = excluded.background_theme,
       updated_at = excluded.updated_at
@@ -2258,6 +2378,7 @@ export const setUserThemeBackground = (database: AppDatabase, userId: number, ba
     JSON.stringify(existing.fields),
     existing.dayStartHour,
     existing.reservedOnly ? 1 : 0,
+    existing.hidePast ? 1 : 0,
     primaryColor,
     background,
     new Date().toISOString()
@@ -2287,8 +2408,8 @@ export const setUserPrimaryColor = (database: AppDatabase, userId: number, prima
   const existing = getUserPlanningPreferences(database, userId)
   database.prepare(`
     INSERT INTO user_preferences (
-      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, primary_color, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      user_id, planning_view, planning_fields_json, planning_day_start_hour, planning_reserved_only, planning_hide_past, primary_color, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET
       primary_color = excluded.primary_color,
       updated_at = excluded.updated_at
@@ -2298,6 +2419,7 @@ export const setUserPrimaryColor = (database: AppDatabase, userId: number, prima
     JSON.stringify(existing.fields),
     existing.dayStartHour,
     existing.reservedOnly ? 1 : 0,
+    existing.hidePast ? 1 : 0,
     primaryColor,
     new Date().toISOString()
   )

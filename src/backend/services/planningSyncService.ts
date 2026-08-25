@@ -12,7 +12,8 @@ import {
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
-import { FourEscapeClient, mergeNormalizedPlanningItems } from './fourEscapeClient.js'
+import { FourEscapeClient, formatPlanningComments, mergeNormalizedPlanningItems } from './fourEscapeClient.js'
+import { getFourEscapePlanningDate } from './fourEscapePlanningDate.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import {
@@ -32,10 +33,106 @@ import { realtimeService } from './realtimeService.js'
 import { getReservationStatusKey, type ReservationStatusKey } from './reservationStatus.js'
 
 const syncQueues = new Map<number, Promise<unknown>>()
+const ORDER_COMMENT_CONCURRENCY = 5
 
 type PlanningSyncNow = Date | (() => Date)
 
 const resolvePlanningSyncNow = (value: PlanningSyncNow) => value instanceof Date ? value : value()
+
+interface OrderCommentsClient {
+  fetchOrderComments: FourEscapeClient['fetchOrderComments']
+}
+
+// Enrich only Planning snapshots, deduplicating order requests and preserving cached comments on partial failures.
+export const enrichPlanningItemsWithOrderComments = async (
+  client: OrderCommentsClient,
+  items: PlanningItem[],
+  previousItems: PlanningItem[]
+) => {
+  const previousByOrderId = new Map(
+    previousItems
+      .filter(item => Boolean(item.orderId))
+      .map(item => [item.orderId as string, item])
+  )
+  const previousByBookingId = new Map(
+    previousItems
+      .filter(item => Boolean(item.bookingId))
+      .map(item => [item.bookingId as string, item])
+  )
+  const previousByCacheKey = new Map(previousItems.map(item => [item.cacheKey, item]))
+  const findPreviousItem = (item: PlanningItem) => {
+    const direct = item.orderId ? previousByOrderId.get(item.orderId) : null
+    if (direct) return direct
+
+    const fallback = (item.bookingId ? previousByBookingId.get(item.bookingId) : null)
+      || previousByCacheKey.get(item.cacheKey)
+
+    return item.orderId && fallback?.orderId && fallback.orderId !== item.orderId
+      ? undefined
+      : fallback
+  }
+  const recoveredItems = items.map(item => {
+    const previous = findPreviousItem(item)
+
+    return {
+      ...item,
+      orderId: item.isBooked ? item.orderId || previous?.orderId || null : null
+    }
+  })
+  const orders = new Map<string, string>()
+
+  for (const item of recoveredItems) {
+    if (item.orderId && !orders.has(item.orderId)) {
+      orders.set(item.orderId, getFourEscapePlanningDate(item.start))
+    }
+  }
+
+  const commentsByOrderId = new Map<string, Awaited<ReturnType<OrderCommentsClient['fetchOrderComments']>>>()
+  const failedOrderIds = new Set<string>()
+  const entries = [...orders.entries()]
+
+  for (let index = 0; index < entries.length; index += ORDER_COMMENT_CONCURRENCY) {
+    const batch = entries.slice(index, index + ORDER_COMMENT_CONCURRENCY)
+    const results = await Promise.all(batch.map(async ([orderId, refererDate]) => {
+      try {
+        return { orderId, comments: await client.fetchOrderComments(orderId, refererDate), failed: false as const }
+      } catch {
+        return { orderId, comments: [], failed: true as const }
+      }
+    }))
+
+    for (const result of results) {
+      if (result.failed) {
+        failedOrderIds.add(result.orderId)
+      } else {
+        commentsByOrderId.set(result.orderId, result.comments)
+      }
+    }
+  }
+
+  const enrichedItems = recoveredItems.map(item => {
+    const previous = findPreviousItem(item)
+    const orderComments = !item.isBooked
+      ? []
+      : item.orderId && commentsByOrderId.has(item.orderId)
+        ? commentsByOrderId.get(item.orderId) || []
+        : item.orderId && failedOrderIds.has(item.orderId)
+          ? previous?.orderComments ?? []
+          : item.orderComments ?? previous?.orderComments ?? []
+
+    return {
+      ...item,
+      orderComments,
+      observations: formatPlanningComments(item.bookingObservation, item.clientObservation, orderComments)
+    }
+  })
+
+  return {
+    items: enrichedItems,
+    requestedOrderCount: orders.size,
+    failedOrderCount: failedOrderIds.size
+  }
+}
 
 export interface PlanningSyncResult {
   locationId: number
@@ -290,8 +387,10 @@ const performLocationPlanningSync = async (
     const rooms = [...new Map(
       snapshots.flatMap(snapshot => snapshot.rooms).map(room => [room.externalId, room])
     ).values()]
+    const mergedItems = mergeNormalizedPlanningItems(snapshots.map(part => part.items))
+    const commentEnrichment = await enrichPlanningItemsWithOrderComments(client, mergedItems, previous)
     const snapshot = {
-      items: mergeNormalizedPlanningItems(snapshots.map(part => part.items)),
+      items: commentEnrichment.items,
       planningMembers,
       rooms,
       diagnostics: {
@@ -301,6 +400,14 @@ const performLocationPlanningSync = async (
         roomCount: rooms.length,
         planningMemberCount: planningMembers.length
       }
+    }
+
+    if (commentEnrichment.failedOrderCount > 0) {
+      logService.write('warning', 'planning-comments', 'Certains commentaires 4escape n’ont pas pu être actualisés', {
+        locationId,
+        requestedOrderCount: commentEnrichment.requestedOrderCount,
+        failedOrderCount: commentEnrichment.failedOrderCount
+      })
     }
     const syncedAt = new Date().toISOString()
 
@@ -373,8 +480,8 @@ const performLocationPlanningTodaySync = async (
 
   const currentRange = getCurrentOperationalPlanningWindow(now, timezone)
   const range = getOperationalPlanningWindow(now, timezone, pastDays)
-  const previous = listPlanningCache(database, locationId)
-    .filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
+  const cachedPlanning = listPlanningCache(database, locationId)
+  const previous = cachedPlanning.filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
 
   logService.write('info', 'planning-today-sync', 'Synchronisation du planning de la journée démarrée', {
     locationId,
@@ -394,9 +501,19 @@ const performLocationPlanningTodaySync = async (
       start: range.start,
       end: range.end
     })
-    const items = snapshot.items.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
+    const scopedItems = snapshot.items.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
+    const commentEnrichment = await enrichPlanningItemsWithOrderComments(client, scopedItems, cachedPlanning)
+    const items = commentEnrichment.items
     const currentItems = items.filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
     const syncedAt = new Date().toISOString()
+
+    if (commentEnrichment.failedOrderCount > 0) {
+      logService.write('warning', 'planning-comments', 'Certains commentaires 4escape n’ont pas pu être actualisés', {
+        locationId,
+        requestedOrderCount: commentEnrichment.requestedOrderCount,
+        failedOrderCount: commentEnrichment.failedOrderCount
+      })
+    }
 
     mergeGmMembers(database, locationId, snapshot.planningMembers)
     mergeEscapeRooms(database, locationId, snapshot.rooms)

@@ -4744,13 +4744,28 @@ h3 {
 
 @keyframes planning-focus-pulse {
   0%, 100% {
-    outline-color: color-mix(in srgb, var(--primary) 100%, transparent);
+    outline-color: color-mix(in srgb, var(--primary) 0%, transparent);
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
   }
 
-  50% {
-    outline-color: color-mix(in srgb, var(--primary) 28%, transparent);
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 16%, transparent);
+  35%, 55% {
+    outline-color: color-mix(in srgb, var(--primary) 100%, transparent);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 18%, transparent);
+  }
+}
+
+/* Table-row outlines are inconsistent on Safari, so fade the cells with the same pulse as a fallback. */
+.planning-table tr.planning-focus-highlight > td {
+  animation: planning-focus-table-pulse 800ms ease-in-out 3;
+}
+
+@keyframes planning-focus-table-pulse {
+  0%, 100% {
+    background: transparent;
+  }
+
+  35%, 55% {
+    background: color-mix(in srgb, var(--primary) 16%, var(--surface));
   }
 }
 
@@ -4836,6 +4851,7 @@ h3 {
 
 .planning-filter-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;

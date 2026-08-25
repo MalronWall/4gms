@@ -5,9 +5,11 @@ import { loadOrCreateEncryptionKey } from './lib/encryption.js'
 import { scheduleDailyGmSync } from './jobs/gmSync.js'
 import { scheduleAvailabilityCatalogSync } from './jobs/availabilityCatalogSync.js'
 import { schedulePlanningSync, syncDuePlanningLocations } from './jobs/planningSync.js'
+import { runSessionReminderStartupSequence, scheduleSessionReminders } from './jobs/sessionReminder.js'
 import { scheduleStatsSync, syncDueStatsLocations } from './jobs/statsSync.js'
 import { LogService } from './services/logService.js'
 import { NotificationService } from './services/notificationService.js'
+import { sendDueSessionReminders } from './services/sessionReminderService.js'
 
 const config = loadConfig()
 const database = createDatabase(config.dataDir)
@@ -34,25 +36,51 @@ const planningSyncTask = schedulePlanningSync(
   logService,
   notificationService
 )
+let resolveSessionReminderReadiness = () => {}
+let isClosing = false
+const sessionReminderReadiness = new Promise<void>(resolve => {
+  resolveSessionReminderReadiness = resolve
+})
+const sessionReminderTask = scheduleSessionReminders(
+  database,
+  config.timezone,
+  notificationService,
+  logService,
+  sessionReminderReadiness,
+  () => isClosing
+)
 const statsSyncTask = scheduleStatsSync(database, encryptionKey, config.timezone, logService)
 const startupSyncTimer = setTimeout(() => {
-  void syncDuePlanningLocations(
-    database,
-    encryptionKey,
-    config.timezone,
-    logService,
-    notificationService,
-    'startup'
-  )
+  void runSessionReminderStartupSequence(
+    () => syncDuePlanningLocations(
+      database,
+      encryptionKey,
+      config.timezone,
+      logService,
+      notificationService,
+      'startup'
+    ),
+    () => isClosing
+      ? Promise.resolve()
+      : sendDueSessionReminders(database, config.timezone, notificationService, logService)
+  ).catch(error => {
+    const message = error instanceof Error ? error.message : 'Erreur de rappel inconnue'
+    logService.write('error', 'session-reminder', 'Échec du rattrapage des rappels au démarrage', { message })
+  }).finally(() => {
+    resolveSessionReminderReadiness()
+  })
   void syncDueStatsLocations(database, encryptionKey, config.timezone, logService, 'startup')
 }, 500)
 startupSyncTimer.unref()
 
 app.addHook('onClose', async () => {
+  isClosing = true
   clearTimeout(startupSyncTimer)
+  resolveSessionReminderReadiness()
   gmSyncTask.stop()
   availabilityCatalogSyncTask.stop()
   planningSyncTask.stop()
+  sessionReminderTask.stop()
   statsSyncTask.stop()
 })
 

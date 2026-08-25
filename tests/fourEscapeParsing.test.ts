@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPlanningFormBody,
+  formatPlanningComments,
   normalizePlanningItems,
   normalizePlanningSnapshotItems,
   mergeNormalizedPlanningItems,
+  parseOrderCommentsTemplate,
   parseAuthenticatedUserFromPlanningHtml,
   parseMembersFromHtml,
   parseMembersFromPlanningHtml,
@@ -347,7 +349,8 @@ describe('4escape parsing', () => {
       customerName: 'Gulian GRELLARD',
       phoneNumber: '+33 6 38 24 38 21',
       customerEmail: 'gulian@example.com',
-      observations: '- --:-- Client allergique au latex',
+      bookingObservation: 'Client allergique au latex',
+      observations: 'Observation : Client allergique au latex',
       iconUrls: [
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'
@@ -355,7 +358,7 @@ describe('4escape parsing', () => {
     })
   })
 
-  it('formats every structured booking comment with its local time from oldest to newest', () => {
+  it('separates the Game Master observation, customer observation and order identifier', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [{
         start: '2026-08-08 18:00:00',
@@ -364,37 +367,48 @@ describe('4escape parsing', () => {
         booking: {
           _id: 'booking-comments',
           game_master: ['gm-comments'],
-          observations: [
-            { message: 'Commentaire récent', created_at: '2026-08-08T16:42:00Z' },
-            { content: 'Commentaire ancien', createdAt: '2026-08-08T14:15:00Z' },
-            { comment: 'Commentaire récent', timestamp: '2026-08-08T16:42:00Z' }
-          ]
+          observation: '<p>Préparer une chaise</p>',
+          order: {
+            _id: '687f8b28a1c1b32405933bca',
+            public_observations: 'Anniversaire de Léa'
+          }
         }
       }]
     }, new Map([['room-comments', 'Salle commentaires']]), 'Europe/Paris')
 
     expect(items).toHaveLength(1)
-    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
+    expect(items[0]).toMatchObject({
+      bookingObservation: 'Préparer une chaise',
+      clientObservation: 'Anniversaire de Léa',
+      orderId: '687f8b28a1c1b32405933bca',
+      observations: 'Observation : Préparer une chaise\nClient : Anniversaire de Léa'
+    })
   })
 
-  it('keeps every legacy time-prefixed comment line in chronological order', () => {
+  it('supports direct event fallbacks and scalar order identifiers', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [{
         start: '2026-08-08 18:00:00',
         roomId: 'room-legacy-comments',
         className: 'booked-event booking-booking-legacy-comments gamemaster-gm-comments',
+        observation: 'Observation sur la partie',
+        order: 'order-scalar',
         booking: {
           _id: 'booking-legacy-comments',
-          game_master: ['gm-comments'],
-          observations: '18:42 - Commentaire récent\n- 16:15 Commentaire ancien'
+          game_master: ['gm-comments']
         }
       }]
     }, new Map(), 'Europe/Paris')
 
-    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
+    expect(items[0]).toMatchObject({
+      bookingObservation: 'Observation sur la partie',
+      clientObservation: null,
+      orderId: 'order-scalar',
+      observations: 'Observation : Observation sur la partie'
+    })
   })
 
-  it('merges comments exposed by duplicate representations of the same booking', () => {
+  it('merges the two embedded observation categories exposed by duplicate booking representations', () => {
     const baseEvent = {
       start: '2026-08-08 18:00:00',
       roomId: 'room-merged-comments',
@@ -407,7 +421,7 @@ describe('4escape parsing', () => {
           booking: {
             _id: 'booking-merged-comments',
             game_master: ['gm-comments'],
-            observations: [{ content: 'Commentaire récent', createdAt: '2026-08-08T16:42:00Z' }]
+            observations: 'Observation GM'
           }
         },
         {
@@ -415,17 +429,53 @@ describe('4escape parsing', () => {
           booking: {
             _id: 'booking-merged-comments',
             game_master: ['gm-comments'],
-            comments: [
-              { content: 'Commentaire ancien', createdAt: '2026-08-08T14:15:00Z' },
-              { content: 'Commentaire récent', createdAt: '2026-08-08T16:42:00Z' }
-            ]
+            order: {
+              id: 'order-merged-comments',
+              publicObservations: 'Commentaire client'
+            }
           }
         }
       ]
     }, new Map(), 'Europe/Paris')
 
     expect(items).toHaveLength(1)
-    expect(items[0]?.observations).toBe('- 16:15 Commentaire ancien\n- 18:42 Commentaire récent')
+    expect(items[0]).toMatchObject({
+      bookingObservation: 'Observation GM',
+      clientObservation: 'Commentaire client',
+      orderId: 'order-merged-comments',
+      observations: 'Observation : Observation GM\nClient : Commentaire client'
+    })
+  })
+
+  it('parses, deduplicates and chronologically formats order comment templates', () => {
+    const comments = parseOrderCommentsTemplate(`
+      <table><tbody>
+        <tr class="bg-body-light"><td></td><td><a class="fw-medium">Zoé MARTIN</a><span>Le 10 août 2026 à 08:05</span></td></tr>
+        <tr><td><img name="Zoé MARTIN"></td><td><p>Commentaire récent</p></td></tr>
+        <tr class="bg-body-light"><td></td><td><a class="fw-medium">Alexandre DAGNEAUX</a><span>Le 09 juin 2026 à 19:32</span></td></tr>
+        <tr><td><img name="Alexandre DAGNEAUX"></td><td><p>Déplacé 4 fois,<br>dernière fois le 09/06</p></td></tr>
+        <tr class="bg-body-light"><td></td><td><a class="fw-medium">Alexandre DAGNEAUX</a><span>Le 09 juin 2026 à 19:32</span></td></tr>
+        <tr><td></td><td><p>Déplacé 4 fois, dernière fois le 09/06</p></td></tr>
+      </tbody></table>
+    `)
+
+    expect(comments).toEqual([
+      {
+        author: 'Alexandre DAGNEAUX',
+        createdAt: '2026-06-09 19:32',
+        content: 'Déplacé 4 fois, dernière fois le 09/06'
+      },
+      {
+        author: 'Zoé MARTIN',
+        createdAt: '2026-08-10 08:05',
+        content: 'Commentaire récent'
+      }
+    ])
+    expect(formatPlanningComments('Observation GM', 'Commentaire client', comments)).toBe(
+      'Observation : Observation GM\nClient : Commentaire client\n💬 2 commentaires\n'
+      + '- 09/06/26 19:32 -> Alexandre D. : Déplacé 4 fois, dernière fois le 09/06\n'
+      + '- 10/08/26 08:05 -> Zoé M. : Commentaire récent'
+    )
   })
 
   it('extracts a reservation phone from a tel link embedded in planning HTML metadata', () => {
