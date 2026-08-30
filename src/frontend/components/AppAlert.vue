@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isServiceCommunicationMessage } from '../alerts'
 
@@ -16,10 +16,26 @@ const props = withDefaults(defineProps<{
 })
 
 const dismissed = ref(false)
+let dismissTimer: number | null = null
 
-// Show a new message even if the previous persistent alert was dismissed manually.
+// Automatically remove every interface alert after the shared five-second display window.
+const scheduleDismiss = () => {
+  if (dismissTimer !== null) window.clearTimeout(dismissTimer)
+  dismissTimer = window.setTimeout(() => {
+    dismissed.value = true
+    dismissTimer = null
+  }, 5_000)
+}
+
+// Show a new message even if the previous alert was dismissed manually.
 watch(() => props.message, () => {
   dismissed.value = false
+  scheduleDismiss()
+})
+
+onMounted(scheduleDismiss)
+onUnmounted(() => {
+  if (dismissTimer !== null) window.clearTimeout(dismissTimer)
 })
 
 // Keep service communication failures unique because the application shell already displays them globally.
@@ -29,6 +45,8 @@ const shouldRender = computed(() => (
 
 // Hide a persistent alert locally without mutating the parent state that produced it.
 const dismiss = () => {
+  if (dismissTimer !== null) window.clearTimeout(dismissTimer)
+  dismissTimer = null
   dismissed.value = true
 }
 </script>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
-import { ApiError, apiRequest, getApiErrorMessage } from './api'
+import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from './api'
 import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
 import AppAlert from './components/AppAlert.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
@@ -105,6 +105,7 @@ const refreshAdminFeedbackCount = async () => {
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
   bootstrapError.value = ''
+  setApiAdminDebugMode(authenticatedUser.isAdmin || authenticatedUser.isImpersonating === true)
   user.value = authenticatedUser
   needsSetup.value = false
   activeTab.value = getRequestedAppTab(authenticatedUser)
@@ -143,6 +144,7 @@ const bootstrap = async () => {
 // Reload the effective authenticated identity after an administrator impersonation change.
 const refreshAuthenticatedUser = async () => {
   const response = await apiRequest<{ user: User }>('/api/auth/me')
+  setApiAdminDebugMode(response.user.isAdmin || response.user.isImpersonating === true)
   user.value = response.user
   activeTab.value = getRequestedAppTab(response.user)
   alertModalOpen.value = false
@@ -173,6 +175,7 @@ const logout = async () => {
     await apiRequest('/api/auth/logout', { method: 'POST' })
   } finally {
     stopRealtimeUpdates()
+    setApiAdminDebugMode(false)
     user.value = null
     brandTooltipOpen.value = false
     adminFeedbackCount.value = 0

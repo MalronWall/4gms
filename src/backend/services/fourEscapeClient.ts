@@ -1739,7 +1739,8 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
     primary.clientObservation || secondary.clientObservation,
     primary.orderComments ?? secondary.orderComments ?? []
   ),
-  iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])]
+  iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])],
+  availableOnCall: primary.availableOnCall === true || secondary.availableOnCall === true
 })
 
 // Rank normalized representations by the information that makes one physical session authoritative.
@@ -1867,6 +1868,7 @@ export const normalizePlanningSnapshotItems = (
       bookingId,
       bookingReference: extractBookingReference(rawEvent),
       bookingSource: extractBookingSource(rawEvent),
+      availableOnCall: getBoolean(rawEvent, 'availableOnCall') === true,
       iconUrls: extractIconUrls(rawEvent)
     }
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)

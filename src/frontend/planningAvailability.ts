@@ -9,6 +9,17 @@ export const getSecondUpcomingMonday = (source = new Date()) => {
   return formatLocalDateKey(date)
 }
 
+// Move the availability editor to the following local calendar day.
+export const getNextAvailabilityDate = (value: string) => {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+
+  if (!match) return value
+
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12)
+  date.setDate(date.getDate() + 1)
+  return formatLocalDateKey(date)
+}
+
 
 // Normalize a keyboard-entered time into the HH:mm format expected by 4escape.
 export const normalizeAvailabilityTimeValue = (value: string) => {

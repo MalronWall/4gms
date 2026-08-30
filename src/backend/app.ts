@@ -32,6 +32,22 @@ export interface AppDependencies {
   notificationService?: NotificationService
 }
 
+// Resolve the escape identifier carried by location-scoped routes without logging request payloads.
+const getRequestLocationId = (request: { routeOptions: { url?: string }; params: unknown; query: unknown; body: unknown }) => {
+  const route = request.routeOptions.url || ''
+  const params = request.params && typeof request.params === 'object' ? request.params as Record<string, unknown> : {}
+  const query = request.query && typeof request.query === 'object' ? request.query as Record<string, unknown> : {}
+  const body = request.body && typeof request.body === 'object' ? request.body as Record<string, unknown> : {}
+  const rawValue = route.includes('/locations/:id')
+    ? params.id
+    : route.startsWith('/api/alerts')
+      ? body.locationId ?? query.locationId
+      : null
+  const locationId = Number(rawValue)
+
+  return Number.isInteger(locationId) && locationId > 0 ? locationId : null
+}
+
 // Build the Fastify application with all API routes and the compiled PWA when available.
 export const createApp = async (
   config: AppConfig,
@@ -67,7 +83,11 @@ export const createApp = async (
 
     const route = request.routeOptions.url || request.url.split('?')[0] || '/api'
     const level = statusCode >= 500 ? 'error' : statusCode >= 400 ? 'warning' : 'ok'
-    logService.write(level, 'api-request', `${method} ${route}`, { statusCode })
+    const locationId = getRequestLocationId(request)
+    logService.write(level, 'api-request', `${method} ${route}`, {
+      statusCode,
+      ...(locationId ? { locationId } : {})
+    })
   })
 
   await app.register(cookie)

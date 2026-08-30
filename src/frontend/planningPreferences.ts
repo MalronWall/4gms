@@ -35,6 +35,7 @@ export const PLANNING_FIELD_OPTIONS: Array<{
   { value: 'phone', label: 'Téléphone de la réservation' },
   { value: 'icons', label: 'Icônes associées' },
   { value: 'comments', label: 'Commentaire' },
+  { value: 'onCall', label: 'En appel' },
   { value: 'email', label: 'Adresse mail de la réservation' },
   { value: 'end', label: 'Heure de fin' }
 ]
@@ -49,7 +50,8 @@ export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'players',
   'phone',
   'icons',
-  'comments'
+  'comments',
+  'onCall'
 ]
 
 // Keep the table layout restricted to viewports where all columns remain usable.

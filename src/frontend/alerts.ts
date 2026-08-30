@@ -14,9 +14,23 @@ interface ServiceCommunicationAlertState {
 export const globalServiceCommunicationAlert = ref('')
 let serviceCommunicationState: ServiceCommunicationAlertState | null = null
 let serviceCommunicationDismissed = false
+let serviceCommunicationAdminDebugMode = false
+let serviceCommunicationDismissTimer: ReturnType<typeof setTimeout> | null = null
+
+export const setServiceCommunicationAdminDebugMode = (enabled: boolean) => {
+  serviceCommunicationAdminDebugMode = enabled
+}
+
+const clearServiceCommunicationDismissTimer = () => {
+  if (serviceCommunicationDismissTimer !== null) {
+    clearTimeout(serviceCommunicationDismissTimer)
+    serviceCommunicationDismissTimer = null
+  }
+}
 
 // Hide the current outage until communication succeeds again, preventing background retries from reopening it immediately.
 export const dismissServiceCommunicationAlert = () => {
+  clearServiceCommunicationDismissTimer()
   serviceCommunicationDismissed = true
   globalServiceCommunicationAlert.value = ''
 }
@@ -31,12 +45,22 @@ export const showServiceCommunicationAlert = (
   status: number,
   scope: ServiceCommunicationScope,
   path: string,
-  failureSequence: number
+  failureSequence: number,
+  developerMessage = ''
 ) => {
   serviceCommunicationState = { scope, path, failureSequence }
 
   if (!serviceCommunicationDismissed) {
-    globalServiceCommunicationAlert.value = buildServiceCommunicationMessage(status)
+    const wasHidden = !globalServiceCommunicationAlert.value
+    const message = buildServiceCommunicationMessage(status)
+    globalServiceCommunicationAlert.value = serviceCommunicationAdminDebugMode && developerMessage
+      ? `${message}\nDétail développeur : ${developerMessage}`
+      : message
+
+    if (wasHidden) {
+      clearServiceCommunicationDismissTimer()
+      serviceCommunicationDismissTimer = setTimeout(dismissServiceCommunicationAlert, 5_000)
+    }
   }
 }
 
@@ -52,6 +76,7 @@ export const clearServiceCommunicationAlertAfterSuccess = (path: string, request
 
   serviceCommunicationState = null
   serviceCommunicationDismissed = false
+  clearServiceCommunicationDismissTimer()
   globalServiceCommunicationAlert.value = ''
 }
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
@@ -743,7 +743,7 @@ const loadFeedback = async () => {
 const createAdminFeedback = async () => {
   const draft = feedbackDraft.value.trim()
   if (!draft) {
-    error.value = 'Le retour ne peut pas être vide'
+    error.value = getValidationErrorMessage('Le retour ne peut pas être vide')
     return
   }
 
@@ -1206,7 +1206,8 @@ const forceOtherSync = async (setting: AdminOtherSyncSetting) => {
     const itemSummary = `${response.itemCount} élément(s) traité(s)`
 
     if (response.failureCount > 0) {
-      error.value = `Actualisation « ${setting.label} » partielle : ${response.successCount}/${response.locationCount} établissement(s), ${response.failureCount} échec(s), ${itemSummary}.`
+      const partialMessage = `Actualisation « ${setting.label} » partielle : ${response.successCount}/${response.locationCount} établissement(s), ${response.failureCount} échec(s), ${itemSummary}.`
+      error.value = getStatusErrorMessage(207, partialMessage, `Synchronisation partielle ${setting.key}: ${itemSummary}`)
     } else {
       message.value = `Actualisation « ${setting.label} » terminée : ${response.successCount}/${response.locationCount} établissement(s), ${itemSummary}.`
     }

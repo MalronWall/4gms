@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { apiRequest, getApiErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
@@ -23,7 +23,7 @@ const submit = async () => {
   error.value = ''
 
   if (password.value !== passwordConfirmation.value) {
-    error.value = 'Les deux mots de passe ne correspondent pas'
+    error.value = getValidationErrorMessage('Les deux mots de passe ne correspondent pas')
     return
   }
 

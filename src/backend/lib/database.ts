@@ -205,6 +205,7 @@ export const createDatabase = (dataDir: string) => {
       booking_id TEXT,
       booking_reference TEXT,
       booking_source TEXT,
+      available_on_call INTEGER NOT NULL DEFAULT 0,
       synced_at TEXT NOT NULL,
       PRIMARY KEY (location_id, cache_key),
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
@@ -268,6 +269,7 @@ export const createDatabase = (dataDir: string) => {
       planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
       planning_reserved_only INTEGER NOT NULL DEFAULT 0,
       planning_hide_past INTEGER NOT NULL DEFAULT 0,
+      planning_on_call_initialized INTEGER NOT NULL DEFAULT 1,
       primary_color TEXT NOT NULL DEFAULT 'red',
       background_theme TEXT NOT NULL DEFAULT 'dark',
       location_order_json TEXT NOT NULL DEFAULT '[]',
@@ -429,6 +431,22 @@ export const createDatabase = (dataDir: string) => {
     database.exec('ALTER TABLE user_preferences ADD COLUMN planning_hide_past INTEGER NOT NULL DEFAULT 0')
   }
 
+  if (!preferenceColumns.some(column => column.name === 'planning_on_call_initialized')) {
+    database.exec('ALTER TABLE user_preferences ADD COLUMN planning_on_call_initialized INTEGER NOT NULL DEFAULT 0')
+    const rows = database.prepare('SELECT user_id AS userId, planning_fields_json AS fieldsJson FROM user_preferences').all() as Array<{ userId: number; fieldsJson: string }>
+    const update = database.prepare('UPDATE user_preferences SET planning_fields_json = ?, planning_on_call_initialized = 1 WHERE user_id = ?')
+
+    for (const row of rows) {
+      try {
+        const fields = JSON.parse(row.fieldsJson) as unknown
+        const migrated = Array.isArray(fields) && !fields.includes('onCall') ? [...fields, 'onCall'] : fields
+        update.run(JSON.stringify(migrated), row.userId)
+      } catch {
+        database.prepare('UPDATE user_preferences SET planning_on_call_initialized = 1 WHERE user_id = ?').run(row.userId)
+      }
+    }
+  }
+
   if (!preferenceColumns.some(column => column.name === 'primary_color')) {
     database.exec("ALTER TABLE user_preferences ADD COLUMN primary_color TEXT NOT NULL DEFAULT 'red'")
   }
@@ -467,7 +485,8 @@ export const createDatabase = (dataDir: string) => {
     ['order_id', 'TEXT'],
     ['order_comments_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['observations', 'TEXT'],
-    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"]
+    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['available_on_call', 'INTEGER NOT NULL DEFAULT 0']
   ] as const
   const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
     !planningCacheColumns.some(existing => existing.name === column)
@@ -1381,7 +1400,8 @@ const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'players',
   'phone',
   'icons',
-  'comments'
+  'comments',
+  'onCall'
 ]
 
 const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
@@ -1396,6 +1416,7 @@ const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
   'email',
   'icons',
   'comments',
+  'onCall',
   'payment'
 ])
 
@@ -1426,6 +1447,7 @@ interface PlanningCacheRow {
   booking_id: string | null
   booking_reference: string | null
   booking_source: string | null
+  available_on_call: number
 }
 
 // Convert one persisted planning cache row into the shared application model.
@@ -1493,7 +1515,8 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     amountTotal: row.amount_total,
     bookingId: row.booking_id,
     bookingReference: row.booking_reference,
-    bookingSource: row.booking_source
+    bookingSource: row.booking_source,
+    availableOnCall: row.available_on_call === 1
   }
 }
 
@@ -1526,7 +1549,8 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       amount_total,
       booking_id,
       booking_reference,
-      booking_source
+      booking_source,
+      available_on_call
     FROM planning_cache
     WHERE location_id = ?
     ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
@@ -1573,8 +1597,9 @@ export const replacePlanningCache = (
         booking_id,
         booking_reference,
         booking_source,
+        available_on_call,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1606,6 +1631,7 @@ export const replacePlanningCache = (
         item.bookingId,
         item.bookingReference,
         item.bookingSource,
+        item.availableOnCall ? 1 : 0,
         syncedAt
       )
     }
@@ -1680,8 +1706,9 @@ export const replacePlanningCacheRange = (
         booking_id,
         booking_reference,
         booking_source,
+        available_on_call,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1713,6 +1740,7 @@ export const replacePlanningCacheRange = (
         item.bookingId,
         item.bookingReference,
         item.bookingSource,
+        item.availableOnCall ? 1 : 0,
         syncedAt
       )
     }

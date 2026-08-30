@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../src/frontend/planningAvailability.js'
+import { getNextAvailabilityDate, getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../src/frontend/planningAvailability.js'
 import {
   parsePlanningOrganizationAvailability,
   parsePlanningOrganizationCatalogFromHtml
@@ -24,6 +24,7 @@ describe('planning actions and availability', () => {
   it('uses the Monday after next as the default availability date', () => {
     expect(getSecondUpcomingMonday(new Date(2026, 7, 13, 12))).toBe('2026-08-24')
     expect(getSecondUpcomingMonday(new Date(2026, 7, 17, 12))).toBe('2026-08-31')
+    expect(getNextAvailabilityDate('2026-08-31')).toBe('2026-09-01')
   })
 
   it('extracts enabled tasks and availability types from BookingData', () => {
@@ -122,7 +123,8 @@ describe('planning actions and availability', () => {
     expect(planning).not.toContain('type="time" step="300"')
     expect(planning).toContain("availabilityResponse?.slot ? 'Modifier' : 'Créer'")
     expect(planning).toContain("availabilityResponse?.slot ? 'Modification…' : 'Création…'")
-    expect(planning).toContain("showAvailabilityNotice('success', isUpdate ? 'Disponibilité modifiée avec succès.' : 'Disponibilité créée avec succès.')")
+    expect(planning).toContain('Jour suivant chargé.')
+    expect(planning).toContain('availabilityDate.value = getNextAvailabilityDate(availabilityDate.value)')
     expect(planning).toContain("showAvailabilityNotice('error', getApiErrorMessage")
     expect(styles).toContain('.global-alert-layer {')
     expect(styles).toContain('.alert-success {')

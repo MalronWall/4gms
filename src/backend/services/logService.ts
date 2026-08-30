@@ -260,12 +260,20 @@ export class LogService {
 
   // Append one structured JSON line to the text file for the current application-timezone day.
   write(level: AppLogLevel, category: string, message: string, details?: AppLogEntry['details']) {
+    const enrichedDetails = { ...details }
+    const locationId = enrichedDetails.locationId
+
+    if (typeof locationId === 'number' && Number.isInteger(locationId) && !enrichedDetails.escapeName) {
+      const location = this.database.prepare('SELECT label FROM escape_locations WHERE id = ?').get(locationId) as { label: string } | undefined
+      enrichedDetails.escapeName = location?.label || `Établissement #${locationId}`
+    }
+
     const entry: AppLogEntry = {
       timestamp: new Date().toISOString(),
       level,
       category: category.trim().slice(0, 80) || 'app',
       message: message.trim().slice(0, 1000),
-      details: sanitizeDetails(details)
+      details: sanitizeDetails(enrichedDetails)
     }
     const filename = `${formatLogDay(new Date(entry.timestamp), this.timezone)}.txt`
 

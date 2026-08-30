@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDatabase } from '../src/backend/lib/database.js'
+import { createDatabase, insertLocation } from '../src/backend/lib/database.js'
 import {
   getLogRetentionMilliseconds,
   LogService,
@@ -63,7 +63,8 @@ describe('application logs', () => {
 
     try {
       logs.setRetention(7, 'days')
-      logs.write('error', 'planning', 'Planning test failure', { locationId: 1 })
+      const locationId = insertLocation(database, { label: 'Escape Journalisé', baseUrl: 'https://logs.4escape.io' })
+      logs.write('error', 'planning', 'Planning test failure', { locationId })
       const archive = await logs.exportZip()
 
       expect(logs.getRetentionSetting()).toEqual({ value: 7, unit: 'days' })
@@ -71,6 +72,7 @@ describe('application logs', () => {
       expect(archive.subarray(0, 2).toString()).toBe('PK')
       const dailyText = readFileSync(path.join(dataDir, 'logs', `${new Date().toISOString().slice(0, 10)}.txt`), 'utf8')
       expect(dailyText).toContain('Planning test failure')
+      expect(dailyText).toContain('"escapeName":"Escape Journalisé"')
       expect(() => normalizeLogRetention(8, 'days')).toThrow(/7 jours/)
     } finally {
       database.close()

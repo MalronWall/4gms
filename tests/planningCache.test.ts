@@ -40,6 +40,7 @@ const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
   bookingId: 'booking-1',
   bookingReference: '2026-P5502',
   bookingSource: 'public',
+  availableOnCall: true,
   ...overrides
 })
 

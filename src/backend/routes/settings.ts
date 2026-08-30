@@ -59,6 +59,7 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'email',
   'icons',
   'comments',
+  'onCall',
   'payment'
 ])
 

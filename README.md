@@ -399,6 +399,7 @@ La date, l'heure de début et la salle sont toujours affichées. Les cases confi
 - téléphone de la réservation — activé par défaut, avec appel direct via `tel:` lorsqu'il est disponible
 - icônes associées — activé par défaut
 - commentaire — activé par défaut
+- en appel — activé par défaut ; affiche uniquement `availableOnCall === true` avec un téléphone sous l’horaire en Timeline, à droite du statut en Cartes et après son libellé en Tableau
 - adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - heure de fin — désactivée par défaut
 
@@ -419,7 +420,7 @@ L'action `Disponibilités` :
 - affiche la date sous la forme `lun. jj/mm/aaaa` et ouvre le picker natif lorsque l'utilisateur clique n'importe où dans le champ, comme pour les deux champs d'heure
 - mémorise localement, par établissement et par GM, les derniers horaires, la dernière tâche et le dernier type de disponibilité choisis afin de les reproposer lors d'une future création ; une disponibilité existante reste toujours prioritaire
 - affiche `Créer` lorsqu'aucun créneau n'existe et `Modifier` lorsqu'une disponibilité est déjà présente
-- affiche une confirmation verte après une création/modification réussie et une alerte rouge avec explication en cas d'échec
+- affiche une confirmation verte après une création/modification réussie et une alerte rouge avec explication en cas d'échec ; après une sauvegarde, charge automatiquement le jour suivant et le précise dans la confirmation
 - crée un créneau si aucun n'existe, met à jour le `slotId` existant sinon, et propose sa suppression uniquement lorsqu'un créneau existe déjà
 - signale explicitement un refus de suppression lié aux droits administrateur du compte 4escape utilisé
 
@@ -618,7 +619,7 @@ Filtres disponibles :
 
 L'affichage est paginé à `20` lignes par défaut. L'administrateur peut choisir `10`, `20`, `50` ou `100` lignes par page ; ce choix est mémorisé localement dans le navigateur.
 
-Les actions API `POST` / `PUT` / `DELETE` ainsi que les réponses API en erreur sont journalisées automatiquement sous la catégorie `api-request`, sans enregistrer les payloads. Les synchronisations automatiques utilisent également des catégories explicites comme `planning-today-sync`, `planning-sync`, `stats-sync`, `gm-sync` ou `availability-catalog`.
+Les actions API `POST` / `PUT` / `DELETE` ainsi que les réponses API en erreur sont journalisées automatiquement sous la catégorie `api-request`, sans enregistrer les payloads. Lorsqu’une requête ou une opération concerne un escape précis, son nom est ajouté aux métadonnées du log. Les synchronisations automatiques utilisent également des catégories explicites comme `planning-today-sync`, `planning-sync`, `stats-sync`, `gm-sync` ou `availability-catalog`.
 
 Conservation par défaut :
 
@@ -752,7 +753,7 @@ Réponse attendue :
 
 Les erreurs issues d'un appel API affichées dans l'interface sont centralisées par `src/frontend/api.ts`. Le texte technique ou anglophone d'un navigateur (`Failed to fetch`, erreur réseau, timeout, etc.) est remplacé par une formulation française compréhensible. Le message présenté conserve toujours un code HTTP, y compris pour une panne de transport (`503`) ou un délai dépassé (`504`), afin de faciliter le diagnostic.
 
-Toutes les alertes utilisateur sont désormais rendues dans une pile globale fixée en haut de l'écran, au-dessus des modales et de la navigation, avec des fonds opaques et des couleurs harmonisées pour les succès, avertissements et erreurs. Une perte de communication frontend/backend ou une erreur de passerelle vers 4escape affiche globalement `4GMs n’arrive pas à communiquer correctement avec le service distant` puis `Veuillez utiliser 4escape en attendant !`, avec le code HTTP réel. Une réponse API réussie retire l'alerte globale de communication. Cette alerte de communication peut aussi être fermée manuellement via une croix en haut à droite, dimensionnée pour être facilement utilisable au toucher sur mobile. Une fois fermée, les retries encore en échec ne la rouvrent pas en boucle ; elle redevient affichable après un rétablissement puis une nouvelle panne. Les autres alertes persistantes utilisent la même fermeture tactile, tandis que les retours temporaires déjà auto-masqués peuvent rester sans croix.
+Toutes les alertes utilisateur sont rendues dans une pile globale fixée en haut de l'écran, au-dessus des modales et de la navigation, avec des fonds opaques et des couleurs harmonisées pour les succès, avertissements et erreurs. Elles disparaissent automatiquement après cinq secondes et les alertes munies d’une croix peuvent aussi être fermées immédiatement. Une perte de communication frontend/backend ou une erreur de passerelle vers 4escape affiche globalement `4GMs n’arrive pas à communiquer correctement avec le service distant` puis `Veuillez utiliser 4escape en attendant !`, avec le code HTTP réel. Pour un compte administrateur, une seconde ligne `Détail développeur` complète le message compréhensible avec la méthode, la route et le détail serveur nettoyé. Une réponse API réussie retire l'alerte globale de communication ; une alerte fermée pendant une panne ne se rouvre qu’après un rétablissement puis une nouvelle panne.
 
 ## Prompt de reprise IA
 

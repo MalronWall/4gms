@@ -31,7 +31,7 @@ describe('user planning preferences', () => {
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'cards',
-        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments'],
+        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments', 'onCall'],
         dayStartHour: 6,
         reservedOnly: false,
         hidePast: false,

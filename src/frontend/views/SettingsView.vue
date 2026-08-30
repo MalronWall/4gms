@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
@@ -173,7 +173,7 @@ const broadcastPlanningPreferences = () => {
 // Persist planning preferences after every interaction while keeping the interface instant.
 const savePlanningPreferences = async (showSuccessMessage = true) => {
   if (selectedFields.value.length === 0) {
-    error.value = 'Choisis au moins un champ à afficher'
+    error.value = getValidationErrorMessage('Choisis au moins un champ à afficher')
     return
   }
 
@@ -288,7 +288,7 @@ const verifyAndSavePersonalAccess = async (location: SettingsLocation) => {
   const draft = ensureCredentialDraft(location)
 
   if (!draft.username.trim() || !draft.password) {
-    error.value = 'Renseigne tes identifiants 4escape.'
+    error.value = getValidationErrorMessage('Renseigne tes identifiants 4escape.')
     return
   }
 
@@ -460,7 +460,7 @@ const updateSessionReminderLead = (location: SettingsLocation, event: Event) => 
 
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) {
     input.value = formatSessionReminderLeadTime(location.sessionReminderLeadMinutes)
-    error.value = 'Choisis un délai compris entre 00:01 et 23:59.'
+    error.value = getValidationErrorMessage('Choisis un délai compris entre 00:01 et 23:59.')
     return
   }
 
@@ -516,7 +516,7 @@ const toggleField = (field: PlanningField, checked: boolean) => {
     selectedFields.value.push(field)
   } else if (!checked) {
     if (selectedFields.value.length === 1) {
-      error.value = 'Garde au moins un champ visible dans le planning'
+      error.value = getValidationErrorMessage('Garde au moins un champ visible dans le planning')
       return
     }
 

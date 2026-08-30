@@ -12,7 +12,7 @@ import {
   setOtherSyncSchedule,
   setOtherSyncScopeValue
 } from '../src/backend/services/maintenanceSettings.js'
-import { ApiError, apiRequest, getApiErrorMessage } from '../src/frontend/api.js'
+import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from '../src/frontend/api.js'
 
 describe('maintenance settings and readable errors', () => {
   it('lists every server-side automatic data refresh and stores calendar or CRON schedules', () => {
@@ -187,5 +187,16 @@ describe('maintenance settings and readable errors', () => {
     } finally {
       globalThis.fetch = originalFetch
     }
+  })
+
+  it('adds sanitized developer details only for administrator accounts', () => {
+    const error = new ApiError(403, 'Action refusée (code HTTP 403)', {}, 'PUT /api/admin/users/7 — dernier administrateur')
+
+    setApiAdminDebugMode(false)
+    expect(getApiErrorMessage(error, 'Erreur')).toBe('Action refusée (code HTTP 403)')
+
+    setApiAdminDebugMode(true)
+    expect(getApiErrorMessage(error, 'Erreur')).toBe('Action refusée (code HTTP 403)\nDétail développeur : PUT /api/admin/users/7 — dernier administrateur')
+    setApiAdminDebugMode(false)
   })
 })

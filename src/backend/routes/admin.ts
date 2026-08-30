@@ -199,8 +199,9 @@ export const registerAdminRoutes = (
 
     try {
       const locationId = parseNumericId(request.params.id, 'Identifiant d’établissement')
+      const escapeName = findLocationById(database, locationId)?.label || `Établissement #${locationId}`
       deleteLocation(database, locationId)
-      logService.write('warning', 'admin', 'Établissement 4escape supprimé', { locationId })
+      logService.write('warning', 'admin', 'Établissement 4escape supprimé', { locationId, escapeName })
       realtimeService.publish({ type: 'locations-updated', locationId })
       return { success: true }
     } catch (error) {

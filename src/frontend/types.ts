@@ -153,6 +153,7 @@ export interface PlanningItem {
   bookingId: string | null
   bookingReference: string | null
   bookingSource: string | null
+  availableOnCall?: boolean
   isNotificationTombstone?: boolean
 }
 
@@ -170,6 +171,7 @@ export type PlanningField =
   | 'email'
   | 'icons'
   | 'comments'
+  | 'onCall'
   | 'payment'
 
 export interface UserPlanningPreferences {

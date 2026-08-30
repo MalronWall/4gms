@@ -909,6 +909,26 @@ h3 {
   background: var(--surface-raised);
 }
 
+.schedule-status-group,
+.planning-status-with-on-call {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.planning-on-call-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--primary) 52%, var(--border));
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+
 .schedule-time {
   min-width: 48px;
   font-size: 1.05rem;
@@ -1240,7 +1260,7 @@ h3 {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .schedule-card-top .status-pill {
+  .schedule-card-top .schedule-status-group {
     grid-column: 1 / -1;
     width: fit-content;
   }
@@ -1598,6 +1618,18 @@ h3 {
   padding-top: 3px;
   font-size: 0.88rem;
   font-weight: 850;
+}
+
+.timeline-time-column {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.timeline-on-call-icon {
+  width: 24px;
+  height: 24px;
 }
 
 .timeline-content {

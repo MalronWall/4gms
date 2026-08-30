@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Send } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 
 const message = ref('')
@@ -13,7 +13,7 @@ const error = ref('')
 const submitFeedback = async () => {
   const content = message.value.trim()
   if (!content) {
-    error.value = 'Écris ton retour avant de l’envoyer.'
+    error.value = getValidationErrorMessage('Écris ton retour avant de l’envoyer.')
     return
   }
 

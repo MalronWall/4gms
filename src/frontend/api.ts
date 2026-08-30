@@ -3,6 +3,7 @@ import {
   SERVICE_COMMUNICATION_MESSAGE,
   buildServiceCommunicationMessage,
   clearServiceCommunicationAlertAfterSuccess,
+  setServiceCommunicationAdminDebugMode,
   showServiceCommunicationAlert
 } from './alerts'
 
@@ -11,14 +12,28 @@ export { SERVICE_COMMUNICATION_FALLBACK, SERVICE_COMMUNICATION_MESSAGE } from '.
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
+  developerMessage: string
 
-  constructor(status: number, message: string, data: Record<string, unknown> = {}) {
+  constructor(status: number, message: string, data: Record<string, unknown> = {}, developerMessage = '') {
     super(message)
     this.status = status
     this.data = data
+    this.developerMessage = developerMessage
   }
 }
 
+let apiAdminDebugMode = false
+
+// Enable sanitized developer details only for an administrator account context.
+export const setApiAdminDebugMode = (enabled: boolean) => {
+  apiAdminDebugMode = enabled
+  setServiceCommunicationAdminDebugMode(enabled)
+}
+
+const appendAdminDeveloperMessage = (message: string, developerMessage: string) => {
+  const detail = developerMessage.trim()
+  return apiAdminDebugMode && detail ? `${message}\nDétail développeur : ${detail}` : message
+}
 
 // Translate transport and HTTP failures into concise French messages that always expose a debuggable HTTP code.
 const buildUserFacingApiMessage = (status: number, rawMessage?: string) => {
@@ -91,16 +106,28 @@ export const getServiceCommunicationErrorMessage = (error: unknown) => {
 // Return a user-facing French error for catches that may also receive non-API exceptions.
 export const getApiErrorMessage = (error: unknown, fallback: string, fallbackStatus = 500) => {
   if (error instanceof ApiError) {
-    return error.message
+    return appendAdminDeveloperMessage(error.message, error.developerMessage || `HTTP ${error.status}`)
   }
 
   if (error instanceof Error) {
     const status = inferHttpStatusFromError(error, fallbackStatus)
-    return buildUserFacingApiMessage(status, error.message || fallback)
+    return appendAdminDeveloperMessage(
+      buildUserFacingApiMessage(status, error.message || fallback),
+      `${error.name}: ${error.message || fallback}`
+    )
   }
 
-  return buildUserFacingApiMessage(fallbackStatus, fallback)
+  return appendAdminDeveloperMessage(buildUserFacingApiMessage(fallbackStatus, fallback), 'Erreur inconnue')
 }
+
+// Format a known status with the same user-facing and administrator diagnostic contract as API errors.
+export const getStatusErrorMessage = (status: number, message: string, developerMessage = message) => appendAdminDeveloperMessage(
+  buildUserFacingApiMessage(status, message),
+  developerMessage
+)
+
+// Format local form validation failures as HTTP 400 diagnostics.
+export const getValidationErrorMessage = (message: string, developerMessage = message) => getStatusErrorMessage(400, message, `Validation: ${developerMessage}`)
 
 const pendingButtonRequests = new WeakMap<HTMLButtonElement, number>()
 let currentActionButton: HTMLButtonElement | null = null
@@ -185,8 +212,9 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
       const isTimeout = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
       const status = isTimeout ? 504 : 503
       const failureSequence = ++apiActivitySequence
-      showServiceCommunicationAlert(status, 'backend', path, failureSequence)
-      throw new ApiError(status, buildServiceCommunicationMessage(status), {})
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Erreur réseau inconnue'
+      showServiceCommunicationAlert(status, 'backend', path, failureSequence, `${options.method || 'GET'} ${path} — ${detail}`)
+      throw new ApiError(status, buildServiceCommunicationMessage(status), {}, `${options.method || 'GET'} ${path} — ${detail}`)
     }
 
     let payload: unknown = null
@@ -205,12 +233,12 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
       if (isCommunicationFailure) {
         const failureSequence = ++apiActivitySequence
         const scope = payload === null ? 'backend' : 'remote'
-        showServiceCommunicationAlert(response.status, scope, path, failureSequence)
-        throw new ApiError(response.status, buildServiceCommunicationMessage(response.status), data)
+        showServiceCommunicationAlert(response.status, scope, path, failureSequence, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
+        throw new ApiError(response.status, buildServiceCommunicationMessage(response.status), data, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
       }
 
       clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)
-      throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data)
+      throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
     }
 
     clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)

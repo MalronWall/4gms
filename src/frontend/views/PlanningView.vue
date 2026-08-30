@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { CheckCircle2, Plus, X } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage } from '../api'
+import { CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
@@ -11,7 +11,7 @@ import {
   groupVisiblePlanningItems
 } from '../planningDay'
 import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
-import { getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
+import { getNextAvailabilityDate, getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
@@ -185,7 +185,7 @@ const displayedGroupedItems = computed(() => groupedItems.value
   .filter(group => group.visibleSchedule.length > 0))
 
 const orderedVisibleFields = computed<PlanningField[]>(() => {
-  const standardFields = visibleFields.value.filter(field => field !== 'icons' && field !== 'comments')
+  const standardFields = visibleFields.value.filter(field => field !== 'icons' && field !== 'comments' && field !== 'onCall')
   const trailingFields: PlanningField[] = []
 
   if (visibleFieldSet.value.has('icons')) trailingFields.push('icons')
@@ -517,7 +517,7 @@ const verifyAffiliation = async () => {
   const location = selectedLocation.value
 
   if (!location || !credentialUsername.value.trim() || !credentialPassword.value) {
-    error.value = 'Renseigne tes identifiants 4escape pour vérifier ton affiliation.'
+    error.value = getValidationErrorMessage('Renseigne tes identifiants 4escape pour vérifier ton affiliation.')
     return
   }
 
@@ -869,7 +869,7 @@ const loadAvailability = async () => {
 
   if (!location?.hasStoredCredentials) {
     credentialActionHintVisible.value = true
-    return
+    return false
   }
 
   availabilityLoading.value = true
@@ -884,8 +884,10 @@ const loadAvailability = async () => {
   try {
     const response = await apiRequest<AvailabilityResponse>(`/api/planning/locations/${location.id}/availability?date=${encodeURIComponent(availabilityDate.value)}`)
     applyAvailabilityResponse(response)
+    return true
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les disponibilités (code HTTP 500)')
+    return false
   } finally {
     availabilityLoading.value = false
   }
@@ -910,7 +912,7 @@ const showAvailabilityNotice = (type: 'success' | 'error', message: string) => {
   availabilityNoticeTimer = window.setTimeout(() => {
     availabilityNotice.value = null
     availabilityNoticeTimer = null
-  }, 4500)
+  }, 5_000)
 }
 
 // Format the weekday displayed before the native date input.
@@ -1184,8 +1186,15 @@ const saveAvailability = async () => {
       })
     })
     rememberAvailabilityChoices()
-    showAvailabilityNotice('success', isUpdate ? 'Disponibilité modifiée avec succès.' : 'Disponibilité créée avec succès.')
-    await loadAvailability()
+    availabilityDate.value = getNextAvailabilityDate(availabilityDate.value)
+    const nextDayLoaded = await loadAvailability()
+
+    if (nextDayLoaded) {
+      showAvailabilityNotice('success', `${isUpdate ? 'Disponibilité modifiée' : 'Disponibilité créée'} avec succès. Jour suivant chargé.`)
+    } else if (error.value) {
+      showAvailabilityNotice('error', error.value)
+      error.value = ''
+    }
   } catch (caughtError) {
     showAvailabilityNotice('error', getApiErrorMessage(caughtError, 'Impossible d’enregistrer cette disponibilité (code HTTP 500)'))
   } finally {
@@ -1409,6 +1418,7 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'email': return item.isBooked ? item.customerEmail || '—' : '—'
     case 'icons': return ''
     case 'comments': return item.isBooked ? item.observations || '' : ''
+    case 'onCall': return item.availableOnCall === true ? 'En appel' : ''
     case 'payment': return formatPayment(item)
   }
 }
@@ -1426,6 +1436,7 @@ const getFieldLabel = (field: PlanningField) => ({
   email: 'Email',
   icons: 'Icônes associées',
   comments: 'Commentaire',
+  onCall: 'En appel',
   payment: 'Paiement',
   reference: 'Référence',
   source: 'Origine'
@@ -1909,8 +1920,13 @@ onUnmounted(() => {
                       @click="handleBookingClick(item, $event)"
                     >{{ item.roomName }}</a>
                   </div>
-                  <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
-                    {{ formatReservationStatus(item) }}
+                  <span v-if="visibleFieldSet.has('status') || visibleFieldSet.has('onCall') && item.availableOnCall === true" class="schedule-status-group">
+                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
+                      {{ formatReservationStatus(item) }}
+                    </span>
+                    <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                      <PhoneCall :size="15" aria-hidden="true" />
+                    </span>
                   </span>
                 </div>
 
@@ -1974,7 +1990,12 @@ onUnmounted(() => {
                     >
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                       <td v-for="field in tableFields" :key="field">
-                        <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                        <span v-if="field === 'status'" class="planning-status-with-on-call">
+                          <span class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                          <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                            <PhoneCall :size="15" aria-hidden="true" />
+                          </span>
+                        </span>
                         <span v-else-if="field === 'room' && item.isNotificationTombstone">{{ getFieldValue(item, field) }}</span>
                         <a
                           v-else-if="field === 'room'"
@@ -2026,7 +2047,12 @@ onUnmounted(() => {
             <div class="timeline-track planning-day-content">
               <article v-for="item in group.visibleSchedule" :key="item.cacheKey" class="timeline-item">
                 <div class="timeline-marker"></div>
-                <div class="timeline-time">{{ formatTime(item.start) }}</div>
+                <div class="timeline-time-column">
+                  <div class="timeline-time">{{ formatTime(item.start) }}</div>
+                  <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon timeline-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                    <PhoneCall :size="15" aria-hidden="true" />
+                  </span>
+                </div>
                 <div
                   class="timeline-content"
                   :class="{ 'planning-current-session': isPlanningItemCurrent(item) }"

@@ -37,6 +37,7 @@ describe('current planning and Stats refinements', () => {
       'phone',
       'icons',
       'comments',
+      'onCall',
       'email',
       'end'
     ])
@@ -50,7 +51,8 @@ describe('current planning and Stats refinements', () => {
       'players',
       'phone',
       'icons',
-      'comments'
+      'comments',
+      'onCall'
     ])
 
     const planning = read('src/frontend/views/PlanningView.vue')
@@ -59,6 +61,16 @@ describe('current planning and Stats refinements', () => {
     expect(planning).not.toContain('bookingLink')
     expect(backendTypes).not.toContain('bookingLink')
     expect(frontendTypes).not.toContain('bookingLink')
+  })
+
+  it('renders the on-call phone in each planning layout only when enabled and returned by 4escape', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+
+    expect(planning).toContain("visibleFieldSet.has('onCall') && item.availableOnCall === true")
+    expect(planning).toContain('class="planning-on-call-icon"')
+    expect(planning).toContain('class="planning-status-with-on-call"')
+    expect(planning).toContain('class="planning-on-call-icon timeline-on-call-icon"')
+    expect(planning).toContain('<PhoneCall :size="15"')
   })
 
   it('sorts Stats newest first and opens only the latest day by default', () => {

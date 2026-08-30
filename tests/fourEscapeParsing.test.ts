@@ -166,6 +166,18 @@ describe('4escape parsing', () => {
     expect(items.map(item => item.gmExternalIds)).toEqual([['gm-a'], ['gm-b']])
   })
 
+  it('keeps the strict available-on-call flag returned by planning/json', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        { id: 'slot-on-call', start: '2026-08-10 10:00:00', game_master: ['gm-a'], availableOnCall: true },
+        { id: 'slot-not-on-call', start: '2026-08-10 11:00:00', game_master: ['gm-a'], availableOnCall: false },
+        { id: 'slot-without-flag', start: '2026-08-10 12:00:00', game_master: ['gm-a'] }
+      ]
+    }, new Map())
+
+    expect(items.map(item => item.availableOnCall)).toEqual([true, false, false])
+  })
+
   it('normalizes the real 4escape empty-event shape assigned to a Game Master', () => {
     const payload = {
       success: true,

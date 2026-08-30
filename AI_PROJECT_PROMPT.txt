@@ -168,8 +168,8 @@ Paramètres :
 
 Champs du planning :
 - date, heure de début et salle sont toujours affichées ;
-- ordre des cases dans Paramètres : État de la réservation, Nom de la réservation, Paiement, Nombre de joueurs, Téléphone de la réservation, Icônes associées, Commentaire, Adresse mail de la réservation, Heure de fin ;
-- pour un nouveau compte, cocher par défaut : état, nom de réservation, paiement, nombre de joueurs, téléphone, icônes et commentaire ;
+- ordre des cases dans Paramètres : État de la réservation, Nom de la réservation, Paiement, Nombre de joueurs, Téléphone de la réservation, Icônes associées, Commentaire, En appel, Adresse mail de la réservation, Heure de fin ;
+- pour un nouveau compte, cocher par défaut : état, nom de réservation, paiement, nombre de joueurs, téléphone, icônes, commentaire et En appel ;
 - pour un nouveau compte, laisser décochés par défaut : email et heure de fin ;
 - le lien vers le planning 4escape est une fonctionnalité implicite : ne jamais exposer de case `Lien vers le planning`, ne pas stocker de préférence `bookingLink`, et rendre le lien de salle disponible automatiquement.
 
@@ -188,6 +188,11 @@ Commentaires :
 - `booking` n'existe que lorsqu'une partie est réservée ou en cours de réservation ;
 - le commentaire est toujours rendu en dernier, sur une ligne dédiée ;
 - dans la vue Tableau, il doit rester visuellement attaché à la ligne de réservation sans séparation disgracieuse.
+
+En appel :
+- lire exclusivement la valeur booléenne stricte `availableOnCall === true` renvoyée par `/admin/planning/json` et la conserver dans le cache Planning ;
+- lorsque la case `En appel` est active, afficher un petit téléphone sous l’horaire en Timeline, à droite du statut en Cartes et juste après le libellé du statut en Tableau ;
+- cette nouvelle préférence est activée une fois pour les comptes existants puis reste librement désactivable.
 
 Vue Cartes :
 - quand une journée affichée ne contient qu'une seule session visible, sa carte doit prendre toute la largeur disponible.
@@ -275,7 +280,7 @@ Si un créneau existe :
 - suppression via `/admin/planning-organization/slot-remove-json`.
 
 Après création/modification :
-- succès = petite popup verte au-dessus de la modale avec confirmation ;
+- succès = petite popup verte au-dessus de la modale avec confirmation, puis charger automatiquement le jour suivant et l’indiquer dans le message ;
 - échec = petite popup rouge au-dessus de la modale avec une explication compréhensible et un code HTTP.
 
 Suppression :
@@ -374,11 +379,13 @@ Erreurs :
 - absence de réseau = code HTTP 503 ;
 - timeout = code HTTP 504 ;
 - conserver le vrai code HTTP lorsqu'une réponse serveur en fournit un ;
+- pour un compte administrateur, conserver le message compréhensible en première partie puis ajouter une ligne `Détail développeur` nettoyée avec la méthode, la route et le détail serveur utile ;
+- toute alerte, quel que soit son type, disparaît automatiquement au bout de 5 secondes ;
 - toutes les alertes de l'interface doivent apparaître depuis le haut de l'écran, au-dessus des autres éléments, dans une pile harmonisée et lisible avec des fonds opaques ou quasi opaques et des couleurs cohérentes selon succès / avertissement / erreur ;
 - dès que le frontend ne peut plus communiquer correctement avec le backend, quel que soit l'onglet ou l'action en cours, afficher globalement au premier plan : `4GMs n’arrive pas à communiquer correctement avec le service distant`, puis sur la ligne suivante `Veuillez utiliser 4escape en attendant !`, tout en conservant le code HTTP visible ;
 - appliquer le même message pour les erreurs de communication avec le service distant 4escape (`502` / `503` / `504`) afin de conserver une expérience cohérente.
-- l'alerte globale de perte de communication doit proposer une croix de fermeture en haut à droite, avec une zone tactile d'au moins 44 x 44 px afin de rester facilement utilisable sur mobile ; une fois fermée, les tentatives automatiques encore en échec ne doivent pas la rouvrir immédiatement, mais une nouvelle panne après rétablissement doit pouvoir la réafficher ;
-- toute autre alerte persistante de l'interface doit également proposer une croix de fermeture facilement utilisable sur mobile ; une alerte temporaire déjà auto-masquée peut rester sans croix ;
+- l'alerte globale de perte de communication doit proposer une croix de fermeture en haut à droite, avec une zone tactile d'au moins 44 x 44 px afin de rester facilement utilisable sur mobile ; une fois fermée ou auto-masquée, les tentatives automatiques encore en échec ne doivent pas la rouvrir immédiatement, mais une nouvelle panne après rétablissement doit pouvoir la réafficher ;
+- les autres alertes peuvent également proposer une croix de fermeture facilement utilisable sur mobile sans interrompre leur auto-masquage ;
 - les retours succès/erreur de la modale `Disponibilités` utilisent ce même système global d'alertes afin de rester lisibles au-dessus de la modale.
 
 ============================================================
@@ -425,6 +432,7 @@ Retours :
 - Au clic/focus sur la recherche, proposer automatiquement les catégories réellement présentes dans les logs conservés (`planning-sync`, `planning-today-sync`, `stats-sync`, `gm-sync`, etc.).
 - Les catégories proposées ne doivent jamais être maintenues en dur côté frontend : elles viennent du backend à partir des logs existants.
 - Journaliser automatiquement les requêtes API mutantes (`POST`, `PUT`, `DELETE`) et toute réponse API en erreur, sans stocker le body, les cookies, les mots de passe ou les tokens.
+- lorsqu’un log concerne un établissement précis et possède son `locationId`, ajouter automatiquement son nom sous la métadonnée `escapeName`, y compris pour les logs génériques `api-request` ;
 - Les actions automatiques importantes doivent avoir des catégories explicites et des logs de succès/erreur.
 - La conservation reste courte : 1 heure par défaut, 7 jours maximum.
 

@@ -136,6 +136,7 @@ export interface PlanningItem {
   bookingId: string | null
   bookingReference: string | null
   bookingSource: string | null
+  availableOnCall?: boolean
   iconUrls?: string[]
 }
 
@@ -153,6 +154,7 @@ export type PlanningField =
   | 'email'
   | 'icons'
   | 'comments'
+  | 'onCall'
   | 'payment'
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'

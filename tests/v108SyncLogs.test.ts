@@ -82,6 +82,8 @@ describe('v108 administrator logs', () => {
     expect(admin).toContain('pageSize: String(logPageSize.value)')
     expect(app).toContain("'api-request'")
     expect(app).toContain("!['GET', 'HEAD', 'OPTIONS'].includes(method)")
+    expect(app).toContain('getRequestLocationId(request)')
+    expect(app).toContain('...(locationId ? { locationId } : {})')
     expect(gmSync).toContain("'gm-sync'")
   })
 })
