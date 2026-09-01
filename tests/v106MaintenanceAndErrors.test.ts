@@ -34,7 +34,7 @@ describe('maintenance settings and readable errors', () => {
         {
           key: 'stats',
           schedule: { unit: 'minutes', every: 30 },
-          scope: { kind: 'pastDays', unit: 'days', value: 7, defaultValue: 7, min: 0, max: 92 }
+          scope: { kind: 'pastDays', unit: 'days', value: 14, defaultValue: 14, min: 14, max: 92 }
         },
         { key: 'gmMembers', schedule: { unit: 'days', every: 1, time: '06:00' }, scope: null },
         { key: 'availabilityCatalog', schedule: { unit: 'weeks', every: 1, weekday: 'mon', time: '06:00' }, scope: null }
@@ -92,8 +92,8 @@ describe('maintenance settings and readable errors', () => {
     try {
       setOtherSyncScopeValue(database, 'stats', 21)
 
-      expect(() => normalizeOtherSyncScopeValue('stats', -1)).toThrow('compris entre 0 et 92')
-      expect(() => setOtherSyncScopeValue(database, 'stats', 93)).toThrow('compris entre 0 et 92')
+      expect(() => normalizeOtherSyncScopeValue('stats', 13)).toThrow('compris entre 14 et 92')
+      expect(() => setOtherSyncScopeValue(database, 'stats', 93)).toThrow('compris entre 14 et 92')
       expect(() => setOtherSyncScopeValue(database, 'planning', 1.5)).toThrow('compris entre 1 et 4')
       expect(() => setOtherSyncScopeValue(database, 'gmMembers', 7)).toThrow('ne possède pas de durée configurable')
       expect(getOtherSyncScopeValue(database, 'stats')).toBe(21)

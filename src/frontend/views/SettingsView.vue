@@ -43,6 +43,7 @@ const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
 const primaryColor = ref<ThemePrimaryColor>('red')
 const backgroundTheme = ref<ThemeBackground>('dark')
 const openLocationIds = ref<Set<number>>(new Set())
+const openNotificationLocationId = ref<number | null>(null)
 const credentialDrafts = reactive<Record<string, CredentialDraft>>({})
 const message = ref('')
 const error = ref('')
@@ -116,6 +117,10 @@ const loadSettings = async (preserveOpenState = true) => {
       openLocationIds.value = new Set([...openLocationIds.value].filter(id => validIds.has(id)))
     }
 
+    const notificationLocationStillExists = response.locations.some(location => location.id === openNotificationLocationId.value)
+    if (response.locations.length === 1) openNotificationLocationId.value = response.locations[0]?.id ?? null
+    else if (!preserveOpenState || !notificationLocationStillExists) openNotificationLocationId.value = null
+
     if (selectedView.value !== savedView) {
       void savePlanningPreferences(false)
     }
@@ -131,6 +136,24 @@ const toggleLocation = (locationId: number) => {
   openLocationIds.value = openLocationIds.value.has(locationId)
     ? new Set()
     : new Set([locationId])
+}
+
+// Keep notification preferences readable by opening only one establishment at a time.
+const toggleNotificationLocation = (locationId: number, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+
+  if ((settings.value?.locations.length ?? 0) <= 1) {
+    if (!details.open) details.open = true
+    return
+  }
+
+  if (details.open) openNotificationLocationId.value = locationId
+  else if (openNotificationLocationId.value === locationId) openNotificationLocationId.value = null
+}
+
+// Keep the only establishment expanded because an accordion adds no value in that case.
+const keepSingleNotificationLocationOpen = (event: MouseEvent) => {
+  if ((settings.value?.locations.length ?? 0) <= 1) event.preventDefault()
 }
 
 // Move one establishment in the user-defined order shared by Settings and Planning.
@@ -753,12 +776,22 @@ onUnmounted(() => {
         <p v-if="!pushSecureContext" class="push-secure-context-warning">Les notifications Web Push sont bloquées par le navigateur sur une adresse réseau en HTTP. Ouvre 4GMs en HTTPS pour pouvoir autoriser et tester les notifications sur mobile.</p>
 
         <div class="notification-location-list notification-settings-list">
-          <section v-for="location in settings.locations" :key="location.id" class="notification-settings-card">
-            <div class="notification-settings-location-title">
-              <strong>{{ location.label }}</strong>
-              <small v-if="!location.verifiedAt">Vérifie d’abord ton affiliation 4escape.</small>
-              <small v-else-if="!location.selectedGmId">Sélectionne d’abord ton identité GM.</small>
-            </div>
+          <details
+            v-for="location in settings.locations"
+            :key="location.id"
+            class="notification-settings-card"
+            :class="{ 'notification-settings-card-single': settings.locations.length === 1 }"
+            :open="settings.locations.length === 1 || openNotificationLocationId === location.id"
+            @toggle="toggleNotificationLocation(location.id, $event)"
+          >
+            <summary class="notification-settings-location-title" @click="keepSingleNotificationLocationOpen">
+              <span>
+                <strong>{{ location.label }}</strong>
+                <small v-if="!location.verifiedAt">Vérifie d’abord ton affiliation 4escape.</small>
+                <small v-else-if="!location.selectedGmId">Sélectionne d’abord ton identité GM.</small>
+              </span>
+              <ChevronDown v-if="settings.locations.length > 1" :size="19" aria-hidden="true" />
+            </summary>
 
             <div class="notification-detail-options">
               <label class="toggle-row notification-detail-row">
@@ -886,7 +919,7 @@ onUnmounted(() => {
                 </div>
               </details>
             </div>
-          </section>
+          </details>
         </div>
       </article>
 

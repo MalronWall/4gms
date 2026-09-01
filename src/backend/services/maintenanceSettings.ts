@@ -147,8 +147,8 @@ const SCOPE_BY_KEY: Record<OtherSyncKey, OtherSyncScopeDefinition | null> = {
     kind: 'pastDays',
     label: 'Jours passés à réactualiser',
     unit: 'days',
-    defaultValue: 7,
-    min: 0,
+    defaultValue: 14,
+    min: 14,
     max: 92,
     settingKey: STATS_SYNC_SCOPE_SETTING
   },
@@ -420,7 +420,7 @@ export const getOtherSyncSettings = (database: AppDatabase): OtherSyncSetting[] 
   const statsScope = getOtherSyncScope(database, 'stats')
   const planningTodayPastDays = planningTodayScope?.value ?? 0
   const planningCalendarWeeks = planningScope?.value ?? 3
-  const statsPastDays = statsScope?.value ?? 7
+  const statsPastDays = statsScope?.value ?? 14
   const previousPlanningDays = planningTodayPastDays === 1
     ? 'la journée précédente'
     : `les ${planningTodayPastDays} journées précédentes`

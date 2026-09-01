@@ -93,6 +93,32 @@ describe('planning actions and availability', () => {
     expect(styles).toContain('@media (max-width: 979px)')
   })
 
+  it('lists two weeks of Stats sessions in the active Planning layout and opens the recording form', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const styles = read('src/frontend/styles.css')
+    const backendTypes = read('src/backend/types.ts')
+    const database = read('src/backend/lib/database.ts')
+    const routes = read('src/backend/routes/planningSessions.ts')
+    const modal = read('src/frontend/components/SessionRecordingModal.vue')
+
+    expect(planning).toContain('A enregistrer')
+    expect(planning).toContain('class="modal-card unrecorded-games-modal"')
+    expect(planning).toContain('unrecorded-sessions')
+    expect(planning).toContain("viewMode === 'cards'")
+    expect(planning).toContain("viewMode === 'table'")
+    expect(planning).toContain('timeline-record-session-button')
+    expect(planning).toContain('admin-tab-count planning-record-count')
+    expect(planning).toContain('<th class="unrecorded-record-column"><span class="sr-only">Enregistrer</span></th>')
+    expect(planning).toContain('@click="openSessionRecording(item)"')
+    expect(styles).toContain('width: min(1120px, calc(100vw - 24px));')
+    expect(styles).toContain('.planning-record-session-button {')
+    expect(backendTypes).toContain('isSessionRecorded?: boolean | null')
+    expect(database).toContain('session_is_recorded INTEGER')
+    expect(routes).toContain("'/api/planning/locations/:id/unrecorded-sessions'")
+    expect(modal).toContain('capture="environment"')
+    expect(modal).toContain('Enregistrer la session ET envoyer les emails de remerciement')
+  })
+
   it('keeps the date picker click-only while time fields stay keyboard-editable with a toggleable picker', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
     const styles = read('src/frontend/styles.css')

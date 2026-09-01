@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const root = path.resolve(process.cwd())
+const read = (file: string) => readFileSync(path.join(root, file), 'utf8')
+
+describe('administrator pagination and compact accordions', () => {
+  it('supports optional feedback titles with user, status, date-order and page filters', () => {
+    const feedbackView = read('src/frontend/views/FeedbackView.vue')
+    const admin = read('src/frontend/views/AdminView.vue')
+    const route = read('src/backend/routes/feedback.ts')
+    const database = read('src/backend/lib/database.ts')
+
+    expect(feedbackView).toContain('<span>Titre <small class="muted">(optionnel)</small></span>')
+    expect(feedbackView).toContain('JSON.stringify({ title: title.value.trim(), message: content })')
+    expect(database).toContain('export const listFeedbackPage')
+    expect(database).toContain('ORDER BY feedback.created_at ${sort}, feedback.id ${sort}')
+    expect(route).toContain('listFeedbackUsers(database)')
+    expect(route).toContain("sort: query.sort === 'asc' ? 'asc' : 'desc'")
+    expect(admin).toContain('v-model.number="feedbackUserId"')
+    expect(admin).toContain('v-model="feedbackStatusFilter"')
+    expect(admin).toContain('v-model="feedbackSort"')
+    expect(admin).toContain('feedbackTotalPages')
+    expect(admin).toMatch(/admin-feedback-list-title[\s\S]*?formatFeedbackDate\(entry\.createdAt\)[\s\S]*?entry\.email/)
+  })
+
+  it('keeps notification, establishment and personalization details mutually exclusive', () => {
+    const settings = read('src/frontend/views/SettingsView.vue')
+    const admin = read('src/frontend/views/AdminView.vue')
+
+    expect(settings).toContain('openNotificationLocationId')
+    expect(settings).toContain('@toggle="toggleNotificationLocation(location.id, $event)"')
+    expect(settings).toContain('class="notification-settings-card"')
+    expect(admin).toContain("openAdminLocationPanel === 'editor'")
+    expect(admin).toContain('@toggle="toggleAdminLocationPanel(`location-${location.id}`, $event)"')
+    expect(admin).toContain("openPersonalizationPanel === 'synchronization'")
+    expect(admin).toContain("openPersonalizationPanel === 'notifications'")
+    expect(admin).toContain('@toggle="toggleOtherSyncSetting(setting.key, $event)"')
+    expect(admin).toContain('@toggle="toggleNotificationTemplate(meta.key, $event)"')
+  })
+
+  it('animates only the record-session check and respects reduced-motion preferences', () => {
+    const styles = read('src/frontend/styles.css')
+
+    expect(styles).toContain('.planning-record-session-button svg')
+    expect(styles).toContain('@keyframes planning-record-check-nudge')
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.planning-record-session-button svg[\s\S]*?animation: none/)
+  })
+})

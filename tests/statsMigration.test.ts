@@ -28,6 +28,53 @@ describe('Stats cache migrations', () => {
     database.close()
   })
 
+  it('invalidates recent Stats checkpoints and raises the recording lookback to fourteen days once', () => {
+    directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-recording-migration-'))
+    let database = createDatabase(directory)
+    const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+    setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-08-24T01:00:00.000Z')
+    database.prepare("INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES ('stats_sync_past_days', '7', '2026-08-24T01:00:00.000Z')").run()
+    database.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('other_sync_last_run:stats:1', '2026-08-24T01:00:00.000Z', '2026-08-24T01:00:00.000Z')").run()
+    database.prepare("DELETE FROM app_settings WHERE key = 'migration_stats_sync_v10'").run()
+    database.close()
+
+    database = createDatabase(directory)
+    expect(getPlanningStatsSyncAt(database, locationId, '2026-08')).toBeNull()
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'stats_sync_past_days'").get()).toEqual({ value: '14' })
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'other_sync_last_run:stats:1'").get()).toBeUndefined()
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v10'").get()).toEqual({ value: 'done' })
+    database.close()
+  })
+
+  it('invalidates false is_record inferences while preserving confirmed session actions once', () => {
+    directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-recording-detection-'))
+    let database = createDatabase(directory)
+    const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+    database.prepare(`
+      INSERT INTO planning_history (
+        location_id, cache_key, event_id, start_at, room_id, room_name,
+        gm_external_ids_json, is_booked, booking_id, session_is_recorded,
+        icon_urls_json, synced_at
+      ) VALUES
+        (?, 'false', 'false', '2026-08-30 21:35:00', NULL, 'False', '["gm"]', 1, 'booking-false', 0, '[]', '2026-09-01T01:00:00.000Z'),
+        (?, 'true', 'true', '2026-08-30 22:35:00', NULL, 'True', '["gm"]', 1, 'booking-true', 1, '[]', '2026-09-01T01:00:00.000Z')
+    `).run(locationId, locationId)
+    setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-09-01T01:00:00.000Z')
+    database.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('other_sync_last_attempt:stats:1', '2026-09-01T01:00:00.000Z', '2026-09-01T01:00:00.000Z')").run()
+    database.prepare("DELETE FROM app_settings WHERE key = 'migration_stats_sync_v11'").run()
+    database.close()
+
+    database = createDatabase(directory)
+    expect(getPlanningStatsSyncAt(database, locationId, '2026-08')).toBeNull()
+    expect(database.prepare("SELECT session_is_recorded AS state FROM planning_history WHERE booking_id = 'booking-false'").get())
+      .toEqual({ state: null })
+    expect(database.prepare("SELECT booking_id AS bookingId FROM recorded_booking_sessions WHERE location_id = ?").all(locationId))
+      .toEqual([{ bookingId: 'booking-true' }])
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'other_sync_last_attempt:stats:1'").get()).toBeUndefined()
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v11'").get()).toEqual({ value: 'done' })
+    database.close()
+  })
+
   it('purges ambiguous history, completed months and every rolling timestamp once', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-rebuild-'))
     let database = createDatabase(directory)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
+import { ChevronDown, Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
@@ -136,20 +136,40 @@ const testingNotificationTemplateKey = ref<keyof NotificationTemplates | null>(n
 const notificationTestRecipientId = ref<number | null>(null)
 const notificationTestResult = ref<NotificationTestResult | null>(null)
 const feedbackEntries = ref<FeedbackEntry[]>([])
+const feedbackUsers = ref<Array<{ id: number; email: string }>>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
 const feedbackCreateOpen = ref(false)
+const feedbackTitleDraft = ref('')
 const feedbackDraft = ref('')
 const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
+const feedbackUserId = ref(0)
+const feedbackStatusFilter = ref<'all' | FeedbackStatus>('all')
+const feedbackSort = ref<'asc' | 'desc'>('desc')
+const feedbackPage = ref(1)
+const feedbackPageSize = ref(10)
+const feedbackTotal = ref(0)
+const feedbackTotalPages = ref(1)
+const pendingFeedbackCount = ref(0)
 const notificationHistoryEntries = ref<AdminNotificationHistoryEntry[]>([])
 const notificationHistoryUsers = ref<Array<{ id: number; email: string }>>([])
 const loadingNotificationHistory = ref(false)
 const notificationHistoryUser = ref('')
+const notificationHistorySearch = ref('')
 const notificationHistoryDirection = ref<'all' | NotificationHistoryDirection>('all')
 const notificationHistoryStatus = ref<'all' | NotificationHistoryStatus>('all')
+const notificationHistoryPerUserLimit = ref(10)
+const notificationHistoryPage = ref(1)
+const notificationHistoryPageSize = ref(20)
+const notificationHistoryTotal = ref(0)
+const notificationHistoryTotalPages = ref(1)
 const notificationHistoryRecipientsEntry = ref<AdminNotificationHistoryEntry | null>(null)
 let notificationHistorySearchTimer: number | null = null
+const openAdminLocationPanel = ref<string | null>(null)
+const openPersonalizationPanel = ref<'synchronization' | 'notifications' | null>(null)
+const openOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
+const openNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTemplates = ref<NotificationTemplates | null>(null)
 const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
   { value: 'app', label: 'Ouvrir 4GMs' }
@@ -293,6 +313,7 @@ const setRegistrationCode = (locationId: number, value: string) => {
 // Reset the 4escape platform editor to creation mode.
 const resetForm = () => {
   editingId.value = null
+  openAdminLocationPanel.value = null
   form.label = ''
   form.platformSubdomain = ''
   form.customBaseUrl = ''
@@ -408,6 +429,7 @@ const saveLocation = async () => {
 // Fill the editor with non-sensitive metadata for an existing location.
 const edit = (location: AdminLocation) => {
   editingId.value = location.id
+  openAdminLocationPanel.value = 'editor'
   form.label = location.label
   setPlatformFromBaseUrl(location.baseUrl)
   form.username = ''
@@ -463,6 +485,7 @@ const removeLocation = async (location: AdminLocation) => {
 
   try {
     await apiRequest(`/api/admin/locations/${location.id}`, { method: 'DELETE' })
+    if (openAdminLocationPanel.value === `location-${location.id}`) openAdminLocationPanel.value = null
     await loadLocations()
     window.dispatchEvent(new CustomEvent('4gms-locations-changed'))
     message.value = `${location.label} supprimé.`
@@ -724,19 +747,51 @@ const getSelectedLogLevels = () => (Object.entries(logFilters) as Array<[AppLogL
 
 // Load retained application logs using the active level filters.
 const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? null)
-const pendingFeedbackCount = computed(() => feedbackEntries.value.filter(entry => entry.status !== 'resolved').length)
 
-// Load all user feedback for administrator triage.
+// Load one filtered feedback page for administrator triage.
 const loadFeedback = async () => {
   loadingFeedback.value = true
   try {
-    const response = await apiRequest<{ feedback: FeedbackEntry[] }>('/api/admin/feedback')
+    const query = new URLSearchParams({
+      userId: feedbackUserId.value > 0 ? String(feedbackUserId.value) : '',
+      status: feedbackStatusFilter.value,
+      sort: feedbackSort.value,
+      page: String(feedbackPage.value),
+      pageSize: String(feedbackPageSize.value)
+    })
+    const response = await apiRequest<{
+      feedback: FeedbackEntry[]
+      users: Array<{ id: number; email: string }>
+      pendingCount: number
+      page: number
+      pageSize: number
+      total: number
+      totalPages: number
+    }>(`/api/admin/feedback?${query.toString()}`)
     feedbackEntries.value = response.feedback
+    feedbackUsers.value = response.users
+    pendingFeedbackCount.value = response.pendingCount
+    feedbackPage.value = response.page
+    feedbackPageSize.value = response.pageSize
+    feedbackTotal.value = response.total
+    feedbackTotalPages.value = response.totalPages
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les retours')
   } finally {
     loadingFeedback.value = false
   }
+}
+
+// Restart feedback pagination whenever an administrator changes a filter.
+const applyFeedbackFilters = () => {
+  feedbackPage.value = 1
+  void loadFeedback()
+}
+
+// Move to another feedback page without changing its active filters.
+const changeFeedbackPage = (page: number) => {
+  feedbackPage.value = Math.min(Math.max(page, 1), feedbackTotalPages.value)
+  void loadFeedback()
 }
 
 // Create an administrator note directly in the feedback backlog.
@@ -754,11 +809,14 @@ const createAdminFeedback = async () => {
   try {
     const response = await apiRequest<{ feedback: FeedbackEntry }>('/api/admin/feedback', {
       method: 'POST',
-      body: JSON.stringify({ message: draft })
+      body: JSON.stringify({ title: feedbackTitleDraft.value.trim(), message: draft })
     })
-    feedbackEntries.value = [response.feedback, ...feedbackEntries.value.filter(entry => entry.id !== response.feedback.id)]
+    void response.feedback
+    feedbackTitleDraft.value = ''
     feedbackDraft.value = ''
     feedbackCreateOpen.value = false
+    feedbackPage.value = 1
+    await loadFeedback()
     message.value = 'Retour administrateur ajouté au Backlog.'
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’ajouter ce retour')
@@ -773,17 +831,15 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
   try {
     if (action === 'delete') {
       await apiRequest(`/api/admin/feedback/${entry.id}`, { method: 'DELETE' })
-      feedbackEntries.value = feedbackEntries.value.filter(candidate => candidate.id !== entry.id)
       feedbackModalId.value = null
     } else {
-      const response = await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
+      await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
         method: 'PUT',
         body: JSON.stringify({ status: action })
       })
-      const index = feedbackEntries.value.findIndex(candidate => candidate.id === entry.id)
-      if (index >= 0) feedbackEntries.value[index] = response.feedback
       feedbackModalId.value = null
     }
+    await loadFeedback()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de modifier ce retour')
   } finally {
@@ -799,15 +855,29 @@ const loadNotificationHistory = async () => {
   try {
     const query = new URLSearchParams({
       user: notificationHistoryUser.value.trim(),
+      search: notificationHistorySearch.value.trim(),
       direction: notificationHistoryDirection.value,
-      status: notificationHistoryStatus.value
+      status: notificationHistoryStatus.value,
+      perUserLimit: String(notificationHistoryPerUserLimit.value),
+      page: String(notificationHistoryPage.value),
+      pageSize: String(notificationHistoryPageSize.value)
     })
     const response = await apiRequest<{
       entries: AdminNotificationHistoryEntry[]
       users: Array<{ id: number; email: string }>
+      perUserLimit: number
+      page: number
+      pageSize: number
+      total: number
+      totalPages: number
     }>(`/api/admin/notifications/history?${query.toString()}`)
     notificationHistoryEntries.value = response.entries
     notificationHistoryUsers.value = response.users
+    notificationHistoryPerUserLimit.value = response.perUserLimit
+    notificationHistoryPage.value = response.page
+    notificationHistoryPageSize.value = response.pageSize
+    notificationHistoryTotal.value = response.total
+    notificationHistoryTotalPages.value = response.totalPages
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger l’historique des notifications')
   } finally {
@@ -820,8 +890,49 @@ const scheduleNotificationHistorySearch = () => {
   if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
   notificationHistorySearchTimer = window.setTimeout(() => {
     notificationHistorySearchTimer = null
+    notificationHistoryPage.value = 1
     void loadNotificationHistory()
   }, 250)
+}
+
+// Restart notification-history pagination after a select or numeric filter changes.
+const applyNotificationHistoryFilters = () => {
+  notificationHistoryPage.value = 1
+  void loadNotificationHistory()
+}
+
+// Move through notification-history pages while preserving every filter.
+const changeNotificationHistoryPage = (page: number) => {
+  notificationHistoryPage.value = Math.min(Math.max(page, 1), notificationHistoryTotalPages.value)
+  void loadNotificationHistory()
+}
+
+// Keep native details panels mutually exclusive in administrator screens.
+const toggleAdminLocationPanel = (panel: string, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open) openAdminLocationPanel.value = panel
+  else if (openAdminLocationPanel.value === panel) openAdminLocationPanel.value = null
+}
+
+// Keep the two personalization sections mutually exclusive.
+const togglePersonalizationPanel = (panel: 'synchronization' | 'notifications', event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open) openPersonalizationPanel.value = panel
+  else if (openPersonalizationPanel.value === panel) openPersonalizationPanel.value = null
+}
+
+// Keep synchronization setting cards mutually exclusive inside their section.
+const toggleOtherSyncSetting = (key: AdminOtherSyncSetting['key'], event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open) openOtherSyncKey.value = key
+  else if (openOtherSyncKey.value === key) openOtherSyncKey.value = null
+}
+
+// Keep notification-template cards mutually exclusive inside their section.
+const toggleNotificationTemplate = (key: keyof NotificationTemplates, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open) openNotificationTemplateKey.value = key
+  else if (openNotificationTemplateKey.value === key) openNotificationTemplateKey.value = null
 }
 
 // Format one history direction from the selected user's point of view.
@@ -1278,6 +1389,14 @@ const formatFeedbackDate = (value: string) => new Intl.DateTimeFormat('fr-FR', {
   minute: '2-digit'
 }).format(new Date(value))
 
+// Translate feedback workflow states into concise administrator labels.
+const formatFeedbackStatus = (status: FeedbackStatus) => ({
+  pending: 'Nouveau',
+  backlog: 'Backlog',
+  in_progress: 'En cours',
+  resolved: 'Traité'
+})[status]
+
 // Format all premises attached to a platform without hiding any detected location.
 const formatPremises = (premises: Premise[]) => premises.length
   ? premises.map(premise => premise.name).join(', ')
@@ -1377,16 +1496,25 @@ onUnmounted(() => {
     <AppAlert v-if="error" type="error" :message="error" />
 
     <template v-if="activeAdminTab === 'locations'">
-      <article class="panel">
-        <div class="panel-heading">
+      <details
+        class="panel admin-accordion-panel"
+        :open="openAdminLocationPanel === 'editor'"
+        @toggle="toggleAdminLocationPanel('editor', $event)"
+      >
+        <summary class="admin-accordion-summary">
           <div>
             <h2>{{ editingId ? '🏢 Modifier un établissement' : '🏢 Ajouter un établissement' }}</h2>
             <p class="muted">Les identifiants sont chiffrés côté serveur et ne sont jamais renvoyés au navigateur.</p>
           </div>
-          <button v-if="editingId" class="button button-ghost button-small" type="button" @click="resetForm">Annuler</button>
-        </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
 
-        <form class="stack" @submit.prevent="saveLocation">
+        <div class="admin-accordion-body">
+          <div v-if="editingId" class="button-row admin-accordion-cancel-row">
+            <button class="button button-ghost button-small" type="button" @click="resetForm">Annuler</button>
+          </div>
+
+          <form class="stack" @submit.prevent="saveLocation">
           <label class="field">
             <span>Nom affiché</span>
             <input v-model.trim="form.label" type="text" placeholder="The Hostel Bordeaux Lac" required>
@@ -1458,8 +1586,9 @@ onUnmounted(() => {
               {{ saving ? 'Enregistrement…' : editingId ? 'Enregistrer les modifications' : 'Ajouter' }}
             </button>
           </div>
-        </form>
-      </article>
+          </form>
+        </div>
+      </details>
 
       <hr class="themed-section-divider">
 
@@ -1469,16 +1598,27 @@ onUnmounted(() => {
         <p v-else-if="locations.length === 0" class="empty-state">Aucun établissement configuré.</p>
 
         <div v-else class="admin-location-list">
-          <div v-for="location in locations" :key="location.id" class="admin-location-card">
-            <div class="card-title-row">
+          <details
+            v-for="location in locations"
+            :key="location.id"
+            class="admin-location-card admin-accordion-card"
+            :open="openAdminLocationPanel === `location-${location.id}`"
+            @toggle="toggleAdminLocationPanel(`location-${location.id}`, $event)"
+          >
+            <summary class="card-title-row admin-location-summary">
               <div>
                 <h3>{{ location.label }}</h3>
                 <p class="muted compact">{{ location.baseUrl.replace('https://', '') }}</p>
               </div>
-              <span class="status-pill" :class="location.lastConnectionOk === false ? 'status-danger' : 'status-ok'">
-                {{ location.lastConnectionOk === false ? 'Erreur' : 'Connecté' }}
+              <span class="admin-location-summary-status">
+                <span class="status-pill" :class="location.lastConnectionOk === false ? 'status-danger' : 'status-ok'">
+                  {{ location.lastConnectionOk === false ? 'Erreur' : 'Connecté' }}
+                </span>
+                <ChevronDown :size="19" aria-hidden="true" />
               </span>
-            </div>
+            </summary>
+
+            <div class="admin-accordion-body admin-location-body">
 
             <dl class="definition-grid">
               <div><dt>Locaux ({{ location.premiseCount }})</dt><dd>{{ formatPremises(location.premises) }}</dd></div>
@@ -1524,13 +1664,14 @@ onUnmounted(() => {
               </div>
             </section>
 
-            <div class="button-grid">
+              <div class="button-grid">
               <button class="button button-secondary button-small" type="button" @click="edit(location)">Modifier</button>
               <button class="button button-secondary button-small" type="button" @click="testSavedLocation(location)">Tester</button>
               <button class="button button-secondary button-small" type="button" @click="syncMembers(location)">Actualiser les GMs</button>
               <button class="button button-danger button-small" type="button" @click="removeLocation(location)">Supprimer</button>
+              </div>
             </div>
-          </div>
+          </details>
         </div>
       </article>
     </template>
@@ -1746,27 +1887,46 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'personalization'">
-      <article class="panel">
-        <div class="panel-heading">
+      <details
+        class="panel admin-accordion-panel"
+        :open="openPersonalizationPanel === 'synchronization'"
+        @toggle="togglePersonalizationPanel('synchronization', $event)"
+      >
+        <summary class="admin-accordion-summary">
           <div>
             <h2>🔄 Synchronisation automatique</h2>
             <p class="muted">Toutes les actualisations sont vérifiées chaque minute afin de respecter précisément la fréquence choisie. Le cache existant reste visible pendant chaque mise à jour.</p>
           </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
+
+        <div class="admin-accordion-body">
+          <div class="button-row admin-accordion-action-row">
           <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadPersonalizationSettings">
             <RefreshCw :size="16" :class="{ spinning: loadingSyncSettings }" />
             Actualiser
           </button>
-        </div>
+          </div>
 
-        <div class="admin-other-sync-list admin-all-sync-list">
-          <div v-for="setting in otherSyncs" :key="setting.key" class="admin-other-sync-row">
-            <div class="admin-other-sync-copy">
-              <strong>{{ setting.label }}</strong>
-              <span>{{ formatOtherSyncDescription(setting) }}</span>
-              <small>Par défaut : {{ formatOtherSyncSchedule(setting.defaultSchedule) }}{{ formatOtherSyncDefaultScope(setting) }}</small>
-            </div>
+          <div class="admin-other-sync-list admin-all-sync-list">
+          <details
+            v-for="setting in otherSyncs"
+            :key="setting.key"
+            class="admin-other-sync-row admin-accordion-card"
+            :open="openOtherSyncKey === setting.key"
+            @toggle="toggleOtherSyncSetting(setting.key, $event)"
+          >
+            <summary class="admin-other-sync-summary">
+              <span class="admin-other-sync-copy">
+                <strong>{{ setting.label }}</strong>
+                <span>{{ formatOtherSyncDescription(setting) }}</span>
+                <small>Par défaut : {{ formatOtherSyncSchedule(setting.defaultSchedule) }}{{ formatOtherSyncDefaultScope(setting) }}</small>
+              </span>
+              <ChevronDown :size="19" aria-hidden="true" />
+            </summary>
 
-            <div class="admin-other-sync-schedule">
+            <div class="admin-other-sync-body">
+              <div class="admin-other-sync-schedule">
               <span class="admin-other-sync-prefix">Tou(te)s les</span>
               <input
                 v-if="setting.schedule.unit !== 'cron'"
@@ -1812,9 +1972,9 @@ onUnmounted(() => {
               <button class="button button-secondary button-small" type="button" :disabled="savingOtherSyncKey === setting.key || forcingOtherSyncKey === setting.key" @click="saveOtherSyncSchedule(setting)">
                 {{ savingOtherSyncKey === setting.key ? 'Enregistrement…' : 'Enregistrer' }}
               </button>
-            </div>
+              </div>
 
-            <div class="admin-other-sync-force">
+              <div class="admin-other-sync-force">
               <label v-if="setting.scope" class="admin-other-sync-scope">
                 <span>{{ setting.scope.label }}</span>
                 <input
@@ -1839,20 +1999,29 @@ onUnmounted(() => {
                 <RefreshCw :size="15" :class="{ spinning: forcingOtherSyncKey === setting.key }" />
                 {{ forcingOtherSyncKey === setting.key ? 'Actualisation…' : 'Forcer actualisation' }}
               </button>
+              </div>
             </div>
+          </details>
           </div>
         </div>
-      </article>
+      </details>
 
       <hr class="themed-section-divider">
 
-      <article class="panel admin-notification-customization">
-        <div class="panel-heading">
+      <details
+        class="panel admin-notification-customization admin-accordion-panel"
+        :open="openPersonalizationPanel === 'notifications'"
+        @toggle="togglePersonalizationPanel('notifications', $event)"
+      >
+        <summary class="admin-accordion-summary">
           <div>
             <h2>🔔 Notifications</h2>
             <p class="muted">Personnalise le contenu global des notifications Push. Les variables entre accolades sont remplacées au moment de l’envoi.</p>
           </div>
-        </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
+
+        <div class="admin-accordion-body">
 
         <label class="field compact-field admin-notification-click-action">
           <span>Destinataire des notifications de test</span>
@@ -1869,12 +2038,23 @@ onUnmounted(() => {
         <p v-if="!notificationTemplates" class="muted">Chargement de la personnalisation…</p>
 
         <div v-else class="admin-notification-template-list">
-          <section v-for="meta in notificationTemplateMeta" :key="meta.key" class="admin-notification-template-card">
-            <div class="admin-notification-template-heading">
+          <details
+            v-for="meta in notificationTemplateMeta"
+            :key="meta.key"
+            class="admin-notification-template-card admin-accordion-card"
+            :open="openNotificationTemplateKey === meta.key"
+            @toggle="toggleNotificationTemplate(meta.key, $event)"
+          >
+            <summary class="admin-notification-template-heading admin-notification-template-summary">
               <div>
                 <h3>🔔 {{ meta.title }}</h3>
                 <p class="muted compact">{{ meta.description }}</p>
               </div>
+              <ChevronDown :size="19" aria-hidden="true" />
+            </summary>
+
+            <div class="admin-notification-template-body">
+              <div class="button-row admin-accordion-action-row">
               <button
                 class="button button-secondary button-small admin-notification-test-button"
                 type="button"
@@ -1884,7 +2064,7 @@ onUnmounted(() => {
                 <RefreshCw :size="15" :class="{ spinning: testingNotificationTemplateKey === meta.key }" />
                 {{ testingNotificationTemplateKey === meta.key ? 'Envoi…' : 'Tester' }}
               </button>
-            </div>
+              </div>
 
             <div class="notification-variable-list" aria-label="Variables disponibles">
               <span class="muted compact">Variables :</span>
@@ -1963,7 +2143,8 @@ onUnmounted(() => {
                 <span v-for="action in notificationTemplates[meta.key].actions" :key="`${action.label}-${action.target}`">{{ action.label }}</span>
               </div>
             </div>
-          </section>
+            </div>
+          </details>
         </div>
 
         <div v-if="notificationTemplates" class="admin-notification-save-row">
@@ -1971,7 +2152,8 @@ onUnmounted(() => {
             {{ savingNotificationTemplates ? 'Enregistrement…' : 'Enregistrer les notifications' }}
           </button>
         </div>
-      </article>
+        </div>
+      </details>
 
       <div
         v-if="notificationTestResult"
@@ -2038,19 +2220,67 @@ onUnmounted(() => {
             <button class="button button-primary button-small" type="button" @click="feedbackCreateOpen = true">Ajouter</button>
           </div>
         </div>
+
+        <div class="admin-feedback-filters">
+          <label class="field">
+            <span>Utilisateur</span>
+            <select v-model.number="feedbackUserId" @change="applyFeedbackFilters">
+              <option :value="0">Tous les utilisateurs</option>
+              <option v-for="candidate in feedbackUsers" :key="candidate.id" :value="candidate.id">{{ candidate.email }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Statut</span>
+            <select v-model="feedbackStatusFilter" @change="applyFeedbackFilters">
+              <option value="all">Tous</option>
+              <option value="pending">Nouveau</option>
+              <option value="backlog">Backlog</option>
+              <option value="in_progress">En cours</option>
+              <option value="resolved">Traité</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Trier par date</span>
+            <select v-model="feedbackSort" @change="applyFeedbackFilters">
+              <option value="desc">Plus récents d’abord</option>
+              <option value="asc">Plus anciens d’abord</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Par page</span>
+            <select v-model.number="feedbackPageSize" @change="applyFeedbackFilters">
+              <option :value="10">10</option>
+              <option :value="25">25</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+            </select>
+          </label>
+        </div>
+
         <p v-if="loadingFeedback" class="muted">Chargement…</p>
         <p v-else-if="feedbackEntries.length === 0" class="empty-state compact-empty">Aucun retour pour le moment.</p>
         <div v-else class="admin-feedback-table-wrap">
           <table class="admin-feedback-table">
-            <thead><tr><th>Email</th><th>Date</th><th aria-label="Action"></th></tr></thead>
+            <thead><tr><th>Retour</th><th>Statut</th><th aria-label="Action"></th></tr></thead>
             <tbody>
               <tr v-for="entry in feedbackEntries" :key="entry.id" :class="`feedback-status-${entry.status}`">
-                <td>{{ entry.email }}</td>
-                <td>{{ formatFeedbackDate(entry.createdAt) }}</td>
+                <td>
+                  <strong v-if="entry.title" class="admin-feedback-list-title">{{ entry.title }}</strong>
+                  <span class="admin-feedback-list-meta">{{ formatFeedbackDate(entry.createdAt) }} · {{ entry.email }}</span>
+                </td>
+                <td><span class="status-pill">{{ formatFeedbackStatus(entry.status) }}</span></td>
                 <td><button class="icon-button" type="button" aria-label="Voir le retour" @click="feedbackModalId = entry.id"><Eye :size="18" /></button></td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div v-if="feedbackTotal > 0" class="log-pagination admin-feedback-pagination">
+          <span>{{ feedbackTotal }} retour{{ feedbackTotal > 1 ? 's' : '' }} · page {{ feedbackPage }} / {{ feedbackTotalPages }}</span>
+          <div class="button-row compact-button-row">
+            <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback || feedbackPage <= 1" @click="changeFeedbackPage(feedbackPage - 1)">Précédent</button>
+            <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback || feedbackPage >= feedbackTotalPages" @click="changeFeedbackPage(feedbackPage + 1)">Suivant</button>
+          </div>
         </div>
       </article>
 
@@ -2061,6 +2291,7 @@ onUnmounted(() => {
             <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackCreateOpen = false"><X :size="20" /></button>
           </div>
           <p class="muted">Ce retour sera associé à ton compte et ajouté directement avec le statut « Backlog ».</p>
+          <label class="field"><span>Titre <small class="muted">(optionnel)</small></span><input v-model="feedbackTitleDraft" type="text" maxlength="160" placeholder="Ex. Amélioration du planning"></label>
           <label class="field"><span>Message</span><textarea v-model="feedbackDraft" rows="8" maxlength="5000" required placeholder="Bug, idée, tâche à prévoir…"></textarea></label>
           <div class="button-row">
             <button class="button button-secondary" type="button" :disabled="creatingFeedback" @click="feedbackCreateOpen = false">Annuler</button>
@@ -2076,6 +2307,7 @@ onUnmounted(() => {
             <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackModalId = null"><X :size="20" /></button>
           </div>
           <p class="muted compact">{{ formatFeedbackDate(selectedFeedback.createdAt) }}</p>
+          <label v-if="selectedFeedback.title" class="field"><span>Titre</span><input :value="selectedFeedback.title" type="text" readonly></label>
           <label class="field"><span>Message</span><textarea :value="selectedFeedback.message" rows="8" readonly></textarea></label>
           <div class="admin-feedback-modal-actions">
             <button class="button feedback-backlog-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'backlog')">Backlog</button>
@@ -2092,7 +2324,7 @@ onUnmounted(() => {
         <div class="panel-heading">
           <div>
             <h2>🕘 Historique des notifications</h2>
-            <p class="muted">Jusqu’aux 10 dernières notifications envoyées et aux 10 dernières reçues correspondant aux filtres.</p>
+            <p class="muted">Les dernières notifications envoyées et reçues sont conservées séparément pour chaque utilisateur.</p>
           </div>
           <button class="button button-secondary button-small" type="button" :disabled="loadingNotificationHistory" @click="loadNotificationHistory">
             {{ loadingNotificationHistory ? 'Actualisation…' : 'Actualiser' }}
@@ -2100,6 +2332,17 @@ onUnmounted(() => {
         </div>
 
         <div class="admin-notification-history-filters">
+          <label class="field admin-notification-history-search-filter">
+            <span>Recherche</span>
+            <input
+              v-model="notificationHistorySearch"
+              type="search"
+              autocomplete="off"
+              placeholder="Titre, contenu ou destinataire"
+              @input="scheduleNotificationHistorySearch"
+            >
+          </label>
+
           <label class="field admin-notification-history-user-filter">
             <span>Utilisateur</span>
             <input
@@ -2109,7 +2352,7 @@ onUnmounted(() => {
               autocomplete="off"
               placeholder="Tous les utilisateurs"
               @input="scheduleNotificationHistorySearch"
-              @change="loadNotificationHistory"
+              @change="applyNotificationHistoryFilters"
             >
             <datalist id="notification-history-user-options">
               <option v-for="candidate in notificationHistoryUsers" :key="candidate.id" :value="candidate.email"></option>
@@ -2118,7 +2361,7 @@ onUnmounted(() => {
 
           <label class="field">
             <span>Type de notification</span>
-            <select v-model="notificationHistoryDirection" @change="loadNotificationHistory">
+            <select v-model="notificationHistoryDirection" @change="applyNotificationHistoryFilters">
               <option value="all">Toutes</option>
               <option value="sent">Envoyées</option>
               <option value="received">Reçues</option>
@@ -2127,10 +2370,25 @@ onUnmounted(() => {
 
           <label class="field">
             <span>Statut</span>
-            <select v-model="notificationHistoryStatus" @change="loadNotificationHistory">
+            <select v-model="notificationHistoryStatus" @change="applyNotificationHistoryFilters">
               <option value="all">Toutes</option>
               <option value="ok">OK</option>
               <option value="error">Error</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>Par utilisateur et par type</span>
+            <input v-model.number="notificationHistoryPerUserLimit" type="number" min="1" max="100" step="1" @change="applyNotificationHistoryFilters">
+          </label>
+
+          <label class="field">
+            <span>Par page</span>
+            <select v-model.number="notificationHistoryPageSize" @change="applyNotificationHistoryFilters">
+              <option :value="10">10</option>
+              <option :value="20">20</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
             </select>
           </label>
         </div>
@@ -2165,6 +2423,14 @@ onUnmounted(() => {
             <p class="admin-notification-history-body">{{ entry.body }}</p>
             <p v-if="entry.errorMessage" class="admin-notification-history-error">{{ entry.errorMessage }}</p>
           </article>
+        </div>
+
+        <div v-if="notificationHistoryTotal > 0" class="log-pagination admin-notification-history-pagination">
+          <span>{{ notificationHistoryTotal }} notification{{ notificationHistoryTotal > 1 ? 's' : '' }} · page {{ notificationHistoryPage }} / {{ notificationHistoryTotalPages }}</span>
+          <div class="button-row compact-button-row">
+            <button class="button button-secondary button-small" type="button" :disabled="loadingNotificationHistory || notificationHistoryPage <= 1" @click="changeNotificationHistoryPage(notificationHistoryPage - 1)">Précédent</button>
+            <button class="button button-secondary button-small" type="button" :disabled="loadingNotificationHistory || notificationHistoryPage >= notificationHistoryTotalPages" @click="changeNotificationHistoryPage(notificationHistoryPage + 1)">Suivant</button>
+          </div>
         </div>
       </article>
 

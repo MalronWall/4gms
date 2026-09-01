@@ -15,6 +15,23 @@ interface LoginInput {
   premiseId?: string
 }
 
+export interface BookingSessionActionInput extends LoginInput {
+  bookingId: string
+  date: string
+  photo: {
+    bytes: Uint8Array
+    filename: string
+    contentType: string
+  } | null
+  missionSucceeded: boolean
+  score: string
+  timeMinutes: number
+  timeSeconds: number
+  ratingGameMaster: boolean
+  videoUrl: string
+  sendThanks: boolean
+}
+
 interface PlanningWindow {
   start: string
   end: string
@@ -24,10 +41,23 @@ type UnknownRecord = Record<string, unknown>
 
 export class FourEscapeActionError extends Error {
   statusCode: number
+  step: 'authentication' | 'photo' | 'session' | 'thanks' | null
+  upstreamStatus: number | null
+  developerMessage: string
+  sessionRecorded: boolean
 
-  constructor(message: string, statusCode = 502) {
+  constructor(message: string, statusCode = 502, details: {
+    step?: 'authentication' | 'photo' | 'session' | 'thanks'
+    upstreamStatus?: number | null
+    developerMessage?: string
+    sessionRecorded?: boolean
+  } = {}) {
     super(message)
     this.statusCode = statusCode
+    this.step = details.step ?? null
+    this.upstreamStatus = details.upstreamStatus ?? null
+    this.developerMessage = details.developerMessage ?? message
+    this.sessionRecorded = details.sessionRecorded === true
   }
 }
 
@@ -45,6 +75,70 @@ const getNumber = (record: UnknownRecord, key: string) => typeof record[key] ===
 
 // Safely read a boolean property from an unknown record.
 const getBoolean = (record: UnknownRecord, key: string) => typeof record[key] === 'boolean' ? record[key] as boolean : null
+
+// Parse only valid absolute timestamps used by 4escape's persisted booking metadata.
+const getTimestamp = (value: unknown) => {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null
+  }
+
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : null
+}
+
+// Detect a completed session-information save even though planning/json keeps session.is_record false.
+const extractSessionRecordedState = (booking: UnknownRecord | null, session: UnknownRecord | null) => {
+  if (!session) {
+    return null
+  }
+
+  const rawState = getBoolean(session, 'is_record')
+
+  if (rawState === true) {
+    return true
+  }
+
+  const score = session.score
+  const hasScore = typeof score === 'number' && Number.isFinite(score)
+    || typeof score === 'string' && score.trim().length > 0
+  const hasElapsedTime = [
+    getNumber(session, 'time'),
+    getNumber(session, 'time_minutes'),
+    getNumber(session, 'time_seconds')
+  ].some(value => value !== null && value > 0)
+  const hasChangedSessionValues = hasScore
+    || hasElapsedTime
+    || getBoolean(session, 'success') === true
+    || getBoolean(session, 'rating_game_master') === false
+    || Boolean(getString(session, 'video_url')?.trim())
+
+  if (hasChangedSessionValues) {
+    return true
+  }
+
+  const attachments = booking && Array.isArray(booking.attachments) ? booking.attachments : []
+  const latestAttachmentTimestamp = attachments.reduce<number | null>((latest, attachment) => {
+    if (!isRecord(attachment)) {
+      return latest
+    }
+
+    const timestamp = getTimestamp(attachment.updated_on) ?? getTimestamp(attachment.created_on)
+    return timestamp === null ? latest : Math.max(latest ?? timestamp, timestamp)
+  }, null)
+  const bookingUpdatedTimestamp = booking ? getTimestamp(booking.updated_on) : null
+
+  // Photo upload and session edit are separate requests. A later booking update is the only
+  // persisted signal for a saved all-default form in the planning payload returned by 4escape.
+  if (
+    latestAttachmentTimestamp !== null
+    && bookingUpdatedTimestamp !== null
+    && bookingUpdatedTimestamp - latestAttachmentTimestamp >= 1_000
+  ) {
+    return true
+  }
+
+  return rawState
+}
 
 // Normalize CSS class representations returned by different 4escape payloads.
 const getClassName = (record: UnknownRecord) => {
@@ -1740,7 +1834,11 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
     primary.orderComments ?? secondary.orderComments ?? []
   ),
   iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])],
-  availableOnCall: primary.availableOnCall === true || secondary.availableOnCall === true
+  availableOnCall: primary.availableOnCall === true || secondary.availableOnCall === true,
+  isSessionRecorded: primary.isSessionRecorded === true || secondary.isSessionRecorded === true
+    ? true
+    : primary.isSessionRecorded === false || secondary.isSessionRecorded === false ? false : null,
+  sessionStatus: primary.sessionStatus || secondary.sessionStatus || null
 })
 
 // Rank normalized representations by the information that makes one physical session authoritative.
@@ -1842,6 +1940,8 @@ export const normalizePlanningSnapshotItems = (
     const amountPaid = extractAmountPaid(amountTotal, remainingDue)
     const bookingObservation = extractBookingObservation(rawEvent, isBooked)
     const clientObservation = extractClientObservation(rawEvent, isBooked)
+    const booking = getRecord(rawEvent, 'booking')
+    const session = booking ? getRecord(booking, 'session') : getRecord(rawEvent, 'session')
     const stableId = eventId || cacheKey
     const item: PlanningItem = {
       id: stableId,
@@ -1869,6 +1969,8 @@ export const normalizePlanningSnapshotItems = (
       bookingReference: extractBookingReference(rawEvent),
       bookingSource: extractBookingSource(rawEvent),
       availableOnCall: getBoolean(rawEvent, 'availableOnCall') === true,
+      isSessionRecorded: extractSessionRecordedState(booking, session),
+      sessionStatus: session ? getString(session, 'status') : null,
       iconUrls: extractIconUrls(rawEvent)
     }
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
@@ -2376,6 +2478,147 @@ export class FourEscapeClient {
       new URLSearchParams({ slotId: input.slotId }),
       input.date
     )
+  }
+
+  // Normalize one authenticated booking mutation without exposing upstream HTML or cookies to callers.
+  private async submitBookingAction(
+    path: string,
+    body: FormData | URLSearchParams,
+    refererDate: string,
+    step: 'photo' | 'session' | 'thanks'
+  ) {
+    const sessionRecorded = step === 'thanks'
+    const userMessage = step === 'photo'
+      ? 'La photo n’a pas pu être envoyée à 4escape'
+      : step === 'session'
+        ? 'Les informations de session n’ont pas pu être enregistrées dans 4escape'
+        : 'La session est enregistrée, mais les emails de remerciement n’ont pas pu être envoyés'
+    let response: Response
+
+    try {
+      response = await this.request(path, {
+        method: 'POST',
+        headers: {
+          accept: '*/*',
+          ...(body instanceof URLSearchParams
+            ? { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' }
+            : {}),
+          origin: this.baseUrl,
+          referer: `${this.baseUrl}/admin/planning?date=${encodeURIComponent(refererDate)}`,
+          'x-requested-with': 'XMLHttpRequest'
+        },
+        body
+      })
+    } catch (error) {
+      const isTimeout = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Erreur réseau inconnue'
+      throw new FourEscapeActionError(userMessage, isTimeout ? 504 : 503, {
+        step,
+        developerMessage: `POST ${path} — ${detail}`,
+        sessionRecorded
+      })
+    }
+
+    const text = await response.text()
+
+    if (looksLikeLoginPage(text)) {
+      throw new FourEscapeActionError('Ta session 4escape a expiré pendant l’enregistrement', 401, {
+        step,
+        upstreamStatus: response.status,
+        developerMessage: `POST ${path} — page de connexion reçue`,
+        sessionRecorded
+      })
+    }
+
+    if (!response.ok) {
+      const statusCode = response.status === 401 || response.status === 403 || response.status === 429
+        ? response.status
+        : 502
+      throw new FourEscapeActionError(userMessage, statusCode, {
+        step,
+        upstreamStatus: response.status,
+        developerMessage: `POST ${path} — 4escape HTTP ${response.status}`,
+        sessionRecorded
+      })
+    }
+
+    if (/forbidden|unauthori[sz]ed|permission|access denied|not allowed|droit insuffisant/i.test(text)) {
+      throw new FourEscapeActionError('Ton compte 4escape n’a pas les droits nécessaires pour cette action', 403, {
+        step,
+        upstreamStatus: response.status,
+        developerMessage: `POST ${path} — refus de permission dans la réponse`,
+        sessionRecorded
+      })
+    }
+
+    try {
+      const payload = JSON.parse(text) as unknown
+
+      if (isRecord(payload) && payload.success === false) {
+        const upstreamMessage = getString(payload, 'message') || getString(payload, 'error') || 'success=false'
+        throw new FourEscapeActionError(userMessage, 502, {
+          step,
+          upstreamStatus: response.status,
+          developerMessage: `POST ${path} — ${upstreamMessage.slice(0, 300)}`,
+          sessionRecorded
+        })
+      }
+    } catch (error) {
+      if (error instanceof FourEscapeActionError) throw error
+      // Some successful 4escape actions intentionally return an empty or HTML response.
+    }
+  }
+
+  // Upload an optional photo, save the session and optionally send thanks in one non-retriable authenticated sequence.
+  async recordBookingSession(input: BookingSessionActionInput) {
+    try {
+      await this.authenticate(input)
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : 'Erreur d’authentification inconnue'
+      const isTimeout = error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError')
+      const isNetworkError = error instanceof TypeError || /fetch|network|econn|socket/i.test(detail)
+      throw new FourEscapeActionError('Impossible de se connecter à 4escape avec tes identifiants enregistrés', isTimeout ? 504 : isNetworkError ? 503 : 401, {
+        step: 'authentication',
+        developerMessage: detail
+      })
+    }
+
+    const bookingId = encodeURIComponent(input.bookingId)
+    if (input.photo) {
+      const photoBody = new FormData()
+      photoBody.append(
+        'file',
+        new Blob([new Uint8Array(input.photo.bytes)], { type: input.photo.contentType }),
+        input.photo.filename
+      )
+      await this.submitBookingAction(`/admin/bookings/${bookingId}/icon/0`, photoBody, input.date, 'photo')
+    }
+
+    const sessionBody = new URLSearchParams({
+      'session.success': input.missionSucceeded ? '1' : '0',
+      'session.score': input.score,
+      'session.time_minutes': String(input.timeMinutes),
+      'session.time_seconds': String(input.timeSeconds),
+      'session.rating_game_master': input.ratingGameMaster ? '1' : '0',
+      'session.video_url': input.videoUrl
+    })
+    await this.submitBookingAction(
+      `/admin/bookings/${bookingId}/session-informations-edit-json`,
+      sessionBody,
+      input.date,
+      'session'
+    )
+
+    if (input.sendThanks) {
+      await this.submitBookingAction(
+        `/admin/bookings/${bookingId}/trigger-thanks-json`,
+        new URLSearchParams({ notifyAll: 'false' }),
+        input.date,
+        'thanks'
+      )
+    }
+
+    return { sessionRecorded: true, thanksSent: input.sendThanks }
   }
 
   // Fetch Game Masters from the dedicated page and merge the account IDs exposed by BookingData.members.

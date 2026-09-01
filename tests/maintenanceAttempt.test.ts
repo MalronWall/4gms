@@ -98,7 +98,7 @@ describe('automatic synchronization attempt throttling', () => {
     })
     setPlanningStatsSyncAt(database, locationId, '2026-08', '2026-08-24T09:30:00.000Z')
     setOtherSyncLastRunAt(database, 'stats', locationId, '2026-08-24T09:30:00.000Z')
-    setOtherSyncScopeValue(database, 'stats', 2)
+    setOtherSyncScopeValue(database, 'stats', 14)
 
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input)
@@ -125,6 +125,18 @@ describe('automatic synchronization attempt throttling', () => {
       )
 
       expect(planningStarts).toEqual([
+        '2026-08-09T00:00:00',
+        '2026-08-10T00:00:00',
+        '2026-08-11T00:00:00',
+        '2026-08-12T00:00:00',
+        '2026-08-13T00:00:00',
+        '2026-08-14T00:00:00',
+        '2026-08-15T00:00:00',
+        '2026-08-16T00:00:00',
+        '2026-08-17T00:00:00',
+        '2026-08-18T00:00:00',
+        '2026-08-19T00:00:00',
+        '2026-08-20T00:00:00',
         '2026-08-21T00:00:00',
         '2026-08-22T00:00:00',
         '2026-08-23T00:00:00',

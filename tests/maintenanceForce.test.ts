@@ -158,7 +158,7 @@ describe('forced administrator maintenance refresh', () => {
         payload: { scopeValue: 93 }
       })
       expect(invalidScope.statusCode).toBe(400)
-      expect(invalidScope.json().message).toContain('compris entre 0 et 92')
+      expect(invalidScope.json().message).toContain('compris entre 14 et 92')
     } finally {
       await app.close()
     }
@@ -175,7 +175,7 @@ describe('forced administrator maintenance refresh', () => {
     })
 
     try {
-      expect(getOtherSyncScopeValue(database, 'stats')).toBe(7)
+      expect(getOtherSyncScopeValue(database, 'stats')).toBe(14)
 
       for (const request of [
         { key: 'planningToday', scopeValue: 2 },
@@ -202,7 +202,7 @@ describe('forced administrator maintenance refresh', () => {
         })
       }
 
-      expect(getOtherSyncScopeValue(database, 'stats')).toBe(7)
+      expect(getOtherSyncScopeValue(database, 'stats')).toBe(14)
     } finally {
       await app.close()
     }
@@ -247,7 +247,7 @@ describe('forced administrator maintenance refresh', () => {
         method: 'POST',
         url: '/api/admin/settings/other-syncs/stats/force',
         headers: { cookie: adminCookie },
-        payload: { scopeValue: 0 }
+        payload: { scopeValue: 14 }
       })
 
       expect(response.statusCode).toBe(200)
@@ -257,7 +257,7 @@ describe('forced administrator maintenance refresh', () => {
         successCount: 1,
         failureCount: 0
       })
-      expect(getOtherSyncScopeValue(database, 'stats')).toBe(7)
+      expect(getOtherSyncScopeValue(database, 'stats')).toBe(14)
     } finally {
       await app.close()
     }

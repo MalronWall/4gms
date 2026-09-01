@@ -316,21 +316,42 @@ export const registerAdminRoutes = (
 
     const query = request.query as {
       user?: unknown
+      search?: unknown
       direction?: unknown
       status?: unknown
+      perUserLimit?: unknown
+      page?: unknown
+      pageSize?: unknown
     }
     const userSearch = typeof query.user === 'string' ? query.user.trim().slice(0, 160) : ''
+    const search = typeof query.search === 'string' ? query.search.trim().slice(0, 200) : ''
     const direction = query.direction === 'sent' || query.direction === 'received' ? query.direction : 'all'
     const status = query.status === 'ok' || query.status === 'error' ? query.status : 'all'
+    const parsedPerUserLimit = typeof query.perUserLimit === 'string' ? Number.parseInt(query.perUserLimit, 10) : 10
+    const perUserLimit = Number.isInteger(parsedPerUserLimit) ? Math.min(Math.max(parsedPerUserLimit, 1), 100) : 10
+    const parsedPage = typeof query.page === 'string' ? Number.parseInt(query.page, 10) : 1
+    const requestedPage = Number.isInteger(parsedPage) ? Math.max(parsedPage, 1) : 1
+    const parsedPageSize = typeof query.pageSize === 'string' ? Number.parseInt(query.pageSize, 10) : 20
+    const pageSize = [10, 20, 50, 100].includes(parsedPageSize) ? parsedPageSize : 20
+    const allEntries = listNotificationHistory(database, {
+      userSearch,
+      search,
+      direction,
+      status,
+      perUserLimit
+    })
+    const total = allEntries.length
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    const page = Math.min(requestedPage, totalPages)
 
     return {
-      entries: listNotificationHistory(database, {
-        userSearch,
-        direction,
-        status,
-        limit: 10
-      }),
-      users: listNotificationHistoryUsers(database)
+      entries: allEntries.slice((page - 1) * pageSize, page * pageSize),
+      users: listNotificationHistoryUsers(database),
+      perUserLimit,
+      page,
+      pageSize,
+      total,
+      totalPages
     }
   })
 

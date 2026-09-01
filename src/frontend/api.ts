@@ -194,8 +194,9 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
   const requestStartedSequence = ++apiActivitySequence
   const activeButton = beginActiveButtonLoading()
   const headers = new Headers(options.headers)
+  const bodyIsFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
 
-  if (options.body && !headers.has('content-type')) {
+  if (options.body && !bodyIsFormData && !headers.has('content-type')) {
     headers.set('content-type', 'application/json')
   }
 
@@ -233,12 +234,18 @@ export const apiRequest = async <T>(path: string, options: RequestInit = {}): Pr
       if (isCommunicationFailure) {
         const failureSequence = ++apiActivitySequence
         const scope = payload === null ? 'backend' : 'remote'
+        const developerMessage = typeof data.developerMessage === 'string' && data.developerMessage.trim()
+          ? data.developerMessage.trim()
+          : `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`
         showServiceCommunicationAlert(response.status, scope, path, failureSequence, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
-        throw new ApiError(response.status, buildServiceCommunicationMessage(response.status), data, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
+        throw new ApiError(response.status, buildServiceCommunicationMessage(response.status), data, developerMessage)
       }
 
       clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)
-      throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data, `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`)
+      const developerMessage = typeof data.developerMessage === 'string' && data.developerMessage.trim()
+        ? data.developerMessage.trim()
+        : `${options.method || 'GET'} ${path} — ${rawMessage || response.statusText || 'réponse sans détail'}`
+      throw new ApiError(response.status, buildUserFacingApiMessage(response.status, rawMessage), data, developerMessage)
     }
 
     clearServiceCommunicationAlertAfterSuccess(path, requestStartedSequence)

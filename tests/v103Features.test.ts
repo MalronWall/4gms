@@ -45,7 +45,7 @@ describe('v1.0.3 notification guidance and admin notes', () => {
     expect(admin).toContain("await apiRequest<{ feedback: FeedbackEntry }>('/api/admin/feedback'")
     expect(admin).toContain('Bloc-notes administrateur')
     expect(route).toContain("app.post('/api/admin/feedback'")
-    expect(route).toContain("createUserFeedback(database, admin.id, message, 'backlog')")
+    expect(route).toContain("createUserFeedback(database, admin.id, message, 'backlog', title || null)")
     expect(database).toContain("status: FeedbackStatus = 'pending'")
   })
 })

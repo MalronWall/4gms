@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
+import { Check, CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
+import { ApiError, apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import SessionRecordingModal from '../components/SessionRecordingModal.vue'
 import {
   getCurrentPlanningDayKey as resolveCurrentPlanningDayKey,
   getPlanningDayKey as resolvePlanningDayKey,
@@ -14,6 +15,7 @@ import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningVi
 import { getNextAvailabilityDate, getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, hasConfirmedPlanningReservationStatus, isAnonymousPlanningReservation, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningCountdownDisplays, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
+import { buildSessionRecordingFormData, type SessionRecordingSubmission } from '../sessionRecording'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
@@ -63,6 +65,12 @@ const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
 const hidePast = ref(false)
 const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
+const unrecordedGamesModalOpen = ref(false)
+const unrecordedGames = ref<PlanningItem[]>([])
+const unrecordedGamesLoading = ref(false)
+const selectedRecordingItem = ref<PlanningItem | null>(null)
+const recordingSubmitting = ref(false)
+const recordingNotice = ref<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
 const availabilityModalOpen = ref(false)
 const availabilityDate = ref(getSecondUpcomingMonday())
 const availabilityLoading = ref(false)
@@ -199,6 +207,25 @@ const planningCountdowns = computed(() => resolvePlanningCountdownDisplays(
   visibleFieldSet.value.has('launchCountdown'),
   visibleFieldSet.value.has('remainingCountdown')
 ))
+
+// Group the independent two-week Stats queue without applying the current/future Planning cutoff.
+const unrecordedGameGroups = computed(() => {
+  const groups = new Map<string, PlanningItem[]>()
+
+  for (const item of unrecordedGames.value) {
+    const date = getPlanningDayKey(item.start)
+    const schedule = groups.get(date) ?? []
+    schedule.push(item)
+    groups.set(date, schedule)
+  }
+
+  return [...groups.entries()]
+    .sort(([left], [right]) => right.localeCompare(left))
+    .map(([date, schedule]) => ({
+      date,
+      schedule: schedule.sort((left, right) => left.start.localeCompare(right.start))
+    }))
+})
 
 const orderedVisibleFields = computed<PlanningField[]>(() => {
   const standardFields = visibleFields.value.filter(field => (
@@ -503,6 +530,10 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   savePersonalCredentials.value = location.hasStoredCredentials
   error.value = ''
   bookingAccessMessage.value = ''
+  unrecordedGames.value = []
+  unrecordedGamesModalOpen.value = false
+  selectedRecordingItem.value = null
+  recordingNotice.value = null
   rememberSelectedLocation(location.id)
 
   if (broadcast) {
@@ -715,6 +746,7 @@ const loadPlanningCache = async () => {
     location.lastSyncAt = response.lastSyncAt
     location.lastSyncError = response.lastSyncError
     await focusRequestedReservation()
+    await loadUnrecordedGames(locationId)
   } catch (caughtError) {
     if (selectedLocationId.value === locationId) {
       error.value = getApiErrorMessage(caughtError, 'Impossible de lire le planning')
@@ -1254,6 +1286,111 @@ const showCredentialActionHint = () => {
   }
 }
 
+// Read the independent two-week Stats queue without contacting 4escape.
+const loadUnrecordedGames = async (locationId = selectedLocationId.value, reportError = false) => {
+  if (!locationId || !selectedLocation.value?.verifiedAt || !selectedLocation.value.selectedGmId) {
+    unrecordedGames.value = []
+    return
+  }
+
+  unrecordedGamesLoading.value = true
+
+  try {
+    const response = await apiRequest<{ range: { start: string; end: string }; items: PlanningItem[] }>(
+      `/api/planning/locations/${locationId}/unrecorded-sessions`
+    )
+
+    if (selectedLocationId.value === locationId) {
+      unrecordedGames.value = response.items
+    }
+  } catch (caughtError) {
+    if (selectedLocationId.value === locationId && reportError) {
+      error.value = getApiErrorMessage(caughtError, 'Impossible de charger les parties à enregistrer')
+    }
+  } finally {
+    if (selectedLocationId.value === locationId) unrecordedGamesLoading.value = false
+  }
+}
+
+// Recreate an alert component even when two consecutive messages are identical.
+const showRecordingNotice = async (type: 'success' | 'error' | 'warning', message: string) => {
+  recordingNotice.value = null
+  await nextTick()
+  recordingNotice.value = { type, message }
+}
+
+// Open the recording queue and refresh its local Stats rows first.
+const openUnrecordedGames = async () => {
+  bookingAccessMessage.value = ''
+  unrecordedGamesModalOpen.value = true
+  await loadUnrecordedGames(selectedLocationId.value, true)
+}
+
+// Open the session form only when the effective user stored personal 4escape credentials.
+const openSessionRecording = (item: PlanningItem) => {
+  if (!selectedLocation.value?.hasStoredCredentials) {
+    void showRecordingNotice('warning', 'Enregistre d’abord tes identifiants personnels 4escape dans Paramètres pour enregistrer cette session.')
+    return
+  }
+
+  selectedRecordingItem.value = item
+}
+
+const closeSessionRecording = () => {
+  if (!recordingSubmitting.value) selectedRecordingItem.value = null
+}
+
+// Send one backend multipart request; the backend performs every 4escape step with the client's own account.
+const submitSessionRecording = async (submission: SessionRecordingSubmission) => {
+  const location = selectedLocation.value
+  const item = selectedRecordingItem.value
+
+  if (!location || !item?.bookingId || recordingSubmitting.value) return
+  recordingSubmitting.value = true
+
+  try {
+    const response = await apiRequest<{ sessionRecorded: true; thanksSent: boolean }>(
+      `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}/session`,
+      {
+        method: 'POST',
+        body: buildSessionRecordingFormData(submission)
+      }
+    )
+    unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
+    selectedRecordingItem.value = null
+    await showRecordingNotice(
+      'success',
+      response.thanksSent
+        ? 'Session enregistrée et emails de remerciement envoyés.'
+        : 'Session enregistrée avec succès.'
+    )
+    await loadUnrecordedGames(location.id)
+
+    if (unrecordedGames.value.length === 0) unrecordedGamesModalOpen.value = false
+  } catch (caughtError) {
+    const sessionRecorded = caughtError instanceof ApiError && caughtError.data.sessionRecorded === true
+
+    if (sessionRecorded) {
+      unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
+    }
+
+    selectedRecordingItem.value = null
+    await showRecordingNotice(
+      sessionRecorded ? 'warning' : 'error',
+      getApiErrorMessage(caughtError, sessionRecorded
+        ? 'La session est enregistrée, mais les emails de remerciement n’ont pas pu être envoyés'
+        : 'Impossible d’enregistrer cette session')
+    )
+
+    if (sessionRecorded) {
+      await loadUnrecordedGames(location.id)
+      if (unrecordedGames.value.length === 0) unrecordedGamesModalOpen.value = false
+    }
+  } finally {
+    recordingSubmitting.value = false
+  }
+}
+
 // Format a planning day for a clear mobile heading.
 const formatDay = (value: string) => new Intl.DateTimeFormat('fr-FR', {
   weekday: 'long',
@@ -1613,8 +1750,12 @@ const handleUserContextChanged = async () => {
   lastSyncAt.value = null
   lastSyncError.value = null
   bookingAccessMessage.value = ''
+  unrecordedGames.value = []
+  recordingNotice.value = null
   openDayKeys.value = new Set()
   affiliationModalOpen.value = false
+  unrecordedGamesModalOpen.value = false
+  selectedRecordingItem.value = null
   availabilityModalOpen.value = false
   clearAvailabilityNotice()
   await loadInitialData()
@@ -1632,6 +1773,8 @@ const handleRealtimeUpdate = (event: Event) => {
   if (detail.type === 'planning-updated' && detail.locationId === selectedLocationId.value) {
     if (detail.locationId) planningMemory.delete(detail.locationId)
     void loadPlanningCache()
+  } else if (detail.type === 'stats-updated' && detail.locationId === selectedLocationId.value) {
+    void loadUnrecordedGames(detail.locationId)
   } else if (detail.type === 'settings-updated') {
     void handleLocationsChanged()
   }
@@ -1689,6 +1832,7 @@ onUnmounted(() => {
 
     <AppAlert v-if="error" type="error" :message="error" />
     <AppAlert v-if="bookingAccessMessage" type="warning" :message="bookingAccessMessage" />
+    <AppAlert v-if="recordingNotice" :type="recordingNotice.type" :message="recordingNotice.message" :persistent="false" />
 
     <div v-if="loadingInitial" class="location-selector location-selector-skeleton" aria-hidden="true">
       <div class="location-tile skeleton-tile"></div>
@@ -1892,6 +2036,14 @@ onUnmounted(() => {
                 Enregistre d’abord tes identifiants dans Paramètres → Établissements → Accès personnel 4escape pour utiliser cette action avec ton propre compte.
               </span>
             </span>
+            <button
+              type="button"
+              class="planning-action-button unrecorded-games-action"
+              @click="openUnrecordedGames"
+            >
+              A enregistrer
+              <span v-if="unrecordedGames.length" class="admin-tab-count planning-record-count" :aria-label="`${unrecordedGames.length} parties à enregistrer`">{{ unrecordedGames.length }}</span>
+            </button>
           </div>
         </div>
 
@@ -2128,6 +2280,176 @@ onUnmounted(() => {
         </div>
       </section>
     </template>
+
+    <div v-if="unrecordedGamesModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="unrecorded-games-modal-title" @click.self="unrecordedGamesModalOpen = false">
+      <article class="modal-card unrecorded-games-modal">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">{{ selectedLocation?.label }}</p>
+            <h2 id="unrecorded-games-modal-title">Parties à enregistrer</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="unrecordedGamesModalOpen = false"><X :size="20" /></button>
+        </div>
+
+        <p class="muted">Parties des deux dernières semaines que 4escape indique comme non enregistrées.</p>
+
+        <div v-if="unrecordedGamesLoading" class="unrecorded-games-loading" aria-live="polite">
+          Chargement des parties à enregistrer…
+        </div>
+
+        <div v-else-if="unrecordedGameGroups.length && viewMode === 'cards'" class="unrecorded-planning-content day-list">
+          <section v-for="group in unrecordedGameGroups" :key="group.date" class="unrecorded-day-group">
+            <h3 class="planning-day-summary unrecorded-day-heading">
+              <span>{{ formatDay(group.date) }}</span>
+              <small>{{ group.schedule.length }} partie{{ group.schedule.length > 1 ? 's' : '' }}</small>
+            </h3>
+            <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.schedule.length === 1 }">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="schedule-card unrecorded-schedule-card">
+                <div class="schedule-card-top">
+                  <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
+                  <div v-if="visibleFieldSet.has('room')" class="schedule-room">
+                    <a class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)">{{ item.roomName }}</a>
+                  </div>
+                  <span class="schedule-status-group">
+                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
+                    <button
+                      class="planning-record-session-button"
+                      type="button"
+                      :aria-label="`Enregistrer la session ${item.roomName} du ${formatDay(group.date)} à ${formatTime(item.start)}`"
+                      title="Enregistrer cette session"
+                      @click="openSessionRecording(item)"
+                    ><Check :size="18" aria-hidden="true" /></button>
+                  </span>
+                </div>
+                <dl class="schedule-details dynamic-details">
+                  <template v-for="field in cardDetailFields" :key="field">
+                    <div v-if="field !== 'icons' || item.iconUrls?.length">
+                      <dt>{{ getFieldLabel(field) }}</dt>
+                      <dd :class="field === 'payment' ? paymentClass(item) : ''">
+                        <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                        <span v-else-if="field === 'icons'" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <template v-else>{{ getFieldValue(item, field) }}</template>
+                      </dd>
+                    </div>
+                  </template>
+                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-field">
+                    <dt>Commentaire</dt>
+                    <dd>{{ item.observations }}</dd>
+                  </div>
+                </dl>
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <div v-else-if="unrecordedGameGroups.length && viewMode === 'table'" class="unrecorded-planning-content day-list">
+          <section v-for="group in unrecordedGameGroups" :key="group.date" class="unrecorded-day-group">
+            <h3 class="planning-day-summary unrecorded-day-heading">
+              <span>{{ formatDay(group.date) }}</span>
+              <small>{{ group.schedule.length }} partie{{ group.schedule.length > 1 ? 's' : '' }}</small>
+            </h3>
+            <div class="planning-table-wrapper planning-day-content">
+              <table class="planning-table unrecorded-planning-table">
+                <thead>
+                  <tr>
+                    <th class="unrecorded-record-column"><span class="sr-only">Enregistrer</span></th>
+                    <th v-if="visibleFieldSet.has('start')">Début</th>
+                    <th v-for="field in tableFields" :key="field">{{ getFieldLabel(field) }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="item in group.schedule" :key="item.cacheKey">
+                    <tr :class="{ 'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations }">
+                      <td class="unrecorded-record-column">
+                        <button class="planning-record-session-button" type="button" :aria-label="`Enregistrer la session ${item.roomName} à ${formatTime(item.start)}`" title="Enregistrer cette session" @click="openSessionRecording(item)">
+                          <Check :size="18" aria-hidden="true" />
+                        </button>
+                      </td>
+                      <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
+                      <td v-for="field in tableFields" :key="field">
+                        <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
+                        <a v-else-if="field === 'room'" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)">{{ getFieldValue(item, field) }}</a>
+                        <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                        <span v-else-if="field === 'icons' && item.iconUrls?.length" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                      </td>
+                    </tr>
+                    <tr v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-row">
+                      <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0) + 1">
+                        <div class="planning-comment-line"><strong>Commentaire :</strong><span>{{ item.observations }}</span></div>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div v-else-if="unrecordedGameGroups.length" class="unrecorded-planning-content timeline-list">
+          <section v-for="group in unrecordedGameGroups" :key="group.date" class="unrecorded-day-group">
+            <h3 class="planning-day-summary unrecorded-day-heading">
+              <span>{{ formatDay(group.date) }}</span>
+              <small>{{ group.schedule.length }} partie{{ group.schedule.length > 1 ? 's' : '' }}</small>
+            </h3>
+            <div class="timeline-track planning-day-content">
+              <article v-for="item in group.schedule" :key="item.cacheKey" class="timeline-item">
+                <div class="timeline-marker"></div>
+                <div class="timeline-time-column">
+                  <div class="timeline-time">{{ formatTime(item.start) }}</div>
+                  <button class="planning-record-session-button timeline-record-session-button" type="button" :aria-label="`Enregistrer la session ${item.roomName} à ${formatTime(item.start)}`" title="Enregistrer cette session" @click="openSessionRecording(item)">
+                    <Check :size="18" aria-hidden="true" />
+                  </button>
+                </div>
+                <div class="timeline-content">
+                  <div class="timeline-main">
+                    <a v-if="visibleFieldSet.has('room')" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)"><strong>{{ item.roomName }}</strong></a>
+                    <strong v-else>{{ formatReservationStatus(item) }}</strong>
+                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
+                  </div>
+                  <div class="timeline-secondary">
+                    <template v-for="field in cardDetailFields" :key="field">
+                      <span v-if="field !== 'icons' || item.iconUrls?.length" :class="{ 'timeline-icon-field': field === 'icons' }">
+                        <b>{{ getFieldLabel(field) }} :</b>
+                        <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
+                        <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
+                        <span v-else-if="field === 'icons'" class="planning-inline-icons">
+                          <img v-for="icon in item.iconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" width="20" height="20">
+                        </span>
+                        <span v-else :class="field === 'payment' ? paymentClass(item) : ''">{{ getFieldValue(item, field) }}</span>
+                      </span>
+                    </template>
+                  </div>
+                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line"><strong>Commentaire :</strong><span>{{ item.observations }}</span></div>
+                </div>
+              </article>
+            </div>
+          </section>
+        </div>
+
+        <div v-else class="unrecorded-games-empty">
+          <CheckCircle2 :size="28" aria-hidden="true" />
+          <strong>Toutes tes parties des deux dernières semaines sont enregistrées.</strong>
+        </div>
+
+      </article>
+    </div>
+
+    <SessionRecordingModal
+      v-if="selectedRecordingItem"
+      :key="selectedRecordingItem.bookingId || selectedRecordingItem.cacheKey"
+      :item="selectedRecordingItem"
+      :location-label="selectedLocation?.label || ''"
+      :submitting="recordingSubmitting"
+      @close="closeSessionRecording"
+      @submit="submitSessionRecording"
+    />
 
     <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="availabilityModalOpen = false">
       <article class="modal-card availability-modal-card">

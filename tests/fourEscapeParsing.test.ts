@@ -178,6 +178,118 @@ describe('4escape parsing', () => {
     expect(items.map(item => item.availableOnCall)).toEqual([true, false, false])
   })
 
+  it('combines strict session data with the later post-photo booking update and ignores booking is_played', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          id: 'slot-unplayed',
+          start: '2026-08-10 10:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: { _id: 'booking-unplayed', is_played: true, session: { is_record: false, status: 'finished' } }
+        },
+        {
+          id: 'slot-played',
+          start: '2026-08-10 11:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: { _id: 'booking-played', is_played: false, session: { is_record: true, status: 'finished' } }
+        },
+        {
+          id: 'slot-without-state',
+          start: '2026-08-10 12:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: { _id: 'booking-without-state', is_played: false, session: {} }
+        },
+        {
+          id: 'slot-string-state',
+          start: '2026-08-10 13:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: { _id: 'booking-string-state', is_played: false, session: { is_record: 'false' } }
+        },
+        {
+          id: 'slot-defaults-saved',
+          start: '2026-08-10 14:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-defaults-saved',
+            is_played: true,
+            updated_on: '2026-08-10T13:20:09.645Z',
+            attachments: [{
+              created_on: '2026-08-10T13:20:04.036Z',
+              updated_on: '2026-08-10T13:20:04.036Z'
+            }],
+            session: {
+              is_record: false,
+              rating_game_master: true,
+              score: null,
+              status: 'finished',
+              success: false,
+              time: 0,
+              video_url: ''
+            }
+          }
+        },
+        {
+          id: 'slot-photo-only',
+          start: '2026-08-10 15:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-photo-only',
+            updated_on: '2026-08-10T14:20:04.036Z',
+            attachments: [{ created_on: '2026-08-10T14:20:04.036Z' }],
+            session: { is_record: false, status: 'finished' }
+          }
+        },
+        {
+          id: 'slot-non-default-session',
+          start: '2026-08-10 16:00:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-non-default-session',
+            session: { is_record: false, status: 'finished', score: '4200' }
+          }
+        }
+      ]
+    }, new Map())
+
+    expect(items.map(item => item.isSessionRecorded)).toEqual([false, true, null, null, true, false, true])
+    expect(items.map(item => item.sessionStatus)).toEqual([
+      'finished',
+      'finished',
+      null,
+      null,
+      'finished',
+      'finished',
+      'finished'
+    ])
+  })
+
+  it('keeps a recorded session recorded when duplicate planning representations disagree', () => {
+    const shared = {
+      start: '2026-08-10 10:00:00',
+      end: '2026-08-10 11:00:00',
+      slotId: 'slot-session-state',
+      roomId: 'room-session-state',
+      className: 'booked-event',
+      game_master: ['gm-a']
+    }
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        { ...shared, id: 'older', booking: { _id: 'booking-session-state', session: { is_record: false } } },
+        { ...shared, id: 'newer', booking: { _id: 'booking-session-state', session: { is_record: true } } }
+      ]
+    }, new Map())
+
+    expect(items).toHaveLength(1)
+    expect(items[0]?.isSessionRecorded).toBe(true)
+  })
+
   it('normalizes the real 4escape empty-event shape assigned to a Game Master', () => {
     const payload = {
       success: true,
@@ -918,7 +1030,8 @@ describe('4escape booked Game Master authority and cross-day merge', () => {
           start: '2026-08-08T22:00:00.000Z',
           end: '2026-08-08T23:00:00.000Z',
           enabled: true,
-          is_played: true
+          is_played: true,
+          session: { is_record: false, status: 'finished' }
         }
       }]
     }, new Map([['room-midnight', 'Salle Minuit']]), 'Europe/Paris')
@@ -939,6 +1052,8 @@ describe('4escape booked Game Master authority and cross-day merge', () => {
     expect(items[0]).toMatchObject({
       start: '2026-08-09 00:00:00',
       isBooked: true,
+      isSessionRecorded: false,
+      sessionStatus: 'finished',
       bookingId: 'booking-midnight',
       gmExternalIds: ['gm-real']
     })

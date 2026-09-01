@@ -355,7 +355,7 @@ Dans `Admin > Personnalisation > Synchronisation automatique`, **toutes** les ac
 
 - `Planning de la journée` : par défaut toutes les `10 minutes`, pour la journée opérationnelle `06:00` → `06:00`, avec `0` journée opérationnelle précédente en plus
 - `Plannings en cache` : par défaut toutes les `30 minutes`, pour `3` semaines calendaires au total, semaine courante comprise, pour tous les GMs
-- `Stats` : par défaut toutes les `30 minutes`, pour la journée civile en cours et les `7` journées civiles précédentes
+- `Stats` : par défaut toutes les `30 minutes`, pour la journée civile en cours et les `14` journées civiles précédentes au minimum
 - `Game Masters` : par défaut tous les jours à `06:00`
 - `Tâches et types de disponibilité` : par défaut chaque lundi à `06:00`
 
@@ -376,7 +376,7 @@ Le dernier essai automatique est mémorisé séparément du dernier succès. Une
 
 Un rafraîchissement Game Masters qui ne trouve soudainement aucun membre est considéré comme invalide et conserve la liste précédente. Les backfills Stats demandés par le polling appliquent eux aussi un court délai après un échec, afin qu'une panne 4escape ne déclenche pas un nouveau remplissage complet toutes les 20 secondes.
 
-Chaque ligne possède aussi un bouton `Forcer actualisation`. Les portées de `Planning de la journée` (`0` à `30` jours précédents), `Plannings en cache` (`1` à `4` semaines calendaires) et `Stats` (`0` à `92` jours précédents) sont modifiables sur place. Le bouton utilise immédiatement la valeur affichée sans l'enregistrer ; `Enregistrer` conserve ensemble la planification et la portée pour les prochains passages automatiques.
+Chaque ligne possède aussi un bouton `Forcer actualisation`. Les portées de `Planning de la journée` (`0` à `30` jours précédents), `Plannings en cache` (`1` à `4` semaines calendaires) et `Stats` (`14` à `92` jours précédents) sont modifiables sur place. Les deux semaines Stats minimales garantissent la file des sessions restant à enregistrer. Le bouton utilise immédiatement la valeur affichée sans l'enregistrer ; `Enregistrer` conserve ensemble la planification et la portée pour les prochains passages automatiques.
 
 La date de dernière synchronisation réussie et la dernière erreur éventuelle restent conservées en base.
 
@@ -414,6 +414,10 @@ L'ouverture du planning 4escape n'est plus une option d'affichage : le lien est 
 ### Actions du planning
 
 Sous les vues et les filtres, la ligne `Actions` regroupe les opérations avancées exécutées avec le **compte 4escape personnel de l'utilisateur connecté**. Un bouton nécessitant ces accès reste grisé tant que les identifiants n'ont pas été enregistrés dans `Paramètres > Établissements > Accès personnel 4escape` ; sur ordinateur une aide apparaît au survol et sur mobile au toucher.
+
+L'action `A enregistrer` affiche une chip avec le nombre de sessions concernées puis ouvre une grande modale dans la vue Planning active (`Timeline`, `Cartes` ou `Tableau`). La file lit exclusivement l'historique Stats local des deux dernières semaines. Le champ `booking.session.is_record` de `/admin/planning/json` restant parfois à `false` après sauvegarde, la détection recoupe les valeurs de session et la mise à jour du booking postérieure à l'ajout de la photo ; `booking.is_played` n'est jamais utilisé. Toute sauvegarde réussie depuis 4GMs est également conservée dans un registre SQLite séparé du cache Stats afin qu'une synchronisation ne puisse pas la faire réapparaître. Les sessions sont filtrées selon le GM connecté et ses alias, puis retirées immédiatement de la file après un enregistrement réussi.
+
+La coche verte d'une session, légèrement animée dans son cercle pour signaler qu'elle est cliquable tout en respectant la préférence système de réduction des animations, ouvre un formulaire permettant de prendre une photo ou d'en choisir une dans la galerie, d'indiquer la réussite de la mission, les points, le temps, la satisfaction GM et une URL vidéo. Tous ces champs sont facultatifs. Le backend se connecte exclusivement avec les identifiants personnels du compte effectif, envoie la photo en binaire uniquement lorsqu'elle existe, enregistre les informations de session avec des valeurs neutres pour les champs laissés vides puis, uniquement avec le second bouton, déclenche les emails de remerciement. Ces étapes sont ordonnées et ne sont jamais rejouées automatiquement après une mutation réussie. Si seul l'envoi des emails échoue, la session reste considérée comme enregistrée et disparaît de la file, tandis qu'une alerte précise l'échec partiel. Lorsqu'un fichier est fourni, il est limité à 12 Mo et validé comme JPEG, PNG ou WebP avant tout appel distant.
 
 L'action `Disponibilités` :
 
@@ -456,6 +460,8 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 Les préférences d’affichage sont enregistrées dès le clic et diffusées immédiatement à la vue Plannings déjà montée, sans rechargement de page.
 
 Les établissements sont repliés par défaut lorsqu’il y en a plusieurs. Leur résumé affiche uniquement le nom de l’établissement. Avant vérification de l’affiliation, un avertissement explique qu’une connexion 4escape est nécessaire pour charger l’identité GM. Le même panneau permet ensuite de vérifier l’accès personnel et, uniquement sur opt-in, de conserver des identifiants chiffrés pour les actions avancées.
+
+Dans `Paramètres > Notifications`, les préférences sont également regroupées par établissement dans des volets `details/summary` lorsqu’il y a plusieurs escapes. L’ouverture d’un établissement referme automatiquement le précédent.
 
 La section `Préférences` permet aussi de choisir la couleur principale sombre : rouge par défaut, violet, orange, vert ou bleu.
 
@@ -535,7 +541,7 @@ La récupération applique le même contrat source que le Planning : pour recons
 
 ### Synchronisation Stats
 
-Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions. Chaque passage automatique reprend la journée civile courante et les `7` journées précédentes par défaut ; cette portée est réglable de `0` à `92` jours.
+Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions. Chaque passage automatique reprend la journée civile courante et les `14` journées précédentes par défaut ; cette portée est réglable de `14` à `92` jours afin d’alimenter en permanence la file des sessions à enregistrer.
 
 Lorsqu’un mois n’a jamais été synchronisé :
 
@@ -552,6 +558,8 @@ Un administrateur dispose également du bouton `Actualiser` dans la vue Stats po
 
 ## Administration des comptes
 
+Dans `Admin > Établissements`, le formulaire d’ajout/modification et chaque établissement connecté sont présentés dans des volets `details/summary` exclusifs : ouvrir un volet referme le précédent.
+
 `Admin > Comptes` affiche un tableau compact à quatre colonnes : `Compte`, `Rôle`, `Affiliations` et `Action`. Le bouton `Gérer` ouvre une modale qui permet de :
 
 - voir les informations détaillées du compte, ses notifications, appareils et dates d’activité
@@ -564,7 +572,7 @@ La recherche continue de prendre en compte l’email, le rôle, les affiliations
 
 La ligne `Voir en tant que` propose `-- Choisir --`, puis `Nouveau`, puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
 
-`Admin > Historique` conserve une vue administrateur des notifications Push. Pour les filtres actifs, l'écran affiche au maximum les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues`, soit jusqu'à 20 entrées avec `Type de notification : Toutes`. Le champ `Utilisateur` accepte une recherche libre et propose les comptes enregistrés ; `Type de notification` permet de choisir `Toutes`, `Envoyées` ou `Reçues`, et `Statut` permet de choisir `Toutes`, `OK` ou `Error`. La chip `Envoyée` est bleue et la chip `Reçue` verte.
+`Admin > Historique` conserve une vue administrateur des notifications Push. Pour les filtres actifs, l'écran retient par défaut, pour chaque utilisateur, ses 10 dernières actions `Envoyées` et ses 10 dernières notifications `Reçues`. Le champ `Par utilisateur et par type` règle cette limite de 1 à 100. Le résultat est paginé à 20 lignes par défaut, avec tailles de page 10, 20, 50 ou 100 et une recherche sur le titre, le contenu, les utilisateurs et les destinataires. Le champ `Utilisateur` accepte une recherche libre et propose les comptes enregistrés ; `Type de notification` permet de choisir `Toutes`, `Envoyées` ou `Reçues`, et `Statut` permet de choisir `Toutes`, `OK` ou `Error`. La chip `Envoyée` est bleue et la chip `Reçue` verte.
 
 Une notification automatique n'est jamais ajoutée comme `Envoyée` : sa ligne `Reçue` affiche `Serveur -> email_utilisateur`. Lorsqu'une alerte, un retour ou une autre action est déclenchée par un utilisateur, chaque destinataire reçoit sa propre ligne `Reçue` au format `email_expediteur -> email_destinataire`. Côté `Envoyée`, l'action est regroupée pour l'expéditeur au format `email_expediteur -> Plusieurs utilisateurs` ; le bouton ouvre une modale listant tous les destinataires concernés et leur résultat de livraison. `OK` signifie qu'au moins un appareil Push du destinataire a accepté l'envoi ; `Error` signale qu'aucun appareil n'a accepté la notification, notamment lorsqu'aucun appareil Push actif n'est enregistré.
 
@@ -572,11 +580,11 @@ Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supp
 
 ## Personnalisation administrateur
 
-`Admin > Personnalisation` regroupe toutes les actualisations automatiques dans une liste unique et éditable :
+`Admin > Personnalisation` présente ses grandes sections, chaque actualisation automatique et chaque modèle de notification sous forme de volets `details/summary` exclusifs pour conserver un écran compact. Il regroupe toutes les actualisations automatiques dans une liste unique et éditable :
 
 - Planning de la journée : `10 minutes` par défaut, avec la journée opérationnelle courante et `0` journée précédente en plus
 - Plannings en cache : `30 minutes` par défaut, pour `3` semaines calendaires au total et tous les GMs de chaque établissement
-- Stats : `30 minutes` par défaut, avec aujourd'hui et les `7` journées civiles précédentes
+- Stats : `30 minutes` par défaut, avec aujourd'hui et les `14` journées civiles précédentes au minimum
 - Game Masters : `1 jour` par défaut à `06:00`
 - Tâches et types de disponibilité : `1 semaine` par défaut le lundi à `06:00`
 
@@ -599,9 +607,9 @@ Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de
 
 ## Retours utilisateurs
 
-Les utilisateurs non administrateurs disposent d’un onglet `Retours` avec un textarea unique pour transmettre un bug, une demande de fonctionnalité ou un conseil. Chaque message est stocké avec l’utilisateur, sa date et son heure.
+Les utilisateurs non administrateurs disposent d’un onglet `Retours` pour transmettre un bug, une demande de fonctionnalité ou un conseil. Un titre de 160 caractères maximum peut être renseigné mais reste facultatif. Chaque message est stocké avec l’utilisateur, sa date et son heure.
 
-`Admin > Retours` affiche l’email, la date/heure et une action de consultation sur une seule ligne. Le compteur de l’onglet correspond aux retours non marqués `Traité` et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
+`Admin > Retours` affiche le titre facultatif au-dessus de la date/heure et de l’expéditeur. La liste est paginée côté serveur, filtrable par utilisateur et statut, et triable par date croissante ou décroissante. Le compteur de l’onglet correspond à tous les retours non marqués `Traité`, indépendamment de la page et des filtres, et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 

@@ -219,11 +219,29 @@ export const createDatabase = (dataDir: string) => {
       cache_key TEXT NOT NULL,
       event_id TEXT NOT NULL,
       start_at TEXT NOT NULL,
+      end_at TEXT,
       room_id TEXT,
       room_name TEXT NOT NULL,
       gm_external_ids_json TEXT NOT NULL,
       is_booked INTEGER NOT NULL,
+      player_count INTEGER,
+      team_count INTEGER,
+      customer_name TEXT,
+      phone_number TEXT,
+      customer_email TEXT,
+      booking_observation TEXT,
+      client_observation TEXT,
+      observations TEXT,
+      payment_status TEXT NOT NULL DEFAULT 'unknown',
+      remaining_due REAL,
+      amount_paid REAL,
+      amount_total REAL,
       booking_id TEXT,
+      booking_reference TEXT,
+      booking_source TEXT,
+      available_on_call INTEGER NOT NULL DEFAULT 0,
+      session_is_recorded INTEGER,
+      session_status TEXT,
       icon_urls_json TEXT NOT NULL DEFAULT '[]',
       synced_at TEXT NOT NULL,
       PRIMARY KEY (location_id, cache_key),
@@ -235,6 +253,14 @@ export const createDatabase = (dataDir: string) => {
 
     CREATE INDEX IF NOT EXISTS idx_planning_history_location_booking
       ON planning_history(location_id, booking_id);
+
+    CREATE TABLE IF NOT EXISTS recorded_booking_sessions (
+      location_id INTEGER NOT NULL,
+      booking_id TEXT NOT NULL,
+      recorded_at TEXT NOT NULL,
+      PRIMARY KEY (location_id, booking_id),
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
 
     CREATE TABLE IF NOT EXISTS stats_sync_state (
       location_id INTEGER NOT NULL,
@@ -385,6 +411,7 @@ export const createDatabase = (dataDir: string) => {
     CREATE TABLE IF NOT EXISTS user_feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
+      title TEXT,
       message TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
       created_at TEXT NOT NULL,
@@ -523,8 +550,32 @@ export const createDatabase = (dataDir: string) => {
 
   const planningHistoryColumns = database.prepare('PRAGMA table_info(planning_history)').all() as Array<{ name: string }>
 
-  if (!planningHistoryColumns.some(column => column.name === 'icon_urls_json')) {
-    database.exec("ALTER TABLE planning_history ADD COLUMN icon_urls_json TEXT NOT NULL DEFAULT '[]'")
+  const planningHistoryMigrations = [
+    ['end_at', 'TEXT'],
+    ['player_count', 'INTEGER'],
+    ['team_count', 'INTEGER'],
+    ['customer_name', 'TEXT'],
+    ['phone_number', 'TEXT'],
+    ['customer_email', 'TEXT'],
+    ['booking_observation', 'TEXT'],
+    ['client_observation', 'TEXT'],
+    ['observations', 'TEXT'],
+    ['payment_status', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['remaining_due', 'REAL'],
+    ['amount_paid', 'REAL'],
+    ['amount_total', 'REAL'],
+    ['booking_reference', 'TEXT'],
+    ['booking_source', 'TEXT'],
+    ['available_on_call', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session_is_recorded', 'INTEGER'],
+    ['session_status', 'TEXT'],
+    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"]
+  ] as const
+
+  for (const [column, type] of planningHistoryMigrations) {
+    if (!planningHistoryColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE planning_history ADD COLUMN ${column} ${type}`)
+    }
   }
 
   const notificationColumns = database.prepare('PRAGMA table_info(user_notification_preferences)').all() as Array<{ name: string }>
@@ -694,6 +745,49 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV9MigrationKey, 'done', new Date().toISOString())
   }
 
+  const statsSyncV10MigrationKey = 'migration_stats_sync_v10'
+  const statsSyncV10Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV10MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV10Migration) {
+    // Re-fetch the recent Stats window with the session-recording state required by the Planning action.
+    database.prepare('DELETE FROM stats_sync_state').run()
+    database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES ('stats_sync_past_days', '14', ?)
+      ON CONFLICT(key) DO UPDATE SET
+        value = CASE WHEN CAST(value AS INTEGER) < 14 THEN '14' ELSE value END,
+        updated_at = excluded.updated_at
+    `).run(new Date().toISOString())
+    database.prepare(`
+      INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(statsSyncV10MigrationKey, 'done', new Date().toISOString())
+  }
+
+  const statsSyncV11MigrationKey = 'migration_stats_sync_v11'
+  const statsSyncV11Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV11MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV11Migration) {
+    const migrateSessionRecordingDetection = database.transaction(() => {
+      // Keep confirmed successes outside the replaceable Stats cache and discard false states
+      // inferred from session.is_record before rebuilding with the reliable composite signal.
+      database.prepare(`
+        INSERT OR IGNORE INTO recorded_booking_sessions (location_id, booking_id, recorded_at)
+        SELECT location_id, booking_id, synced_at
+        FROM planning_history
+        WHERE booking_id IS NOT NULL AND session_is_recorded = 1
+      `).run()
+      database.prepare('UPDATE planning_history SET session_is_recorded = NULL WHERE session_is_recorded = 0').run()
+      database.prepare('DELETE FROM stats_sync_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(statsSyncV11MigrationKey, 'done', new Date().toISOString())
+    })
+    migrateSessionRecordingDetection()
+  }
+
   const feedbackStatusV2MigrationKey = 'migration_feedback_status_v2'
   const feedbackStatusV2Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(feedbackStatusV2MigrationKey) as { value: string } | undefined
 
@@ -707,6 +801,12 @@ export const createDatabase = (dataDir: string) => {
       `).run(feedbackStatusV2MigrationKey, 'done', new Date().toISOString())
     })
     migrateFeedbackStatuses()
+  }
+
+  const feedbackColumns = database.prepare('PRAGMA table_info(user_feedback)').all() as Array<{ name: string }>
+
+  if (!feedbackColumns.some(column => column.name === 'title')) {
+    database.exec('ALTER TABLE user_feedback ADD COLUMN title TEXT')
   }
 
   // Migrate any location created by an earlier schema to the multi-premise table.
@@ -724,7 +824,9 @@ export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number
+  userId: number
   email: string
+  title: string | null
   message: string
   status: FeedbackStatus
   createdAt: string
@@ -732,19 +834,81 @@ export interface FeedbackEntry {
 }
 
 // Store one user feedback message for administrator review.
-export const createUserFeedback = (database: AppDatabase, userId: number, message: string, status: FeedbackStatus = 'pending') => {
+export const createUserFeedback = (
+  database: AppDatabase,
+  userId: number,
+  message: string,
+  status: FeedbackStatus = 'pending',
+  title: string | null = null
+) => {
   const now = new Date().toISOString()
-  const result = database.prepare('INSERT INTO user_feedback (user_id, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(userId, message, status, now, now)
+  const result = database.prepare('INSERT INTO user_feedback (user_id, title, message, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(userId, title, message, status, now, now)
   return Number(result.lastInsertRowid)
 }
 
 // List all feedback newest first with the sender email.
 export const listFeedback = (database: AppDatabase): FeedbackEntry[] => database.prepare(`
-  SELECT feedback.id, users.email, feedback.message, feedback.status, feedback.created_at AS createdAt, feedback.updated_at AS updatedAt
+  SELECT feedback.id, feedback.user_id AS userId, users.email, feedback.title, feedback.message, feedback.status,
+         feedback.created_at AS createdAt, feedback.updated_at AS updatedAt
   FROM user_feedback feedback
   INNER JOIN users ON users.id = feedback.user_id
   ORDER BY feedback.created_at DESC, feedback.id DESC
 `).all().map(row => row as FeedbackEntry)
+
+// Return feedback senders for the administrator filter without exposing unrelated account data.
+export const listFeedbackUsers = (database: AppDatabase) => database.prepare(`
+  SELECT DISTINCT users.id, users.email
+  FROM user_feedback feedback
+  INNER JOIN users ON users.id = feedback.user_id
+  ORDER BY users.email COLLATE NOCASE ASC
+`).all() as Array<{ id: number; email: string }>
+
+// Page feedback with safe server-side filters and a stable date order.
+export const listFeedbackPage = (
+  database: AppDatabase,
+  filters: {
+    userId?: number | null
+    status?: 'all' | FeedbackStatus
+    sort?: 'asc' | 'desc'
+    page?: number
+    pageSize?: number
+  } = {}
+) => {
+  const clauses: string[] = []
+  const values: Array<string | number> = []
+  const userId = Number.isInteger(filters.userId) && Number(filters.userId) > 0 ? Number(filters.userId) : null
+  const status = filters.status ?? 'all'
+  const sort = filters.sort === 'asc' ? 'ASC' : 'DESC'
+  const pageSize = Math.min(Math.max(filters.pageSize ?? 10, 1), 100)
+  const requestedPage = Math.max(filters.page ?? 1, 1)
+
+  if (userId !== null) {
+    clauses.push('feedback.user_id = ?')
+    values.push(userId)
+  }
+
+  if (status !== 'all') {
+    clauses.push('feedback.status = ?')
+    values.push(status)
+  }
+
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const countRow = database.prepare(`SELECT COUNT(*) AS count FROM user_feedback feedback ${where}`).get(...values) as { count: number }
+  const total = countRow.count
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const page = Math.min(requestedPage, totalPages)
+  const entries = database.prepare(`
+    SELECT feedback.id, feedback.user_id AS userId, users.email, feedback.title, feedback.message, feedback.status,
+           feedback.created_at AS createdAt, feedback.updated_at AS updatedAt
+    FROM user_feedback feedback
+    INNER JOIN users ON users.id = feedback.user_id
+    ${where}
+    ORDER BY feedback.created_at ${sort}, feedback.id ${sort}
+    LIMIT ? OFFSET ?
+  `).all(...values, pageSize, (page - 1) * pageSize).map(row => row as FeedbackEntry)
+
+  return { entries, page, pageSize, total, totalPages }
+}
 
 // Change the triage state of one feedback entry.
 export const setFeedbackStatus = (database: AppDatabase, id: number, status: FeedbackStatus) => {
@@ -2061,9 +2225,11 @@ export const listNotificationHistory = (
   database: AppDatabase,
   filters: {
     userSearch?: string
+    search?: string
     direction?: 'all' | NotificationHistoryDirection
     status?: 'all' | NotificationHistoryStatus
     limit?: number
+    perUserLimit?: number
   } = {}
 ) => {
   interface HistoryRow {
@@ -2082,7 +2248,8 @@ export const listNotificationHistory = (
   }
 
   const userSearch = filters.userSearch?.trim().toLocaleLowerCase('fr') || ''
-  const limit = Math.min(Math.max(filters.limit ?? 10, 1), 100)
+  const search = filters.search?.trim().toLocaleLowerCase('fr') || ''
+  const perUserLimit = Math.min(Math.max(filters.perUserLimit ?? filters.limit ?? 10, 1), 100)
   const direction = filters.direction ?? 'all'
   const status = filters.status ?? 'all'
   const entries: AdminNotificationHistoryEntry[] = []
@@ -2101,7 +2268,6 @@ export const listNotificationHistory = (
       values.push(status)
     }
 
-    values.push(limit)
     const rows = database.prepare(`
       SELECT
         history.id,
@@ -2121,7 +2287,6 @@ export const listNotificationHistory = (
       LEFT JOIN users AS counterpart ON counterpart.id = history.counterpart_user_id
       WHERE ${clauses.join(' AND ')}
       ORDER BY history.created_at DESC, history.id DESC
-      LIMIT ?
     `).all(...values) as HistoryRow[]
 
     entries.push(...rows.map(row => ({
@@ -2210,7 +2375,6 @@ export const listNotificationHistory = (
 
     const sentEntries = [...grouped.values()]
       .filter(entry => status === 'all' || entry.status === status)
-      .slice(0, limit)
       .map(entry => {
         const failedRecipients = entry.recipients.filter(recipient => recipient.status === 'error')
         const errorMessage = entry.status === 'error'
@@ -2225,9 +2389,28 @@ export const listNotificationHistory = (
     entries.push(...sentEntries)
   }
 
-  return entries.sort((left, right) => {
-    const dateComparison = right.createdAt.localeCompare(left.createdAt)
-    return dateComparison !== 0 ? dateComparison : right.id - left.id
+  const sortedEntries = entries
+    .filter(entry => !search || [
+      entry.userEmail,
+      entry.counterpartEmail || '',
+      entry.title,
+      entry.body,
+      entry.errorMessage || '',
+      ...entry.recipients.flatMap(recipient => [recipient.email, recipient.errorMessage || ''])
+    ].some(value => value.toLocaleLowerCase('fr').includes(search)))
+    .sort((left, right) => {
+      const dateComparison = right.createdAt.localeCompare(left.createdAt)
+      return dateComparison !== 0 ? dateComparison : right.id - left.id
+    })
+
+  const counts = new Map<string, number>()
+
+  return sortedEntries.filter(entry => {
+    const key = `${entry.userId}:${entry.direction}`
+    const count = counts.get(key) ?? 0
+    if (count >= perUserLimit) return false
+    counts.set(key, count + 1)
+    return true
   })
 }
 
@@ -2557,17 +2740,39 @@ export const upsertPlanningHistory = (
   `)
   const upsert = database.prepare(`
     INSERT INTO planning_history (
-      location_id, cache_key, event_id, start_at, room_id, room_name,
-      gm_external_ids_json, is_booked, booking_id, icon_urls_json, synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      location_id, cache_key, event_id, start_at, end_at, room_id, room_name,
+      gm_external_ids_json, is_booked, player_count, team_count, customer_name,
+      phone_number, customer_email, booking_observation, client_observation,
+      observations, payment_status, remaining_due, amount_paid, amount_total,
+      booking_id, booking_reference, booking_source, available_on_call,
+      session_is_recorded, session_status, icon_urls_json, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(location_id, cache_key) DO UPDATE SET
       event_id = excluded.event_id,
       start_at = excluded.start_at,
+      end_at = excluded.end_at,
       room_id = excluded.room_id,
       room_name = excluded.room_name,
       gm_external_ids_json = excluded.gm_external_ids_json,
       is_booked = excluded.is_booked,
+      player_count = excluded.player_count,
+      team_count = excluded.team_count,
+      customer_name = excluded.customer_name,
+      phone_number = excluded.phone_number,
+      customer_email = excluded.customer_email,
+      booking_observation = excluded.booking_observation,
+      client_observation = excluded.client_observation,
+      observations = excluded.observations,
+      payment_status = excluded.payment_status,
+      remaining_due = excluded.remaining_due,
+      amount_paid = excluded.amount_paid,
+      amount_total = excluded.amount_total,
       booking_id = excluded.booking_id,
+      booking_reference = excluded.booking_reference,
+      booking_source = excluded.booking_source,
+      available_on_call = excluded.available_on_call,
+      session_is_recorded = excluded.session_is_recorded,
+      session_status = excluded.session_status,
       icon_urls_json = excluded.icon_urls_json,
       synced_at = excluded.synced_at
   `)
@@ -2592,11 +2797,29 @@ export const upsertPlanningHistory = (
         cacheKey,
         item.id,
         item.start,
+        item.end,
         item.roomId,
         item.roomName,
         JSON.stringify(item.gmExternalIds),
         item.isBooked ? 1 : 0,
+        item.playerCount,
+        item.teamCount,
+        item.customerName,
+        item.phoneNumber ?? null,
+        item.customerEmail ?? null,
+        item.bookingObservation ?? null,
+        item.clientObservation ?? null,
+        item.observations ?? null,
+        item.paymentStatus,
+        item.remainingDue,
+        item.amountPaid,
+        item.amountTotal,
         item.bookingId,
+        item.bookingReference,
+        item.bookingSource,
+        item.availableOnCall ? 1 : 0,
+        item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
+        item.sessionStatus ?? null,
         JSON.stringify(item.iconUrls ?? []),
         syncedAt
       )
@@ -2644,89 +2867,50 @@ export const listPlanningHistoryRangeIdentities = (
 `).all(locationId, start, end) as Array<{ cache_key: string; booking_id: string | null }>)
   .map(row => row.booking_id ? `booking:${row.booking_id}` : `cache:${row.cache_key}`)
 
-// Read planning history for one calendar month.
-export const listPlanningHistory = (database: AppDatabase, locationId: number, monthKey: string) => database
-  .prepare(`
-    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json, synced_at
-    FROM planning_history
-    WHERE location_id = ? AND substr(start_at, 1, 7) = ?
-    ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
-  `)
-  .all(locationId, monthKey)
-  .map(row => {
-    const value = row as {
-      cache_key: string
-      event_id: string
-      start_at: string
-      room_id: string | null
-      room_name: string
-      gm_external_ids_json: string
-      is_booked: number
-      booking_id: string | null
-      icon_urls_json: string
-      synced_at: string
-    }
-    let gmExternalIds: string[] = []
-    let iconUrls: string[] = []
+interface PlanningHistoryRow {
+  cache_key: string
+  event_id: string
+  start_at: string
+  end_at: string | null
+  room_id: string | null
+  room_name: string
+  gm_external_ids_json: string
+  is_booked: number
+  player_count: number | null
+  team_count: number | null
+  customer_name: string | null
+  phone_number: string | null
+  customer_email: string | null
+  booking_observation: string | null
+  client_observation: string | null
+  observations: string | null
+  payment_status: PlanningItem['paymentStatus']
+  remaining_due: number | null
+  amount_paid: number | null
+  amount_total: number | null
+  booking_id: string | null
+  booking_reference: string | null
+  booking_source: string | null
+  available_on_call: number
+  session_is_recorded: number | null
+  session_status: string | null
+  icon_urls_json: string
+  synced_at: string
+}
 
-    try {
-      const parsed = JSON.parse(value.gm_external_ids_json) as unknown
-      gmExternalIds = Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
-    } catch {
-      gmExternalIds = []
-    }
+const planningHistorySelect = `
+  cache_key, event_id, start_at, end_at, room_id, room_name,
+  gm_external_ids_json, is_booked, player_count, team_count, customer_name,
+  phone_number, customer_email, booking_observation, client_observation,
+  observations, payment_status, remaining_due, amount_paid, amount_total,
+  booking_id, booking_reference, booking_source, available_on_call,
+  session_is_recorded, session_status, icon_urls_json, synced_at
+`
 
-    try {
-      const parsed = JSON.parse(value.icon_urls_json) as unknown
-      iconUrls = Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : []
-    } catch {
-      iconUrls = []
-    }
-
-    return {
-      cacheKey: value.cache_key,
-      id: value.event_id,
-      start: value.start_at,
-      roomId: value.room_id,
-      roomName: value.room_name,
-      gmExternalIds,
-      isBooked: value.is_booked === 1,
-      bookingId: value.booking_id,
-      iconUrls,
-      syncedAt: value.synced_at
-    }
-  })
-
-
-// Find a historical booked session by booking id for user-initiated reservation opening.
-export const findPlanningHistoryBooking = (
-  database: AppDatabase,
-  locationId: number,
-  bookingId: string
-) => {
-  const row = database.prepare(`
-    SELECT cache_key, event_id, start_at, room_id, room_name, gm_external_ids_json, is_booked, booking_id, icon_urls_json
-    FROM planning_history
-    WHERE location_id = ? AND booking_id = ?
-    ORDER BY start_at ASC
-    LIMIT 1
-  `).get(locationId, bookingId) as {
-    cache_key: string
-    event_id: string
-    start_at: string
-    room_id: string | null
-    room_name: string
-    gm_external_ids_json: string
-    is_booked: number
-    booking_id: string | null
-    icon_urls_json: string
-  } | undefined
-
-  if (!row) {
-    return null
-  }
-
+// Convert one Stats history row back into the complete Planning item used by every layout.
+const mapPlanningHistoryRow = (row: PlanningHistoryRow) => {
   let gmExternalIds: string[] = []
+  let iconUrls: string[] = []
 
   try {
     const parsed = JSON.parse(row.gm_external_ids_json) as unknown
@@ -2735,16 +2919,149 @@ export const findPlanningHistoryBooking = (
     gmExternalIds = []
   }
 
+  try {
+    const parsed = JSON.parse(row.icon_urls_json) as unknown
+    iconUrls = Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : []
+  } catch {
+    iconUrls = []
+  }
+
   return {
-    cacheKey: row.cache_key,
     id: row.event_id,
+    cacheKey: row.cache_key,
     start: row.start_at,
+    end: row.end_at,
     roomId: row.room_id,
     roomName: row.room_name,
     gmExternalIds,
     isBooked: row.is_booked === 1,
-    bookingId: row.booking_id
+    playerCount: row.player_count,
+    teamCount: row.team_count,
+    customerName: row.customer_name,
+    phoneNumber: row.phone_number,
+    customerEmail: row.customer_email,
+    bookingObservation: row.booking_observation,
+    clientObservation: row.client_observation,
+    observations: row.observations,
+    paymentStatus: row.payment_status,
+    remainingDue: row.remaining_due,
+    amountPaid: row.amount_paid,
+    amountTotal: row.amount_total,
+    bookingId: row.booking_id,
+    bookingReference: row.booking_reference,
+    bookingSource: row.booking_source,
+    availableOnCall: row.available_on_call === 1,
+    isSessionRecorded: row.session_is_recorded === null ? null : row.session_is_recorded === 1,
+    sessionStatus: row.session_status,
+    iconUrls,
+    syncedAt: row.synced_at
   }
+}
+
+// Read planning history for one calendar month.
+export const listPlanningHistory = (database: AppDatabase, locationId: number, monthKey: string) => (database
+  .prepare(`
+    SELECT ${planningHistorySelect}
+    FROM planning_history
+    WHERE location_id = ? AND substr(start_at, 1, 7) = ?
+    ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
+  `)
+  .all(locationId, monthKey) as PlanningHistoryRow[])
+  .map(row => {
+    const item = mapPlanningHistoryRow(row)
+    return {
+      cacheKey: item.cacheKey,
+      id: item.id,
+      start: item.start,
+      roomId: item.roomId,
+      roomName: item.roomName,
+      gmExternalIds: item.gmExternalIds,
+      isBooked: item.isBooked,
+      bookingId: item.bookingId,
+      iconUrls: item.iconUrls,
+      syncedAt: item.syncedAt
+    }
+  })
+
+// Read only recent booked sessions that are not remotely or locally confirmed as recorded.
+export const listUnrecordedPlanningHistory = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string
+) => (database.prepare(`
+  SELECT ${planningHistorySelect}
+  FROM planning_history
+  WHERE location_id = ?
+    AND is_booked = 1
+    AND booking_id IS NOT NULL
+    AND session_is_recorded = 0
+    AND NOT EXISTS (
+      SELECT 1
+      FROM recorded_booking_sessions recorded
+      WHERE recorded.location_id = planning_history.location_id
+        AND recorded.booking_id = planning_history.booking_id
+    )
+    AND replace(start_at, ' ', 'T') >= ?
+    AND replace(start_at, ' ', 'T') < ?
+  ORDER BY start_at DESC, room_name COLLATE NOCASE ASC
+`).all(locationId, start, end) as PlanningHistoryRow[]).map(mapPlanningHistoryRow)
+
+// Find one still-unrecorded recent booking before allowing a remote mutation.
+export const findUnrecordedPlanningHistoryBooking = (
+  database: AppDatabase,
+  locationId: number,
+  bookingId: string,
+  start: string,
+  end: string
+) => listUnrecordedPlanningHistory(database, locationId, start, end)
+  .find(item => item.bookingId === bookingId) ?? null
+
+// Persist a successful action outside the replaceable Stats cache so it can never reappear after a sync.
+export const markPlanningHistorySessionRecorded = (
+  database: AppDatabase,
+  locationId: number,
+  bookingId: string,
+  recorded = true,
+  syncedAt = new Date().toISOString()
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare(`
+      UPDATE planning_history
+      SET session_is_recorded = ?, synced_at = ?
+      WHERE location_id = ? AND booking_id = ?
+    `).run(recorded ? 1 : 0, syncedAt, locationId, bookingId)
+
+    if (recorded) {
+      database.prepare(`
+        INSERT INTO recorded_booking_sessions (location_id, booking_id, recorded_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(location_id, booking_id) DO UPDATE SET recorded_at = excluded.recorded_at
+      `).run(locationId, bookingId, syncedAt)
+    } else {
+      database.prepare('DELETE FROM recorded_booking_sessions WHERE location_id = ? AND booking_id = ?')
+        .run(locationId, bookingId)
+    }
+  })
+
+  transaction()
+}
+
+// Find a historical booked session by booking id for user-initiated reservation opening.
+export const findPlanningHistoryBooking = (
+  database: AppDatabase,
+  locationId: number,
+  bookingId: string
+) => {
+  const row = database.prepare(`
+    SELECT ${planningHistorySelect}
+    FROM planning_history
+    WHERE location_id = ? AND booking_id = ?
+    ORDER BY start_at ASC
+    LIMIT 1
+  `).get(locationId, bookingId) as PlanningHistoryRow | undefined
+
+  return row ? mapPlanningHistoryRow(row) : null
 }
 
 // Read the user's Stats net percentage with a safe default.

@@ -137,6 +137,8 @@ export interface PlanningItem {
   bookingReference: string | null
   bookingSource: string | null
   availableOnCall?: boolean
+  isSessionRecorded?: boolean | null
+  sessionStatus?: string | null
   iconUrls?: string[]
 }
 

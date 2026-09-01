@@ -9,6 +9,8 @@ import {
   countOpenFeedback,
   deleteFeedback,
   listFeedback,
+  listFeedbackPage,
+  listFeedbackUsers,
   setFeedbackStatus
 } from '../src/backend/lib/database.js'
 
@@ -26,6 +28,7 @@ describe('user feedback', () => {
       expect(listFeedback(database)).toHaveLength(3)
       expect(countOpenFeedback(database)).toBe(3)
       expect(listFeedback(database).map(entry => entry.email)).toEqual(['gm@example.com', 'gm@example.com', 'gm@example.com'])
+      expect(listFeedback(database).map(entry => entry.userId)).toEqual([userId, userId, userId])
       expect(listFeedback(database).find(entry => entry.id === firstId)?.status).toBe('pending')
       expect(listFeedback(database).find(entry => entry.id === adminNoteId)?.status).toBe('in_progress')
       expect(setFeedbackStatus(database, firstId, 'in_progress')).toMatchObject({ id: firstId, status: 'in_progress' })
@@ -33,6 +36,57 @@ describe('user feedback', () => {
       expect(countOpenFeedback(database)).toBe(2)
       expect(deleteFeedback(database, secondId)).toBe(true)
       expect(listFeedback(database)).toHaveLength(2)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('stores optional titles and pages feedback by user, status and date order', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-feedback-page-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const firstUserId = createUser(database, 'alpha@example.com', 'hash', false)
+      const secondUserId = createUser(database, 'beta@example.com', 'hash', false)
+      const oldestId = createUserFeedback(database, firstUserId, 'Ancien message', 'backlog', 'Ancien titre')
+      const newestId = createUserFeedback(database, firstUserId, 'Nouveau message', 'backlog')
+      createUserFeedback(database, firstUserId, 'Résolu', 'resolved', 'Déjà traité')
+      createUserFeedback(database, secondUserId, 'Autre utilisateur', 'backlog', 'Autre titre')
+
+      database.prepare('UPDATE user_feedback SET created_at = ? WHERE id = ?').run('2026-08-01T08:00:00.000Z', oldestId)
+      database.prepare('UPDATE user_feedback SET created_at = ? WHERE id = ?').run('2026-08-02T08:00:00.000Z', newestId)
+
+      expect(listFeedback(database).find(entry => entry.id === oldestId)).toMatchObject({
+        userId: firstUserId,
+        title: 'Ancien titre'
+      })
+      expect(listFeedback(database).find(entry => entry.id === newestId)?.title).toBeNull()
+      expect(listFeedbackUsers(database)).toEqual([
+        { id: firstUserId, email: 'alpha@example.com' },
+        { id: secondUserId, email: 'beta@example.com' }
+      ])
+
+      const firstPage = listFeedbackPage(database, {
+        userId: firstUserId,
+        status: 'backlog',
+        sort: 'asc',
+        page: 1,
+        pageSize: 1
+      })
+      expect(firstPage).toMatchObject({ page: 1, pageSize: 1, total: 2, totalPages: 2 })
+      expect(firstPage.entries.map(entry => entry.id)).toEqual([oldestId])
+
+      const secondPage = listFeedbackPage(database, {
+        userId: firstUserId,
+        status: 'backlog',
+        sort: 'asc',
+        page: 2,
+        pageSize: 1
+      })
+      expect(secondPage.entries.map(entry => entry.id)).toEqual([newestId])
+      expect(listFeedbackPage(database, { userId: secondUserId }).entries).toHaveLength(1)
+      expect(listFeedbackPage(database, { status: 'resolved' }).entries).toHaveLength(1)
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

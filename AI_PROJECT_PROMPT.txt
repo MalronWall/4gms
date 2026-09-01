@@ -208,6 +208,17 @@ Chronomètres Planning :
 - lorsqu'une game `Paiement incomplet` ou `Réservé` est dans son créneau inclusif, `Temps restant :` jusqu'à sa fin remplace globalement `Lancement dans :` ; une game `En cours` ne déclenche pas ce remplacement ;
 - calculer chaque seconde uniquement côté client depuis `startInstant`, `endInstant` et l'horloge Planning ancrée sur le serveur, sans nouvel appel backend ou 4escape.
 
+Action « A enregistrer » :
+- ajouter ce bouton dans la ligne `Actions` du Planning sans exiger d’identifiants 4escape pour consulter la liste ;
+- afficher une chip identique à celle des Retours et ouvrir une grande modale dans la vue Planning active (`Timeline`, `Cartes` ou `Tableau`) ; la coche verte remplace l’emplacement du téléphone en Timeline/Cartes et possède sa propre colonne avant `Début` en Tableau ; animer légèrement l’icône à l’intérieur du cercle pour rendre l’action explicite, tout en respectant `prefers-reduced-motion` ;
+- alimenter cette file uniquement depuis `planning_history`, sur les deux dernières semaines exactes, pour le GM effectif et ses alias ; ne jamais utiliser `booking.is_played` et ne pas considérer seul `booking.session.is_record === false` comme une preuve, car 4escape peut le conserver après sauvegarde : recouper les valeurs de session avec la mise à jour du booking postérieure à la photo ;
+- conserver toute session enregistrée avec succès depuis 4GMs dans un registre SQLite distinct du cache Stats remplaçable, et exclure ce registre de la file afin qu'aucune resynchronisation ne puisse faire réapparaître une session confirmée ;
+- conserver dans l’historique Stats les champs de présentation nécessaires sans réinjecter ces parties passées dans `planning_cache` ; garantir une portée Stats minimale de 14 jours et invalider une fois les checkpoints lors d’une évolution de ce parsing ;
+- tous les champs de la modale d’édition sont facultatifs : Photo (caméra ou galerie, aperçu remplaçable/supprimable), Mission réussie, Points, Temps `mm:ss`, Satisfaction selon GM activée par défaut et URL vidéo ; une absence de photo supprime entièrement l’étape d’upload et les valeurs textuelles ou temporelles vides sont transmises sous leur forme neutre ;
+- le backend valide une image JPEG/PNG/WebP de 12 Mo maximum et utilise EXCLUSIVEMENT les identifiants 4escape personnels de l’utilisateur effectif pour exécuter dans l’ordre : upload binaire, édition de session, puis remerciements seulement pour le second bouton ; ne jamais retenter automatiquement une mutation déjà commencée ;
+- après succès, marquer immédiatement l’historique local comme enregistré et actualiser la chip/modale ; si les remerciements seuls échouent, retirer quand même la session et signaler explicitement le succès partiel ;
+- journaliser le détail technique nettoyé de chaque échec avec l’utilisateur, l’escape, la réservation et l’étape, sans fichier, cookie ni identifiant ; ne retourner le détail développeur qu’en contexte administrateur ou d’impersonation.
+
 Vue Cartes :
 - quand une journée affichée ne contient qu'une seule session visible, sa carte doit prendre toute la largeur disponible.
 
@@ -332,7 +343,7 @@ Planification de chaque actualisation :
 - `Plannings en cache` actualise pour tous les GMs un nombre configurable de semaines calendaires au total, semaine courante comprise, `3` par défaut, toutes les 30 minutes par défaut ;
 - l'horizon du cache Planning doit toujours aller jusqu'au lundi 06:00 exclus afin de conserver entièrement la dernière journée opérationnelle du dimanche, y compris les sessions du lundi entre 00:00 et 05:59 ; une grande portée doit être acquise en segments sous la limite de pages 4escape puis remplacée seulement après leur réussite complète ;
 - en affichage civil 00:00, ne jamais montrer le lundi terminal seulement partiel de 00:00 à 05:59 produit par cet horizon ; tout groupe affiché doit être entièrement couvert par la plage de cache, alors que l'affichage 06:00 conserve bien la journée opérationnelle complète du dimanche ;
-- `Stats` réactualise la journée civile courante et un nombre configurable de journées civiles précédentes, `7` par défaut, toutes les 30 minutes par défaut ;
+- `Stats` réactualise la journée civile courante et un nombre configurable de journées civiles précédentes, `14` par défaut et au minimum, toutes les 30 minutes par défaut ;
 - une synchronisation complète du cache compte aussi comme une actualisation réussie de la journée puisqu'elle couvre également la portée de journées opérationnelles configurée, afin d'éviter un second appel immédiat ;
 - le rafraîchissement de la journée remplace uniquement sa plage opérationnelle configurée dans `planning_cache`, sans supprimer les jours futurs déjà en cache et sans jamais écrire dans `planning_history`.
 - un échec d'une synchronisation planning automatique ou au démarrage doit être journalisé et conserver le cache précédent sans arrêter le backend ; aucune Promise interne de sérialisation ne doit produire de rejet non géré.
@@ -361,6 +372,7 @@ Les planifications de Planning de la journée, Plannings en cache et Stats doive
 - Le modèle de rappel est personnalisable avec notamment `{etablissement}`, `{jour}`, `{date}`, `{heure}`, `{salle}` et `{delai}`, et son action Réservation utilise le même deep-link robuste que les changements de statut.
 
 Personnalisation Admin des notifications :
+- les grandes sections et chaque carte de synchronisation/modèle sont des `details/summary` compacts ; un seul élément d’un même niveau peut être ouvert à la fois ;
 - modèles éditables ;
 - chaque modèle possède un bouton permettant d'envoyer le brouillon courant, sans devoir l'enregistrer, à un compte GM choisi parmi les comptes 4GMs ; l'administrateur courant est sélectionné par défaut ;
 - le résultat de test détaille par appareil si le fournisseur Push a accepté, refusé ou déclaré expiré l'abonnement et liste les causes probables ; préciser honnêtement qu'une acceptation fournisseur ne prouve pas l'affichage final par iOS/Android ;
@@ -374,10 +386,13 @@ Personnalisation Admin des notifications :
 
 Retours utilisateur :
 - l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
-- la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin.
+- la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin ;
+- un retour possède un titre facultatif de 160 caractères maximum, affiché dans la liste juste au-dessus de sa date et de son expéditeur ;
+- `Admin > Retours` est paginé côté serveur et filtrable par utilisateur et statut, avec tri de date ascendant ou descendant.
 
 Admin > Historique — notifications :
-- afficher au maximum les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues` correspondant aux filtres, soit jusqu'à 20 lignes quand le filtre de type est sur `Toutes` ;
+- afficher par défaut, pour chaque utilisateur, les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues` correspondant aux filtres ; la limite par utilisateur et par type est réglable de 1 à 100 ;
+- paginer l’ensemble filtré et proposer une taille de page ainsi qu’une recherche sur le titre, le contenu, les utilisateurs et les destinataires ;
 - une notification `Reçue` affiche toujours son origine puis son destinataire : `Serveur -> utilisateur` pour une notification automatique, ou `email_utilisateur -> destinataire` pour une alerte, un retour ou une autre action déclenchée par un utilisateur ;
 - créer une ligne `Reçue` distincte pour chaque destinataire réellement ciblé ;
 - une ligne `Envoyée` ne doit exister que pour une action déclenchée par un utilisateur, jamais pour un envoi automatique du serveur ;
@@ -410,6 +425,8 @@ Présentation Admin / Paramètres :
 - les tabs de `Admin` et `Paramètres` utilisent des émojis cohérents pour faciliter le repérage visuel ;
 - les différentes sections à l’intérieur de chaque tab utilisent également un émoji cohérent dans leur titre ;
 - séparer visuellement les sections successives par un `hr` de `2px` utilisant exactement la couleur principale choisie dans `Préférences -> Couleur principale`.
+- dans `Paramètres > Notifications`, les escapes sont présentés en `details/summary` exclusifs lorsqu’il y en a plusieurs ;
+- dans `Admin > Établissements`, l’ajout et chaque établissement existant sont des `details/summary` exclusifs.
 
 Comptes :
 - interface mobile-first compacte ;
@@ -435,6 +452,7 @@ Retours :
 - Backlog désature visuellement la ligne, En cours remplace l'ancien libellé « À traiter », et Traité reste l'état résolu ;
 - suppression possible ;
 - l'admin peut créer lui-même un retour via « Ajouter », automatiquement classé « Backlog », utilisable comme bloc-note.
+- l’utilisateur et l’administrateur peuvent renseigner un titre facultatif ; la liste administrateur est paginée, filtrable par utilisateur/statut et triable par date croissante ou décroissante.
 
 ============================================================
 10. LOGS ADMINISTRATEUR

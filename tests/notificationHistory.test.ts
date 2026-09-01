@@ -197,6 +197,52 @@ describe('administrator notification history', () => {
     }
   })
 
+  it('applies the sent and received limit independently for every user and searches content', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-per-user-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const firstUserId = createUser(database, 'first-history@example.com', 'hash', false)
+      const secondUserId = createUser(database, 'second-history@example.com', 'hash', false)
+      const recipientUserId = createUser(database, 'history-target@example.com', 'hash', false)
+
+      for (const userId of [firstUserId, secondUserId]) {
+        for (let index = 0; index < 12; index += 1) {
+          createNotificationHistoryEntry(database, {
+            userId,
+            direction: 'received',
+            status: 'ok',
+            title: `Réception ${index}`,
+            body: index === 11 ? 'Mot unique à retrouver' : `Message reçu ${index}`
+          })
+          createNotificationHistoryEntry(database, {
+            userId,
+            direction: 'sent',
+            status: 'ok',
+            counterpartUserId: recipientUserId,
+            title: `Envoi ${index}`,
+            body: `Message envoyé ${index}`,
+            batchId: `${userId}-sent-${index}`
+          })
+        }
+      }
+
+      const defaultEntries = listNotificationHistory(database)
+      expect(defaultEntries).toHaveLength(40)
+      expect(defaultEntries.filter(entry => entry.userId === firstUserId && entry.direction === 'received')).toHaveLength(10)
+      expect(defaultEntries.filter(entry => entry.userId === firstUserId && entry.direction === 'sent')).toHaveLength(10)
+      expect(defaultEntries.filter(entry => entry.userId === secondUserId && entry.direction === 'received')).toHaveLength(10)
+      expect(defaultEntries.filter(entry => entry.userId === secondUserId && entry.direction === 'sent')).toHaveLength(10)
+
+      expect(listNotificationHistory(database, { perUserLimit: 3 })).toHaveLength(12)
+      expect(listNotificationHistory(database, { search: 'mot unique' })).toHaveLength(2)
+      expect(listNotificationHistory(database, { search: 'history-target@', direction: 'sent' })).toHaveLength(20)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps explicit history wording, direction chips and the recipient modal in Admin', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const styles = read('src/frontend/styles.css')
@@ -206,6 +252,8 @@ describe('administrator notification history', () => {
     expect(adminRoutes).toContain("'/api/admin/notifications/history'")
     expect(admin).toContain('🕘 Historique')
     expect(admin).toContain('<span>Type de notification</span>')
+    expect(admin).toContain('<span>Par utilisateur et par type</span>')
+    expect(admin).toContain('notificationHistoryTotalPages')
     expect(admin).toContain('<option value="sent">Envoyées</option>')
     expect(admin).toContain('<option value="received">Reçues</option>')
     expect(admin).toContain('notification-direction-sent')

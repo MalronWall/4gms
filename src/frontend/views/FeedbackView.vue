@@ -4,6 +4,7 @@ import { Send } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 
+const title = ref('')
 const message = ref('')
 const sending = ref(false)
 const success = ref('')
@@ -24,8 +25,9 @@ const submitFeedback = async () => {
   try {
     await apiRequest('/api/feedback', {
       method: 'POST',
-      body: JSON.stringify({ message: content })
+      body: JSON.stringify({ title: title.value.trim(), message: content })
     })
+    title.value = ''
     message.value = ''
     success.value = 'Retour envoyé. Merci !'
   } catch (caughtError) {
@@ -55,6 +57,10 @@ const submitFeedback = async () => {
       <AppAlert v-if="success" type="success" :message="success" />
 
       <form class="stack" @submit.prevent="submitFeedback">
+        <label class="field">
+          <span>Titre <small class="muted">(optionnel)</small></span>
+          <input v-model="title" type="text" maxlength="160" placeholder="Ex. Amélioration du planning">
+        </label>
         <label class="field">
           <span>Ton retour</span>
           <textarea v-model="message" rows="10" maxlength="5000" placeholder="Explique ton problème, ton idée ou ta suggestion…" required></textarea>

@@ -154,6 +154,8 @@ export interface PlanningItem {
   bookingReference: string | null
   bookingSource: string | null
   availableOnCall?: boolean
+  isSessionRecorded?: boolean | null
+  sessionStatus?: string | null
   isNotificationTombstone?: boolean
 }
 
@@ -320,7 +322,9 @@ export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number
+  userId: number
   email: string
+  title: string | null
   message: string
   status: FeedbackStatus
   createdAt: string

@@ -6,6 +6,8 @@ import {
   deleteFeedback,
   listAdminUsers,
   listFeedback,
+  listFeedbackPage,
+  listFeedbackUsers,
   setFeedbackStatus,
   type AppDatabase,
   type FeedbackStatus
@@ -39,12 +41,14 @@ export const registerFeedbackRoutes = (
     if (!user) return
     if (user.isAdmin && !user.isImpersonating) return reply.code(403).send({ message: 'Utilise ce formulaire depuis un compte utilisateur' })
 
-    const body = request.body as { message?: unknown }
+    const body = request.body as { title?: unknown; message?: unknown }
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
     const message = typeof body.message === 'string' ? body.message.trim() : ''
+    if (title.length > 160) return reply.code(400).send({ message: 'Le titre ne doit pas dépasser 160 caractères' })
     if (!message || message.length > 5000) return reply.code(400).send({ message: 'Le retour doit contenir entre 1 et 5000 caractères' })
 
     const createdAt = new Date()
-    const id = createUserFeedback(database, user.id, message)
+    const id = createUserFeedback(database, user.id, message, 'pending', title || null)
     const adminIds = listAdminUsers(database).filter(candidate => candidate.isAdmin).map(candidate => candidate.id)
     const notificationPayload = notificationService.buildTemplatePayload('feedback', {
       email: user.email,
@@ -72,18 +76,48 @@ export const registerFeedbackRoutes = (
 
   app.get('/api/admin/feedback', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) return
-    return { feedback: listFeedback(database) }
+    const query = request.query as {
+      userId?: unknown
+      status?: unknown
+      sort?: unknown
+      page?: unknown
+      pageSize?: unknown
+    }
+    const parsedUserId = typeof query.userId === 'string' ? Number.parseInt(query.userId, 10) : 0
+    const parsedPage = typeof query.page === 'string' ? Number.parseInt(query.page, 10) : 1
+    const parsedPageSize = typeof query.pageSize === 'string' ? Number.parseInt(query.pageSize, 10) : 10
+    const status = ['pending', 'backlog', 'in_progress', 'resolved'].includes(String(query.status))
+      ? query.status as FeedbackStatus
+      : 'all'
+    const page = listFeedbackPage(database, {
+      userId: Number.isInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null,
+      status,
+      sort: query.sort === 'asc' ? 'asc' : 'desc',
+      page: Number.isInteger(parsedPage) ? parsedPage : 1,
+      pageSize: [10, 25, 50, 100].includes(parsedPageSize) ? parsedPageSize : 10
+    })
+    return {
+      feedback: page.entries,
+      users: listFeedbackUsers(database),
+      pendingCount: countOpenFeedback(database),
+      page: page.page,
+      pageSize: page.pageSize,
+      total: page.total,
+      totalPages: page.totalPages
+    }
   })
 
   app.post('/api/admin/feedback', async (request, reply) => {
     const admin = requireAdmin(database, request, reply)
     if (!admin) return
 
-    const body = request.body as { message?: unknown }
+    const body = request.body as { title?: unknown; message?: unknown }
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
     const message = typeof body.message === 'string' ? body.message.trim() : ''
+    if (title.length > 160) return reply.code(400).send({ message: 'Le titre ne doit pas dépasser 160 caractères' })
     if (!message || message.length > 5000) return reply.code(400).send({ message: 'Le retour doit contenir entre 1 et 5000 caractères' })
 
-    const id = createUserFeedback(database, admin.id, message, 'backlog')
+    const id = createUserFeedback(database, admin.id, message, 'backlog', title || null)
     const feedback = listFeedback(database).find(entry => entry.id === id)
     if (!feedback) return reply.code(500).send({ message: 'Retour créé mais introuvable' })
 

@@ -17,6 +17,7 @@ import { registerFeedbackRoutes } from './routes/feedback.js'
 import { registerLogRoutes } from './routes/logs.js'
 import { registerPlanningRoutes } from './routes/planning.js'
 import { registerPlanningAvailabilityRoutes } from './routes/planningAvailability.js'
+import { registerPlanningSessionRoutes } from './routes/planningSessions.js'
 import { registerPushRoutes } from './routes/push.js'
 import { registerRealtimeRoutes } from './routes/realtime.js'
 import { registerSettingsRoutes } from './routes/settings.js'
@@ -106,6 +107,12 @@ export const createApp = async (
     global: false
   })
 
+  // Keep one bounded binary multipart parser for direct session-photo uploads.
+  app.addContentTypeParser(/^multipart\/form-data(?:;.*)?$/i, {
+    parseAs: 'buffer',
+    bodyLimit: 13 * 1024 * 1024
+  }, (_request, body, done) => done(null, body))
+
   registerHealthRoutes(app)
   registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
   registerAuthRoutes(app, database, config, logService)
@@ -114,6 +121,7 @@ export const createApp = async (
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPlanningAvailabilityRoutes(app, database, encryptionKey, logService)
+  registerPlanningSessionRoutes(app, database, encryptionKey, config.timezone, logService)
   registerSettingsRoutes(app, database, logService)
   registerStatsRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPushRoutes(app, database, notificationService, logService)
