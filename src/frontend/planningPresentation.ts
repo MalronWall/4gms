@@ -73,6 +73,89 @@ export const isPlanningSessionCurrent = (
   )
 }
 
+// Format one client-side countdown with unbounded hours and fixed-width minutes/seconds.
+export const formatPlanningCountdown = (targetInstant: PlanningInstant, currentInstant: PlanningInstant) => {
+  const normalizedTarget = normalizePlanningInstant(targetInstant)
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
+
+  if (normalizedTarget === null || normalizedCurrent === null) return ''
+
+  const totalSeconds = Math.max(0, Math.ceil((normalizedTarget - normalizedCurrent) / 1_000))
+  const hours = Math.floor(totalSeconds / 3_600)
+  const minutes = Math.floor(totalSeconds % 3_600 / 60)
+  const seconds = totalSeconds % 60
+  return `${hours}h${String(minutes).padStart(2, '0')}m${String(seconds).padStart(2, '0')}s`
+}
+
+// Select only the nearest future on-call session assigned to the current planning identity.
+export const resolveNextOnCallPlanningItem = (items: PlanningItem[], currentInstant: PlanningInstant) => {
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
+
+  if (normalizedCurrent === null) return null
+
+  return items.reduce<PlanningItem | null>((nearest, item) => {
+    if (item.isNotificationTombstone || item.availableOnCall !== true) return nearest
+
+    const itemStart = normalizePlanningInstant(item.startInstant)
+    if (itemStart === null || itemStart <= normalizedCurrent) return nearest
+
+    const nearestStart = nearest ? normalizePlanningInstant(nearest.startInstant) : null
+    return nearestStart === null || itemStart < nearestStart ? item : nearest
+  }, null)
+}
+
+export interface PlanningCountdownDisplay {
+  label: 'Lancement dans :' | 'Temps restant :'
+  value: string
+}
+
+// Match the shared Anonymous/En cours classification used by Planning and notifications.
+export const isAnonymousPlanningReservation = (item: PlanningItem) => item.isBooked && (
+  item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
+  || item.playerCount === 0
+  || item.amountPaid === 0
+)
+
+// A non-anonymous booking is displayed either as payment-incomplete or reserved.
+export const hasConfirmedPlanningReservationStatus = (item: PlanningItem) => (
+  item.isBooked && !isAnonymousPlanningReservation(item)
+)
+
+// Give active confirmed games priority over the next on-call launch countdown.
+export const resolvePlanningCountdownDisplays = (
+  items: PlanningItem[],
+  currentInstant: PlanningInstant,
+  showLaunchCountdown: boolean,
+  showRemainingCountdown: boolean
+) => {
+  const countdowns = new Map<string, PlanningCountdownDisplay>()
+  const activeConfirmedItems = showRemainingCountdown
+    ? items.filter(item => (
+      !item.isNotificationTombstone
+      && hasConfirmedPlanningReservationStatus(item)
+      && isPlanningSessionCurrent(item.startInstant, item.endInstant, currentInstant)
+    ))
+    : []
+
+  if (activeConfirmedItems.length > 0) {
+    for (const item of activeConfirmedItems) {
+      const value = formatPlanningCountdown(item.endInstant, currentInstant)
+      if (value) countdowns.set(item.cacheKey, { label: 'Temps restant :', value })
+    }
+
+    return countdowns
+  }
+
+  const nextItem = showLaunchCountdown ? resolveNextOnCallPlanningItem(items, currentInstant) : null
+
+  if (nextItem) {
+    const value = formatPlanningCountdown(nextItem.startInstant, currentInstant)
+    if (value) countdowns.set(nextItem.cacheKey, { label: 'Lancement dans :', value })
+  }
+
+  return countdowns
+}
+
 // Resolve a notification target after cache-key changes by falling back to the stable booking id.
 export const resolvePlanningFocusItem = (
   items: PlanningItem[],

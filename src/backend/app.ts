@@ -24,6 +24,17 @@ import { registerStatsRoutes } from './routes/stats.js'
 import { LogService } from './services/logService.js'
 import { NotificationService } from './services/notificationService.js'
 
+interface StaticAssetReply {
+  header: (name: string, value: string) => unknown
+}
+
+// Prevent browser and proxy caches from hiding a newly deployed service worker build.
+export const setStaticAssetHeaders = (response: StaticAssetReply, filePath: string) => {
+  if (path.basename(filePath) !== 'sw.js') return
+  response.header('Cache-Control', 'no-store, no-cache, must-revalidate')
+  response.header('Service-Worker-Allowed', '/')
+}
+
 export interface AppDependencies {
   database?: AppDatabase
   encryptionKey?: Buffer
@@ -115,7 +126,8 @@ export const createApp = async (
   if (existsSync(frontendDir)) {
     await app.register(fastifyStatic, {
       root: frontendDir,
-      prefix: '/'
+      prefix: '/',
+      setHeaders: setStaticAssetHeaders
     })
   }
 

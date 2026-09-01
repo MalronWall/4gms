@@ -38,6 +38,8 @@ describe('current planning and Stats refinements', () => {
       'icons',
       'comments',
       'onCall',
+      'launchCountdown',
+      'remainingCountdown',
       'email',
       'end'
     ])
@@ -52,7 +54,9 @@ describe('current planning and Stats refinements', () => {
       'phone',
       'icons',
       'comments',
-      'onCall'
+      'onCall',
+      'launchCountdown',
+      'remainingCountdown'
     ])
 
     const planning = read('src/frontend/views/PlanningView.vue')
@@ -63,14 +67,30 @@ describe('current planning and Stats refinements', () => {
     expect(frontendTypes).not.toContain('bookingLink')
   })
 
-  it('renders the on-call phone in each planning layout only when enabled and returned by 4escape', () => {
+  it('renders the on-call phone only before a game becomes payment-incomplete or reserved', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
 
-    expect(planning).toContain("visibleFieldSet.has('onCall') && item.availableOnCall === true")
+    expect(planning).toContain("const shouldShowOnCall = (item: PlanningItem) => visibleFieldSet.value.has('onCall')")
+    expect(planning).toContain('&& !hasConfirmedPlanningReservationStatus(item)')
+    expect(planning.match(/v-if="shouldShowOnCall\(item\)"/g)).toHaveLength(3)
     expect(planning).toContain('class="planning-on-call-icon"')
     expect(planning).toContain('class="planning-status-with-on-call"')
     expect(planning).toContain('class="planning-on-call-icon timeline-on-call-icon"')
     expect(planning).toContain('<PhoneCall :size="15"')
+  })
+
+  it('renders client-side launch and remaining timers after comments in every planning layout', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(planning).toContain("visibleFieldSet.value.has('remainingCountdown')")
+    expect(planning).toContain("visibleFieldSet.value.has('launchCountdown')")
+    expect(planning).toContain('resolvePlanningCountdownDisplays(')
+    expect(planning).toContain('class="planning-countdown-field"')
+    expect(planning).toContain('class="planning-countdown-line"')
+    expect(planning).toContain('class="planning-countdown-line timeline-countdown-line"')
+    expect(planning.indexOf('class="planning-comment-field"')).toBeLessThan(planning.indexOf('class="planning-countdown-field"'))
+    expect(styles).toContain('font-variant-numeric: tabular-nums;')
   })
 
   it('sorts Stats newest first and opens only the latest day by default', () => {

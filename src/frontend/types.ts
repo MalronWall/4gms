@@ -172,6 +172,8 @@ export type PlanningField =
   | 'icons'
   | 'comments'
   | 'onCall'
+  | 'launchCountdown'
+  | 'remainingCountdown'
   | 'payment'
 
 export interface UserPlanningPreferences {

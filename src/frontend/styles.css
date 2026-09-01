@@ -4882,6 +4882,27 @@ h3 {
   border-top: 1px solid var(--border);
 }
 
+.planning-countdown-field {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.planning-countdown-field dt,
+.planning-countdown-field dd {
+  margin: 0;
+}
+
+.planning-countdown-field dd,
+.planning-countdown-line span {
+  color: var(--primary-hover);
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+
 .planning-comment-field dd,
 .planning-comment-line span {
   white-space: pre-wrap;
@@ -4905,10 +4926,29 @@ h3 {
   flex: 0 0 auto;
 }
 
+.planning-countdown-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.76rem;
+}
+
+.planning-countdown-line strong {
+  flex: 0 0 auto;
+}
+
 .timeline-comment-line {
   margin-top: 8px;
   color: var(--text-muted);
   font-size: 0.74rem;
+}
+
+.timeline-countdown-line {
+  color: var(--text-muted);
 }
 
 :root[data-theme-background='light'] .planning-inline-icon {

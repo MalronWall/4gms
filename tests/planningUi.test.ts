@@ -58,8 +58,8 @@ describe('planning UI structure', () => {
     expect(planningSource).toContain("return 'location-grid-three'")
     expect(statsSource).toContain("return 'location-grid-two'")
     expect(statsSource).toContain("return 'location-grid-three'")
-    expect(styles).toContain('.location-selector.location-grid-two {\n  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;')
-    expect(styles).toContain('.location-selector.location-grid-three {\n  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;')
+    expect(styles).toMatch(/\.location-selector\.location-grid-two \{\r?\n  grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/)
+    expect(styles).toMatch(/\.location-selector\.location-grid-three \{\r?\n  grid-template-columns: repeat\(3, minmax\(0, 1fr\)\) !important;/)
   })
 
   it('does not expose obsolete teams or remaining due display options', () => {
@@ -132,7 +132,7 @@ describe('planning UI structure', () => {
     expect(adminSource).toContain('/api/admin/settings/other-syncs/${setting.key}')
     expect(adminSource).toContain('class="admin-other-sync-list admin-all-sync-list"')
     expect(settingsSource).not.toContain('planning-sync-suggestions')
-    expect(styles).toContain('.admin-tabs {\n  flex-wrap: wrap;\n  justify-content: center;')
+    expect(styles).toMatch(/\.admin-tabs \{\r?\n  flex-wrap: wrap;\r?\n  justify-content: center;/)
   })
 
   it('uses the shared Lucide icon library for navigation, verified states and password visibility', () => {

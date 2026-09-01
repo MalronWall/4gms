@@ -44,7 +44,7 @@ describe('escape affiliations and alerts UI', () => {
     expect(stats).toContain("const mode = ref<StatsMode>('days')")
     expect(stats.indexOf('Jour par jour')).toBeLessThan(stats.indexOf('Par salle'))
     expect(stats).toContain('stats-money-button-corner')
-    expect(styles).toContain('.compact-month-field {\n  display: flex;')
+    expect(styles).toMatch(/\.compact-month-field \{\r?\n  display: flex;/)
   })
   it('keeps per-escape active registration codes string-safe and read-only before regeneration', () => {
     const admin = read('src/frontend/views/AdminView.vue')

@@ -270,6 +270,7 @@ export const createDatabase = (dataDir: string) => {
       planning_reserved_only INTEGER NOT NULL DEFAULT 0,
       planning_hide_past INTEGER NOT NULL DEFAULT 0,
       planning_on_call_initialized INTEGER NOT NULL DEFAULT 1,
+      planning_countdowns_initialized INTEGER NOT NULL DEFAULT 1,
       primary_color TEXT NOT NULL DEFAULT 'red',
       background_theme TEXT NOT NULL DEFAULT 'dark',
       location_order_json TEXT NOT NULL DEFAULT '[]',
@@ -443,6 +444,24 @@ export const createDatabase = (dataDir: string) => {
         update.run(JSON.stringify(migrated), row.userId)
       } catch {
         database.prepare('UPDATE user_preferences SET planning_on_call_initialized = 1 WHERE user_id = ?').run(row.userId)
+      }
+    }
+  }
+
+  if (!preferenceColumns.some(column => column.name === 'planning_countdowns_initialized')) {
+    database.exec('ALTER TABLE user_preferences ADD COLUMN planning_countdowns_initialized INTEGER NOT NULL DEFAULT 0')
+    const rows = database.prepare('SELECT user_id AS userId, planning_fields_json AS fieldsJson FROM user_preferences').all() as Array<{ userId: number; fieldsJson: string }>
+    const update = database.prepare('UPDATE user_preferences SET planning_fields_json = ?, planning_countdowns_initialized = 1 WHERE user_id = ?')
+
+    for (const row of rows) {
+      try {
+        const fields = JSON.parse(row.fieldsJson) as unknown
+        const migrated = Array.isArray(fields)
+          ? [...new Set([...fields, 'launchCountdown', 'remainingCountdown'])]
+          : fields
+        update.run(JSON.stringify(migrated), row.userId)
+      } catch {
+        database.prepare('UPDATE user_preferences SET planning_countdowns_initialized = 1 WHERE user_id = ?').run(row.userId)
       }
     }
   }
@@ -1401,7 +1420,9 @@ const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'phone',
   'icons',
   'comments',
-  'onCall'
+  'onCall',
+  'launchCountdown',
+  'remainingCountdown'
 ]
 
 const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
@@ -1417,6 +1438,8 @@ const PERSISTED_PLANNING_FIELDS = new Set<PlanningField>([
   'icons',
   'comments',
   'onCall',
+  'launchCountdown',
+  'remainingCountdown',
   'payment'
 ])
 

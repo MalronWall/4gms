@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
+import { setStaticAssetHeaders } from '../src/backend/app.js'
 
 // Read a project text asset from the repository root.
 const readAsset = (path: string) => readFileSync(path, 'utf8')
@@ -103,10 +104,34 @@ describe('PWA branding assets', () => {
 
   it('checks for a waiting PWA update immediately after registration', () => {
     const pwaSource = readAsset('src/frontend/pwa.ts')
+    const appSource = readAsset('src/frontend/App.vue')
+    const backendSource = readAsset('src/backend/app.ts')
 
-    expect(pwaSource).toContain('void registration.update()')
+    expect(pwaSource).toContain('await checkForPwaUpdate()')
     expect(pwaSource).toContain('4gms-pwa-update-available')
+    expect(pwaSource).toContain('observeInstallingWorker(current.installing)')
+    expect(pwaSource).toContain('const PWA_UPDATE_CHECK_INTERVAL_MS = 60_000')
+    expect(pwaSource).toContain("window.addEventListener('focus', requestVisiblePwaUpdateCheck)")
+    expect(pwaSource).toContain("window.addEventListener('online', requestVisiblePwaUpdateCheck)")
+    expect(pwaSource).toContain("window.addEventListener('pageshow', requestVisiblePwaUpdateCheck)")
+    expect(pwaSource).toContain('updateCheckPromise = registration.update()')
+    expect(appSource).toContain('watch(activeTab, () => {')
+    expect(appSource).toContain('void checkForPwaUpdate()')
+    expect(appSource).toContain('if (isPwaUpdateAvailable()) showUpdatePrompt()')
+    expect(backendSource).toContain("path.basename(filePath) !== 'sw.js'")
+    expect(backendSource).toContain("response.header('Cache-Control', 'no-store, no-cache, must-revalidate')")
     expect(readAsset('public/sw.js')).toContain('__4GMS_BUILD_ID__')
+  })
+
+  it('serves only the service worker with explicit anti-cache headers', () => {
+    const header = vi.fn()
+    setStaticAssetHeaders({ header }, 'C:/app/dist/frontend/sw.js')
+    expect(header).toHaveBeenCalledWith('Cache-Control', 'no-store, no-cache, must-revalidate')
+    expect(header).toHaveBeenCalledWith('Service-Worker-Allowed', '/')
+
+    header.mockClear()
+    setStaticAssetHeaders({ header }, 'C:/app/dist/frontend/assets/index.js')
+    expect(header).not.toHaveBeenCalled()
   })
 
   it('offers explicit PWA installation from the login screen with browser and iOS fallbacks', () => {

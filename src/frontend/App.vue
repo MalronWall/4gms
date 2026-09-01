@@ -7,7 +7,7 @@ import AppAlert from './components/AppAlert.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
 import { getDefaultAppTab, type AppTab } from './navigation'
 import { readLastPlanningLocationId } from './planningStorage'
-import { applyPwaUpdate } from './pwa'
+import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable } from './pwa'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
 import SetupView from './views/SetupView.vue'
@@ -309,8 +309,14 @@ watch(alertLocationId, (locationId, previousLocationId) => {
   }
 })
 
+// A tab change is a SPA navigation, so explicitly check for a deployed build without reloading first.
+watch(activeTab, () => {
+  void checkForPwaUpdate()
+})
+
 onMounted(() => {
   window.addEventListener('4gms-pwa-update-available', showUpdatePrompt)
+  if (isPwaUpdateAvailable()) showUpdatePrompt()
   window.addEventListener('keydown', handleUpdateDialogKeydown)
   window.addEventListener('4gms-theme-changed', handleThemeChanged)
   window.addEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)

@@ -13,9 +13,10 @@ describe('v1.0.2 planning and notification refinements', () => {
 
   it('shows ANONYMOUS bookings as in progress and can focus a reservation opened from Push', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
+    const presentation = read('src/frontend/planningPresentation.ts')
     const styles = read('src/frontend/styles.css')
 
-    expect(planning).toContain("item.customerName?.trim().toUpperCase() === 'ANONYMOUS'")
+    expect(presentation).toContain("item.customerName?.trim().toUpperCase() === 'ANONYMOUS'")
     expect(planning).toContain("return 'En cours'")
     expect(planning).toContain("new Set([getPlanningDayKey(item.start)])")
     expect(planning).toContain("document.querySelectorAll<HTMLElement>('[data-planning-cache-key]')")

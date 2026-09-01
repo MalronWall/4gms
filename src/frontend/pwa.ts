@@ -12,10 +12,21 @@ let registration: ServiceWorkerRegistration | null = null
 let deferredInstallPrompt: DeferredPwaInstallPrompt | null = null
 let installPromptCaptureEnabled = false
 let reloadingForUpdate = false
+let updateReady = false
+let updateCheckPromise: Promise<void> | null = null
+let updateMonitoringStarted = false
+const observedRegistrations = new WeakSet<ServiceWorkerRegistration>()
+const observedWorkers = new WeakSet<ServiceWorker>()
+const PWA_UPDATE_CHECK_INTERVAL_MS = 60_000
 
 const notifyUpdateAvailable = () => {
+  if (updateReady) return
+  updateReady = true
   window.dispatchEvent(new CustomEvent('4gms-pwa-update-available'))
 }
+
+// Preserve update readiness even if the worker finishes before the Vue shell installs its listener.
+export const isPwaUpdateAvailable = () => updateReady
 
 // Notify the login screen whenever the browser install capability changes.
 const notifyInstallStateChanged = () => {
@@ -75,24 +86,79 @@ export const promptPwaInstall = async () => {
   return choice.outcome === 'accepted'
 }
 
+const observeInstallingWorker = (worker: ServiceWorker | null) => {
+  if (!worker || observedWorkers.has(worker)) return
+  observedWorkers.add(worker)
+
+  const inspectWorkerState = () => {
+    if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+      notifyUpdateAvailable()
+    }
+  }
+
+  inspectWorkerState()
+  worker.addEventListener('statechange', inspectWorkerState)
+}
+
 const inspectRegistration = (current: ServiceWorkerRegistration) => {
   if (current.waiting && navigator.serviceWorker.controller) {
     notifyUpdateAvailable()
   }
 
+  observeInstallingWorker(current.installing)
+
+  if (observedRegistrations.has(current)) return
+  observedRegistrations.add(current)
   current.addEventListener('updatefound', () => {
-    const worker = current.installing
-
-    if (!worker) {
-      return
-    }
-
-    worker.addEventListener('statechange', () => {
-      if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-        notifyUpdateAvailable()
-      }
-    })
+    observeInstallingWorker(current.installing)
   })
+}
+
+// Check for a new build without allowing concurrent browser update jobs or surfacing transient network failures.
+export const checkForPwaUpdate = () => {
+  if (
+    !registration
+    || updateCheckPromise
+    || document.visibilityState !== 'visible'
+    || navigator.onLine === false
+  ) {
+    return updateCheckPromise ?? Promise.resolve()
+  }
+
+  updateCheckPromise = registration.update()
+    .then(current => {
+      registration = current
+      inspectRegistration(current)
+    })
+    .catch(error => {
+      console.warn('Service worker update check failed', error)
+    })
+    .finally(() => {
+      updateCheckPromise = null
+    })
+
+  return updateCheckPromise
+}
+
+const requestVisiblePwaUpdateCheck = () => {
+  void checkForPwaUpdate()
+}
+
+const startPwaUpdateMonitoring = () => {
+  if (updateMonitoringStarted) return
+  updateMonitoringStarted = true
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadingForUpdate) {
+      window.location.reload()
+    }
+  })
+
+  document.addEventListener('visibilitychange', requestVisiblePwaUpdateCheck)
+  window.addEventListener('focus', requestVisiblePwaUpdateCheck)
+  window.addEventListener('online', requestVisiblePwaUpdateCheck)
+  window.addEventListener('pageshow', requestVisiblePwaUpdateCheck)
+  window.setInterval(requestVisiblePwaUpdateCheck, PWA_UPDATE_CHECK_INTERVAL_MS)
 }
 
 if (typeof window !== 'undefined') {
@@ -122,23 +188,8 @@ export const registerPwaServiceWorker = async () => {
 
   registration = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
   inspectRegistration(registration)
-  void registration.update()
-
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloadingForUpdate) {
-      window.location.reload()
-    }
-  })
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      void registration?.update()
-    }
-  })
-
-  window.setInterval(() => {
-    void registration?.update()
-  }, 30 * 60 * 1000)
+  startPwaUpdateMonitoring()
+  await checkForPwaUpdate()
 }
 
 // Activate the waiting service worker only after the user accepts the update prompt.

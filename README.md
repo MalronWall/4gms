@@ -399,11 +399,15 @@ La date, l'heure de début et la salle sont toujours affichées. Les cases confi
 - téléphone de la réservation — activé par défaut, avec appel direct via `tel:` lorsqu'il est disponible
 - icônes associées — activé par défaut
 - commentaire — activé par défaut
-- en appel — activé par défaut ; affiche uniquement `availableOnCall === true` avec un téléphone sous l’horaire en Timeline, à droite du statut en Cartes et après son libellé en Tableau
+- en appel — activé par défaut ; affiche uniquement `availableOnCall === true` avec un téléphone sous l’horaire en Timeline, à droite du statut en Cartes et après son libellé en Tableau, sauf lorsque la game est déjà `Paiement incomplet` ou `Réservé`
+- lancement dans — activé par défaut ; sous les commentaires, affiche côté client le temps avant le début de la prochaine game d’astreinte, quel que soit son statut
+- temps restant — activé par défaut ; remplace globalement `Lancement dans` pendant une game au statut `Paiement incomplet` ou `Réservé` et décompte jusqu’à sa fin
 - adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - heure de fin — désactivée par défaut
 
 La case `Commentaire` regroupe trois catégories distinctes et omet automatiquement celles qui sont vides : `Observation : …` pour l'observation du GM, `Client : …` pour le commentaire public de la commande, puis les commentaires de commande. Ces derniers sont extraits de `templateLoaded`, dédupliqués et triés du plus ancien au plus récent. Un commentaire seul est introduit par `💬 contenu`; plusieurs le sont par `💬 x commentaires`, puis chaque détail suit la forme `- jj/mm/aa HH:mm -> Prénom I. : contenu`. Un échec isolé de ce chargement conserve la dernière liste connue sans annuler la synchronisation du planning ; une réponse valide vide efface bien les anciens commentaires. Les synchronisations Stats n'appellent jamais cet endpoint supplémentaire.
+
+Les chronomètres sont calculés chaque seconde dans le navigateur à partir des instants absolus et de l’horloge serveur déjà ancrée par le Planning. Ils utilisent le format `xhYYmZZs`, restent corrects hors ligne et ne déclenchent aucun appel supplémentaire à 4escape.
 
 L'ouverture du planning 4escape n'est plus une option d'affichage : le lien est toujours disponible implicitement sur la salle lorsque l'utilisateur dispose de ses identifiants personnels. Le focus provenant d'une notification résout d'abord la clé de cache, puis l'identifiant stable de réservation, puis le créneau physique par horaire et salle. Il ouvre uniquement la bonne journée, rend temporairement la cible visible malgré les filtres et anime exactement la carte, la ligne du tableau ou le contenu Timeline concerné. Si une annulation, une disparition ou une désattribution a supprimé la ligne, une cible transitoire `Créneau retiré` assure tout de même le scroll et les trois fondus sans réintroduire durablement la session dans le planning.
 
@@ -726,6 +730,8 @@ Le workflow vérifie aussi que `package.json` et `package-lock.json` portent la 
 Le numéro de version n'est plus recopié manuellement dans le backend, le frontend, le Service Worker ou le README. `package.json` est l'unique source maintenue manuellement ; `package-lock.json` est synchronisé par npm. Le backend lit directement `package.json`, Vite expose la même version au frontend et le build l'injecte dans le Service Worker. Vite injecte aussi un identifiant propre à chaque build dans le Service Worker : son contenu change donc à chaque déploiement, y compris lors d'un correctif qui conserve le même numéro de version, afin que le navigateur détecte la mise à jour et affiche la modale `Mise à jour disponible`.
 
 Le clic sur le logo affiche la version issue de `package.json` ainsi que la date du build injectée par Vite. Il n'existe plus de fichier, de validation ni de modale de patch notes.
+
+La disponibilité d’un nouveau Service Worker est vérifiée au chargement, chaque minute lorsque l’application est visible et en ligne, au retour au premier plan/réseau, ainsi qu’à chaque changement d’onglet de la navigation SPA. L’état reste mémorisé si le worker finit son installation avant que l’interface soit prête, et `/sw.js` est toujours servi sans cache intermédiaire afin que la modale apparaisse sans nécessiter un rechargement préalable.
 
 La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement.
 

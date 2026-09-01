@@ -62,6 +62,7 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 - Les commentaires dans le code doivent être en anglais.
 - Garde des fonctions courtes, lisibles et avec des noms explicites.
 - Ne casse jamais une fonctionnalité existante pour ajouter une nouvelle fonctionnalité.
+- Si une demande entre réellement en conflit avec un comportement existant, prévenir explicitement avant de modifier ce comportement au lieu de provoquer une régression silencieuse.
 - Tous les boutons et liens interactifs doivent avoir un curseur adapté, notamment `pointer`.
 - L'interface doit rester mobile-first et responsive.
 - Sur PC, les onglets de navigation principaux sont en haut.
@@ -98,6 +99,11 @@ Quand une mise à jour PWA est prête :
 - le bouton principal est nommé « Actualiser » ;
 - fermer cette modale, cliquer hors de la modale, utiliser Échap ou cliquer sur « Actualiser » doit dans tous les cas lancer l'actualisation ;
 - aucune modale de patch note ne doit être affichée après le rechargement.
+
+Détection des mises à jour PWA :
+- vérifier au chargement, chaque minute lorsque l'application est visible et en ligne, au retour au premier plan/réseau et à chaque changement d'onglet de la navigation SPA ;
+- observer aussi le worker déjà en cours d'installation au moment de l'enregistrement et conserver un état de mise à jour prêt si l'événement survient avant que l'interface écoute ;
+- servir `/sw.js` avec une politique sans cache intermédiaire ; se déplacer dans l'application doit suffire à faire apparaître la proposition sans rechargement préalable.
 
 Le clic sur le logo 4GMs en haut à gauche affiche :
 `4GMs : vX.X.X`
@@ -168,8 +174,8 @@ Paramètres :
 
 Champs du planning :
 - date, heure de début et salle sont toujours affichées ;
-- ordre des cases dans Paramètres : État de la réservation, Nom de la réservation, Paiement, Nombre de joueurs, Téléphone de la réservation, Icônes associées, Commentaire, En appel, Adresse mail de la réservation, Heure de fin ;
-- pour un nouveau compte, cocher par défaut : état, nom de réservation, paiement, nombre de joueurs, téléphone, icônes, commentaire et En appel ;
+- ordre des cases dans Paramètres : État de la réservation, Nom de la réservation, Paiement, Nombre de joueurs, Téléphone de la réservation, Icônes associées, Commentaire, En appel, Lancement dans :, Temps restant :, Adresse mail de la réservation, Heure de fin ;
+- pour un nouveau compte, cocher par défaut : état, nom de réservation, paiement, nombre de joueurs, téléphone, icônes, commentaire, Lancement dans :, Temps restant : et En appel ;
 - pour un nouveau compte, laisser décochés par défaut : email et heure de fin ;
 - le lien vers le planning 4escape est une fonctionnalité implicite : ne jamais exposer de case `Lien vers le planning`, ne pas stocker de préférence `bookingLink`, et rendre le lien de salle disponible automatiquement.
 
@@ -192,7 +198,15 @@ Commentaires :
 En appel :
 - lire exclusivement la valeur booléenne stricte `availableOnCall === true` renvoyée par `/admin/planning/json` et la conserver dans le cache Planning ;
 - lorsque la case `En appel` est active, afficher un petit téléphone sous l’horaire en Timeline, à droite du statut en Cartes et juste après le libellé du statut en Tableau ;
+- ne plus afficher ce téléphone dès que la game porte le statut `Paiement incomplet` ou `Réservé` ; le conserver pour `Non réservé` et `En cours` ;
 - cette nouvelle préférence est activée une fois pour les comptes existants puis reste librement désactivable.
+
+Chronomètres Planning :
+- `Lancement dans :` et `Temps restant :` sont deux préférences activées par défaut une seule fois pour les comptes existants, puis librement désactivables ;
+- afficher les chronomètres sous la ligne de commentaire dans Cartes, Tableau et Timeline, même si le commentaire est vide, au format `xhYYmZZs` ;
+- `Lancement dans :` vise uniquement la prochaine game future portant strictement `availableOnCall === true`, quel que soit son statut ;
+- lorsqu'une game `Paiement incomplet` ou `Réservé` est dans son créneau inclusif, `Temps restant :` jusqu'à sa fin remplace globalement `Lancement dans :` ; une game `En cours` ne déclenche pas ce remplacement ;
+- calculer chaque seconde uniquement côté client depuis `startInstant`, `endInstant` et l'horloge Planning ancrée sur le serveur, sans nouvel appel backend ou 4escape.
 
 Vue Cartes :
 - quand une journée affichée ne contient qu'une seule session visible, sa carte doit prendre toute la largeur disponible.

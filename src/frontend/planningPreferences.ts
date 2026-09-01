@@ -36,6 +36,8 @@ export const PLANNING_FIELD_OPTIONS: Array<{
   { value: 'icons', label: 'Icônes associées' },
   { value: 'comments', label: 'Commentaire' },
   { value: 'onCall', label: 'En appel' },
+  { value: 'launchCountdown', label: 'Lancement dans :' },
+  { value: 'remainingCountdown', label: 'Temps restant :' },
   { value: 'email', label: 'Adresse mail de la réservation' },
   { value: 'end', label: 'Heure de fin' }
 ]
@@ -51,7 +53,9 @@ export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'phone',
   'icons',
   'comments',
-  'onCall'
+  'onCall',
+  'launchCountdown',
+  'remainingCountdown'
 ]
 
 // Keep the table layout restricted to viewports where all columns remain usable.

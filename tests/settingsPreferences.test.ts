@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import Database from 'better-sqlite3'
 import { describe, expect, it } from 'vitest'
 import {
   createDatabase,
@@ -31,7 +32,7 @@ describe('user planning preferences', () => {
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'cards',
-        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments', 'onCall'],
+        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown'],
         dayStartHour: 6,
         reservedOnly: false,
         hidePast: false,
@@ -133,6 +134,56 @@ describe('user planning preferences', () => {
       })
       expect(getUserPrimaryColor(database, userId)).toBe('blue')
       expect(getUserThemeBackground(database, userId)).toBe('light')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('enables both countdowns once for existing accounts and preserves later opt-outs', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-settings-countdown-migration-'))
+    const databaseDir = path.join(dataDir, 'database')
+    mkdirSync(databaseDir)
+    const legacy = new Database(path.join(databaseDir, '4gms.sqlite'))
+
+    legacy.exec(`
+      CREATE TABLE user_preferences (
+        user_id INTEGER PRIMARY KEY,
+        planning_view TEXT NOT NULL DEFAULT 'cards',
+        planning_fields_json TEXT NOT NULL,
+        planning_day_start_hour INTEGER NOT NULL DEFAULT 6,
+        planning_reserved_only INTEGER NOT NULL DEFAULT 0,
+        planning_hide_past INTEGER NOT NULL DEFAULT 0,
+        planning_on_call_initialized INTEGER NOT NULL DEFAULT 1,
+        primary_color TEXT NOT NULL DEFAULT 'red',
+        background_theme TEXT NOT NULL DEFAULT 'dark',
+        location_order_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO user_preferences (user_id, planning_fields_json, updated_at)
+      VALUES (77, '["date","start","room","comments","onCall"]', '2026-08-30T12:00:00.000Z');
+    `)
+    legacy.close()
+
+    let database = createDatabase(dataDir)
+
+    try {
+      expect(database.prepare('SELECT planning_fields_json AS fields FROM user_preferences WHERE user_id = 77').get()).toEqual({
+        fields: '["date","start","room","comments","onCall","launchCountdown","remainingCountdown"]'
+      })
+      expect(getUserPlanningPreferences(database, 77).fields).toEqual([
+        'date', 'start', 'room', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown'
+      ])
+      setUserPlanningPreferences(database, 77, {
+        view: 'cards',
+        fields: ['date', 'start', 'room', 'comments', 'onCall'],
+        dayStartHour: 6,
+        reservedOnly: false,
+        hidePast: false
+      })
+      database.close()
+      database = createDatabase(dataDir)
+      expect(getUserPlanningPreferences(database, 77).fields).toEqual(['date', 'start', 'room', 'comments', 'onCall'])
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

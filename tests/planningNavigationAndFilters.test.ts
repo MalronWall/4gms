@@ -4,11 +4,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildBookingLauncher } from '../src/backend/routes/planning.js'
 import {
   estimatePlanningServerNowAtReceipt,
+  formatPlanningCountdown,
   formatPlanningCronCadence,
   formatPlanningSyncCadence,
   getAnchoredPlanningNow,
+  hasConfirmedPlanningReservationStatus,
   isPlanningSessionCurrent,
   isPlanningSessionPast,
+  resolveNextOnCallPlanningItem,
+  resolvePlanningCountdownDisplays,
   resolvePlanningFocusItem
 } from '../src/frontend/planningPresentation.js'
 import type { AdminOtherSyncSchedule, PlanningItem } from '../src/frontend/types.js'
@@ -73,6 +77,93 @@ describe('Planning navigation, focus and visibility', () => {
     expect(getAnchoredPlanningNow(serverInstant, 1_000, 61_000)).toBe(Date.parse(serverInstant) + 60_000)
     expect(getAnchoredPlanningNow('invalid', 1_000, 61_000)).toBeNull()
     expect(getAnchoredPlanningNow(serverInstant, Number.NaN, 61_000)).toBeNull()
+  })
+
+  it('formats client-side launch and remaining timers with stable minute and second widths', () => {
+    const now = '2026-08-25T08:00:00.000Z'
+    expect(formatPlanningCountdown(now, now)).toBe('0h00m00s')
+    expect(formatPlanningCountdown('2026-08-25T09:02:03.000Z', now)).toBe('1h02m03s')
+    expect(formatPlanningCountdown('2026-08-25T08:00:00.001Z', now)).toBe('0h00m01s')
+    expect(formatPlanningCountdown('2026-08-25T07:59:59.000Z', now)).toBe('0h00m00s')
+    expect(formatPlanningCountdown('2026-08-25 09:00:00', now)).toBe('')
+    expect(formatPlanningCountdown(null, now)).toBe('')
+  })
+
+  it('selects only the nearest future strict on-call session for the current GM planning', () => {
+    const now = '2026-08-25T08:00:00.000Z'
+    const later = item({ cacheKey: 'later', availableOnCall: true, startInstant: '2026-08-25T10:00:00.000Z' })
+    const nearest = item({ cacheKey: 'nearest', availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
+    const past = item({ cacheKey: 'past', availableOnCall: true, startInstant: '2026-08-25T07:30:00.000Z' })
+    const regular = item({ cacheKey: 'regular', availableOnCall: false, startInstant: '2026-08-25T08:10:00.000Z' })
+    const tombstone = item({ cacheKey: 'removed', availableOnCall: true, isNotificationTombstone: true, startInstant: '2026-08-25T08:05:00.000Z' })
+
+    expect(resolveNextOnCallPlanningItem([later, past, regular, tombstone, nearest], now)).toBe(nearest)
+    expect(resolveNextOnCallPlanningItem([later], 'invalid')).toBeNull()
+    expect(resolveNextOnCallPlanningItem([past, regular], now)).toBeNull()
+  })
+
+  it('replaces the next launch timer with remaining time during a confirmed active game', () => {
+    const now = '2026-08-25T08:30:00.000Z'
+    const active = item({
+      cacheKey: 'active',
+      startInstant: '2026-08-25T08:00:00.000Z',
+      endInstant: '2026-08-25T09:30:00.000Z'
+    })
+    const nextOnCall = item({
+      cacheKey: 'next-on-call',
+      availableOnCall: true,
+      startInstant: '2026-08-25T10:00:00.000Z',
+      endInstant: '2026-08-25T11:00:00.000Z'
+    })
+
+    expect([...resolvePlanningCountdownDisplays([nextOnCall, active], now, true, true)]).toEqual([
+      ['active', { label: 'Temps restant :', value: '1h00m00s' }]
+    ])
+    expect([...resolvePlanningCountdownDisplays([nextOnCall, active], now, true, false)]).toEqual([
+      ['next-on-call', { label: 'Lancement dans :', value: '1h30m00s' }]
+    ])
+  })
+
+  it('does not treat an active Anonymous booking as payment-incomplete or reserved', () => {
+    const now = '2026-08-25T08:30:00.000Z'
+    const anonymous = item({
+      cacheKey: 'anonymous',
+      customerName: 'ANONYMOUS',
+      availableOnCall: true,
+      startInstant: '2026-08-25T08:00:00.000Z',
+      endInstant: '2026-08-25T09:30:00.000Z'
+    })
+    const nextOnCall = item({
+      cacheKey: 'next-on-call',
+      availableOnCall: true,
+      startInstant: '2026-08-25T10:00:00.000Z'
+    })
+
+    expect([...resolvePlanningCountdownDisplays([anonymous, nextOnCall], now, true, true)]).toEqual([
+      ['next-on-call', { label: 'Lancement dans :', value: '1h30m00s' }]
+    ])
+  })
+
+  it('distinguishes confirmed statuses from non-reserved and in-progress games', () => {
+    expect(hasConfirmedPlanningReservationStatus(item({ paymentStatus: 'paid' }))).toBe(true)
+    expect(hasConfirmedPlanningReservationStatus(item({ paymentStatus: 'unpaid' }))).toBe(true)
+    expect(hasConfirmedPlanningReservationStatus(item({ isBooked: false }))).toBe(false)
+    expect(hasConfirmedPlanningReservationStatus(item({ customerName: 'ANONYMOUS' }))).toBe(false)
+    expect(hasConfirmedPlanningReservationStatus(item({ playerCount: 0 }))).toBe(false)
+    expect(hasConfirmedPlanningReservationStatus(item({ amountPaid: 0 }))).toBe(false)
+  })
+
+  it('shows zero remaining time at the inclusive end boundary and nothing after it', () => {
+    const active = item({
+      cacheKey: 'active',
+      startInstant: '2026-08-25T08:00:00.000Z',
+      endInstant: '2026-08-25T09:00:00.000Z'
+    })
+
+    expect([...resolvePlanningCountdownDisplays([active], '2026-08-25T09:00:00.000Z', true, true)]).toEqual([
+      ['active', { label: 'Temps restant :', value: '0h00m00s' }]
+    ])
+    expect(resolvePlanningCountdownDisplays([active], '2026-08-25T09:00:00.001Z', true, true).size).toBe(0)
   })
 
   it('compensates response latency without counting backend processing as network transit', () => {

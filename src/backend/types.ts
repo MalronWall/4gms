@@ -155,6 +155,8 @@ export type PlanningField =
   | 'icons'
   | 'comments'
   | 'onCall'
+  | 'launchCountdown'
+  | 'remainingCountdown'
   | 'payment'
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'

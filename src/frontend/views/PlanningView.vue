@@ -12,7 +12,7 @@ import {
 } from '../planningDay'
 import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { getNextAvailabilityDate, getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
-import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningFocusItem } from '../planningPresentation'
+import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, hasConfirmedPlanningReservationStatus, isAnonymousPlanningReservation, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningCountdownDisplays, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
@@ -149,6 +149,14 @@ const selectedGmName = computed(() => {
   return location.gms.find(gm => gm.externalId === location.selectedGmId)?.name || location.selectedGmId
 })
 
+const isAnonymousReservation = isAnonymousPlanningReservation
+
+// Show the phone only for genuine on-call slots that have not become confirmed reservations.
+const shouldShowOnCall = (item: PlanningItem) => visibleFieldSet.value.has('onCall')
+  && item.availableOnCall === true
+  && !item.isNotificationTombstone
+  && !hasConfirmedPlanningReservationStatus(item)
+
 // Convert a 4escape timestamp into the operational Game Master day configured by the user.
 const getPlanningDayKey = (value: string) => resolvePlanningDayKey(value, dayStartHour.value)
 
@@ -184,8 +192,22 @@ const displayedGroupedItems = computed(() => groupedItems.value
   }))
   .filter(group => group.visibleSchedule.length > 0))
 
+// Recompute both timers every second from the authoritative client-side planning clock.
+const planningCountdowns = computed(() => resolvePlanningCountdownDisplays(
+  items.value,
+  currentInstant.value,
+  visibleFieldSet.value.has('launchCountdown'),
+  visibleFieldSet.value.has('remainingCountdown')
+))
+
 const orderedVisibleFields = computed<PlanningField[]>(() => {
-  const standardFields = visibleFields.value.filter(field => field !== 'icons' && field !== 'comments' && field !== 'onCall')
+  const standardFields = visibleFields.value.filter(field => (
+    field !== 'icons'
+    && field !== 'comments'
+    && field !== 'onCall'
+    && field !== 'launchCountdown'
+    && field !== 'remainingCountdown'
+  ))
   const trailingFields: PlanningField[] = []
 
   if (visibleFieldSet.value.has('icons')) trailingFields.push('icons')
@@ -1275,13 +1297,6 @@ const formatLastSyncDetails = () => {
 // Format the latest successful synchronization for the planning toolbar.
 const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}` : formatLastSyncDetails()
 
-// Keep the Planning status aligned with the backend notification classification.
-const isAnonymousReservation = (item: PlanningItem) => item.isBooked && (
-  item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
-  || item.playerCount === 0
-  || item.amountPaid === 0
-)
-
 // Return the user-facing reservation status requested for planning and push notifications.
 const formatReservationStatus = (item: PlanningItem) => {
   if (item.isNotificationTombstone) {
@@ -1418,7 +1433,9 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'email': return item.isBooked ? item.customerEmail || '—' : '—'
     case 'icons': return ''
     case 'comments': return item.isBooked ? item.observations || '' : ''
-    case 'onCall': return item.availableOnCall === true ? 'En appel' : ''
+    case 'onCall': return shouldShowOnCall(item) ? 'En appel' : ''
+    case 'launchCountdown': return ''
+    case 'remainingCountdown': return ''
     case 'payment': return formatPayment(item)
   }
 }
@@ -1437,6 +1454,8 @@ const getFieldLabel = (field: PlanningField) => ({
   icons: 'Icônes associées',
   comments: 'Commentaire',
   onCall: 'En appel',
+  launchCountdown: 'Lancement dans :',
+  remainingCountdown: 'Temps restant :',
   payment: 'Paiement',
   reference: 'Référence',
   source: 'Origine'
@@ -1920,11 +1939,11 @@ onUnmounted(() => {
                       @click="handleBookingClick(item, $event)"
                     >{{ item.roomName }}</a>
                   </div>
-                  <span v-if="visibleFieldSet.has('status') || visibleFieldSet.has('onCall') && item.availableOnCall === true" class="schedule-status-group">
+                  <span v-if="visibleFieldSet.has('status') || shouldShowOnCall(item)" class="schedule-status-group">
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
                       {{ formatReservationStatus(item) }}
                     </span>
-                    <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                    <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
                       <PhoneCall :size="15" aria-hidden="true" />
                     </span>
                   </span>
@@ -1951,6 +1970,10 @@ onUnmounted(() => {
                   <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-field">
                     <dt>Commentaire</dt>
                     <dd>{{ item.observations }}</dd>
+                  </div>
+                  <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-field">
+                    <dt>{{ planningCountdowns.get(item.cacheKey)?.label }}</dt>
+                    <dd>{{ planningCountdowns.get(item.cacheKey)?.value }}</dd>
                   </div>
                 </dl>
               </article>
@@ -1983,7 +2006,7 @@ onUnmounted(() => {
                   <template v-for="item in group.visibleSchedule" :key="item.cacheKey">
                     <tr
                       :class="{
-                        'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations,
+                        'planning-row-has-comment': visibleFieldSet.has('comments') && item.observations || planningCountdowns.has(item.cacheKey),
                         'planning-current-session': isPlanningItemCurrent(item)
                       }"
                       :data-planning-cache-key="item.cacheKey"
@@ -1992,7 +2015,7 @@ onUnmounted(() => {
                       <td v-for="field in tableFields" :key="field">
                         <span v-if="field === 'status'" class="planning-status-with-on-call">
                           <span class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
-                          <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                          <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
                             <PhoneCall :size="15" aria-hidden="true" />
                           </span>
                         </span>
@@ -2013,14 +2036,18 @@ onUnmounted(() => {
                       </td>
                     </tr>
                     <tr
-                      v-if="visibleFieldSet.has('comments') && item.observations"
+                      v-if="visibleFieldSet.has('comments') && item.observations || planningCountdowns.has(item.cacheKey)"
                       class="planning-comment-row planning-current-session-comment"
                       :class="{ 'planning-current-session': isPlanningItemCurrent(item) }"
                     >
                       <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0)">
-                        <div class="planning-comment-line">
+                        <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line">
                           <strong>Commentaire :</strong>
                           <span>{{ item.observations }}</span>
+                        </div>
+                        <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-line">
+                          <strong>{{ planningCountdowns.get(item.cacheKey)?.label }}</strong>
+                          <span>{{ planningCountdowns.get(item.cacheKey)?.value }}</span>
                         </div>
                       </td>
                     </tr>
@@ -2049,7 +2076,7 @@ onUnmounted(() => {
                 <div class="timeline-marker"></div>
                 <div class="timeline-time-column">
                   <div class="timeline-time">{{ formatTime(item.start) }}</div>
-                  <span v-if="visibleFieldSet.has('onCall') && item.availableOnCall === true" class="planning-on-call-icon timeline-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                  <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon timeline-on-call-icon" role="img" aria-label="En appel" title="En appel">
                     <PhoneCall :size="15" aria-hidden="true" />
                   </span>
                 </div>
@@ -2089,6 +2116,10 @@ onUnmounted(() => {
                   <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line">
                     <strong>Commentaire :</strong>
                     <span>{{ item.observations }}</span>
+                  </div>
+                  <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-line timeline-countdown-line">
+                    <strong>{{ planningCountdowns.get(item.cacheKey)?.label }}</strong>
+                    <span>{{ planningCountdowns.get(item.cacheKey)?.value }}</span>
                   </div>
                 </div>
               </article>

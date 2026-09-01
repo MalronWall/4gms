@@ -60,6 +60,8 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'icons',
   'comments',
   'onCall',
+  'launchCountdown',
+  'remainingCountdown',
   'payment'
 ])
 
