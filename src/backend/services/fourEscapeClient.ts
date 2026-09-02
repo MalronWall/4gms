@@ -88,6 +88,15 @@ const getTimestamp = (value: unknown) => {
 
 // Detect a completed session-information save even though planning/json keeps session.is_record false.
 const extractSessionRecordedState = (booking: UnknownRecord | null, session: UnknownRecord | null) => {
+  const order = booking ? getRecord(booking, 'order') : null
+  const persistedOrderSession = order ? getString(order, 'session')?.trim() : null
+
+  // Some 4escape payloads keep is_record false after saving but add the persisted session
+  // reference to the order. A non-empty string is required to avoid trusting loose values.
+  if (persistedOrderSession) {
+    return true
+  }
+
   if (!session) {
     return null
   }
@@ -113,6 +122,20 @@ const extractSessionRecordedState = (booking: UnknownRecord | null, session: Unk
     || Boolean(getString(session, 'video_url')?.trim())
 
   if (hasChangedSessionValues) {
+    return true
+  }
+
+  const hasMaterializedPlayers = Boolean(
+    booking
+    && Array.isArray(booking.players)
+    && booking.players.some(player => isRecord(player))
+  )
+  const isFinishedSession = getString(session, 'status')?.trim().toLowerCase() === 'finished'
+
+  // Another recorded shape has no order session reference but materializes the session's
+  // participants once it is finished. Requiring both signals avoids classifying check-ins
+  // or players attached to an active booking as a completed recording.
+  if (isFinishedSession && hasMaterializedPlayers) {
     return true
   }
 

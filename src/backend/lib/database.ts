@@ -788,6 +788,24 @@ export const createDatabase = (dataDir: string) => {
     migrateSessionRecordingDetection()
   }
 
+  const statsSyncV12MigrationKey = 'migration_stats_sync_v12'
+  const statsSyncV12Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV12MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV12Migration) {
+    const migratePersistedSessionSignals = database.transaction(() => {
+      // Hide classifications made before order session references and finished participant
+      // materialization were understood, then rebuild the replaceable Stats cache once.
+      database.prepare('UPDATE planning_history SET session_is_recorded = NULL WHERE session_is_recorded = 0').run()
+      database.prepare('DELETE FROM stats_sync_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(statsSyncV12MigrationKey, 'done', new Date().toISOString())
+    })
+    migratePersistedSessionSignals()
+  }
+
   const feedbackStatusV2MigrationKey = 'migration_feedback_status_v2'
   const feedbackStatusV2Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(feedbackStatusV2MigrationKey) as { value: string } | undefined
 

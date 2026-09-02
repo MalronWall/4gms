@@ -270,6 +270,111 @@ describe('4escape parsing', () => {
     ])
   })
 
+  it('recognizes the three persisted recorded-session shapes observed in planning payloads', () => {
+    const defaultFinishedSession = {
+      is_record: false,
+      rating_game_master: true,
+      score: null,
+      status: 'finished',
+      success: false,
+      time: 0,
+      video_url: ''
+    }
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          id: 'slot-margaux',
+          start: '2026-08-29 18:10:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: '6a907e464bc89b198f7d862f',
+            is_played: true,
+            order: {
+              uuid: '393e435d-6d83-4a07-ace0-e73893d28ba0',
+              session: '393e435d-6d83-4a07-ace0-e73893d28ba0'
+            },
+            players: [],
+            session: defaultFinishedSession
+          }
+        },
+        {
+          id: 'slot-nicolas',
+          start: '2026-08-27 22:15:00',
+          className: 'booked-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: '6a902b0d3d74f87627fe5fcf',
+            is_played: false,
+            order: {
+              uuid: 'f413d77e-785a-4d41-8263-acf1e00aaa71',
+              session: 'f413d77e-785a-4d41-8263-acf1e00aaa71'
+            },
+            players: [],
+            session: { is_record: false, rating_game_master: true }
+          }
+        },
+        {
+          id: 'slot-valentino',
+          start: '2026-08-26 22:20:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: '6a8efc04b51ba9bebb301c02',
+            is_played: true,
+            order: { uuid: '83c67bad-3695-490e-80ef-929be53b6cb1' },
+            players: [
+              { _id: 'player-a', accountData: { notify: true } },
+              { _id: 'player-b', accountData: { notify: true } }
+            ],
+            session: defaultFinishedSession
+          }
+        }
+      ]
+    }, new Map())
+
+    expect(Object.fromEntries(items.map(item => [item.bookingId, item.isSessionRecorded]))).toEqual({
+      '6a907e464bc89b198f7d862f': true,
+      '6a902b0d3d74f87627fe5fcf': true,
+      '6a8efc04b51ba9bebb301c02': true
+    })
+  })
+
+  it('does not treat malformed order references or players from an active session as recorded', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          id: 'slot-empty-order-session',
+          start: '2026-08-28 10:00:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-empty-order-session',
+            is_played: true,
+            order: { session: '   ' },
+            players: [],
+            session: { is_record: false, status: 'finished' }
+          }
+        },
+        {
+          id: 'slot-active-players',
+          start: '2026-08-28 11:00:00',
+          className: 'booked-event played-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-active-players',
+            is_played: true,
+            order: { session: 12345 },
+            players: [{ _id: 'checked-in-player' }],
+            session: { is_record: false, status: 'started' }
+          }
+        }
+      ]
+    }, new Map())
+
+    expect(items.map(item => item.isSessionRecorded)).toEqual([false, false])
+  })
+
   it('keeps a recorded session recorded when duplicate planning representations disagree', () => {
     const shared = {
       start: '2026-08-10 10:00:00',
