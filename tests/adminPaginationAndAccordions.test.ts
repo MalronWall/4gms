@@ -20,7 +20,9 @@ describe('administrator pagination and compact accordions', () => {
     expect(route).toContain("sort: query.sort === 'asc' ? 'asc' : 'desc'")
     expect(admin).toContain('v-model.number="feedbackUserId"')
     expect(admin).toContain("const feedbackStatusFilters = ref<FeedbackStatus[]>(['backlog', 'in_progress'])")
-    expect(admin).toContain('v-model="feedbackStatusFilters"')
+    expect(admin).toContain('class="log-filters admin-feedback-status-filters"')
+    expect(admin).toContain("'log-filter-active': feedbackStatusFilters.includes(option.value)")
+    expect(admin).toContain('@click="toggleFeedbackStatusFilter(option.value)"')
     expect(admin).toContain('v-model="feedbackSort"')
     expect(admin).toContain('feedbackTotalPages')
     expect(admin).toMatch(/admin-feedback-list-title[\s\S]*?formatFeedbackDate\(entry\.createdAt\)[\s\S]*?entry\.email/)
@@ -47,5 +49,13 @@ describe('administrator pagination and compact accordions', () => {
     expect(styles).toContain('.planning-record-session-button svg')
     expect(styles).toContain('@keyframes planning-record-check-nudge')
     expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.planning-record-session-button svg[\s\S]*?animation: none/)
+  })
+
+  it('keeps feedback status pills inline when possible and gives them a dedicated mobile row', () => {
+    const styles = read('src/frontend/styles.css')
+
+    expect(styles).toMatch(/\.admin-feedback-filters\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-wrap:\s*wrap;/)
+    expect(styles).toMatch(/@media \(max-width: 640px\)[\s\S]*?\.admin-feedback-status-control\s*\{[\s\S]*?grid-column:\s*1 \/ -1;/)
+    expect(styles).toMatch(/\.admin-feedback-status-filters\s*\{[\s\S]*?min-height:\s*48px;/)
   })
 })

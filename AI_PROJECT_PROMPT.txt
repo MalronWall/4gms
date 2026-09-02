@@ -391,7 +391,7 @@ Retours utilisateur :
 - l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
 - la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin ;
 - un retour possède un titre facultatif de 160 caractères maximum, affiché dans la liste juste au-dessus de sa date et de son expéditeur ;
-- `Admin > Retours` est paginé côté serveur et filtrable par utilisateur et par plusieurs statuts simultanés, avec `Backlog` et `En cours` cochés par défaut, et tri de date ascendant ou descendant.
+- `Admin > Retours` est paginé côté serveur et filtrable par utilisateur et par plusieurs statuts simultanés, avec `Backlog` et `En cours` actifs par défaut, et tri de date ascendant ou descendant ; les statuts reprennent exactement le principe visuel actif/inactif de `.log-filters`, restent sur la ligne des autres filtres quand la largeur le permet et occupent une ligne dédiée sur mobile.
 
 Admin > Historique — notifications :
 - afficher par défaut, pour chaque utilisateur, les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues` correspondant aux filtres ; la limite par utilisateur et par type est réglable de 1 à 100 ;

@@ -153,6 +153,12 @@ const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const feedbackUserId = ref(0)
 const feedbackStatusFilters = ref<FeedbackStatus[]>(['backlog', 'in_progress'])
+const feedbackStatusOptions: Array<{ value: FeedbackStatus; label: string; className: string }> = [
+  { value: 'pending', label: 'Nouveau', className: 'log-filter-info' },
+  { value: 'backlog', label: 'Backlog', className: 'feedback-filter-backlog' },
+  { value: 'in_progress', label: 'En cours', className: 'log-filter-warning' },
+  { value: 'resolved', label: 'Traité', className: 'log-filter-ok' }
+]
 const feedbackSort = ref<'asc' | 'desc'>('desc')
 const feedbackPage = ref(1)
 const feedbackPageSize = ref(10)
@@ -855,6 +861,17 @@ const loadFeedback = async () => {
 const applyFeedbackFilters = () => {
   feedbackPage.value = 1
   void loadFeedback()
+}
+
+// Toggle feedback workflow states with the same explicit active-state pattern as log levels.
+const toggleFeedbackStatusFilter = (status: FeedbackStatus) => {
+  const selected = new Set(feedbackStatusFilters.value)
+  if (selected.has(status)) selected.delete(status)
+  else selected.add(status)
+  feedbackStatusFilters.value = feedbackStatusOptions
+    .map(option => option.value)
+    .filter(value => selected.has(value))
+  applyFeedbackFilters()
 }
 
 const openFeedbackCreate = () => {
@@ -2578,28 +2595,37 @@ onUnmounted(() => {
         </div>
 
         <div class="admin-feedback-filters">
-          <label class="field">
+          <label class="field admin-feedback-user-filter">
             <span>Utilisateur</span>
             <select v-model.number="feedbackUserId" @change="applyFeedbackFilters">
               <option :value="0">Tous les utilisateurs</option>
               <option v-for="candidate in feedbackUsers" :key="candidate.id" :value="candidate.id">{{ candidate.email }}</option>
             </select>
           </label>
-          <fieldset class="field admin-feedback-status-filter">
-            <legend>Statuts</legend>
-            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="pending" @change="applyFeedbackFilters"><span>Nouveau</span></label>
-            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="backlog" @change="applyFeedbackFilters"><span>Backlog</span></label>
-            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="in_progress" @change="applyFeedbackFilters"><span>En cours</span></label>
-            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="resolved" @change="applyFeedbackFilters"><span>Traité</span></label>
-          </fieldset>
-          <label class="field">
+          <div class="field admin-feedback-status-control">
+            <span>Statuts</span>
+            <div class="log-filters admin-feedback-status-filters" aria-label="Filtres de statut des retours">
+              <button
+                v-for="option in feedbackStatusOptions"
+                :key="option.value"
+                class="log-filter"
+                :class="[option.className, { 'log-filter-active': feedbackStatusFilters.includes(option.value) }]"
+                type="button"
+                :aria-pressed="feedbackStatusFilters.includes(option.value)"
+                @click="toggleFeedbackStatusFilter(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <label class="field admin-feedback-sort-filter">
             <span>Trier par date</span>
             <select v-model="feedbackSort" @change="applyFeedbackFilters">
               <option value="desc">Plus récents d’abord</option>
               <option value="asc">Plus anciens d’abord</option>
             </select>
           </label>
-          <label class="field">
+          <label class="field admin-feedback-page-size-filter">
             <span>Par page</span>
             <select v-model.number="feedbackPageSize" @change="applyFeedbackFilters">
               <option :value="10">10</option>

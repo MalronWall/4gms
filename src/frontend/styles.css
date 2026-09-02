@@ -4699,33 +4699,36 @@ h3 {
 }
 
 .admin-feedback-filters {
-  display: grid;
-  grid-template-columns: minmax(190px, 1fr) repeat(3, minmax(135px, 180px));
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: end;
 }
 
-.admin-feedback-status-filter {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-self: stretch;
-  gap: 7px 12px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--surface);
+.admin-feedback-user-filter {
+  flex: 1.35 1 210px;
 }
 
-.admin-feedback-status-filter legend {
-  padding: 0 4px;
-  color: var(--text);
-  font-size: 0.78rem;
-  font-weight: 650;
+.admin-feedback-status-control {
+  flex: 2 1 360px;
 }
 
-.admin-feedback-status-filter .compact-checkbox {
-  font-size: 0.78rem;
-  font-weight: 550;
+.admin-feedback-status-filters {
+  min-height: 48px;
+  align-content: center;
+}
+
+.admin-feedback-sort-filter {
+  flex: 1.15 1 185px;
+}
+
+.admin-feedback-page-size-filter {
+  flex: 0.7 1 125px;
+}
+
+.feedback-filter-backlog.log-filter-active {
+  border-color: #806b88;
+  background: rgba(128, 107, 136, 0.16);
 }
 
 .admin-feedback-list-title,
@@ -4843,7 +4846,13 @@ h3 {
   }
 
   .admin-feedback-filters {
+    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-feedback-user-filter,
+  .admin-feedback-status-control {
+    grid-column: 1 / -1;
   }
 
   .admin-feedback-table th,
