@@ -15,6 +15,8 @@ import { DEFAULT_PLANNING_FIELDS, PLANNING_VIEW_OPTIONS, getResponsivePlanningVi
 import { getNextAvailabilityDate, getSecondUpcomingMonday, normalizeAvailabilityTimeValue, readAvailabilityFormMemory, writeAvailabilityFormMemory } from '../planningAvailability'
 import { estimatePlanningServerNowAtReceipt, formatPlanningSyncCadence, getAnchoredPlanningNow, hasConfirmedPlanningReservationStatus, isAnonymousPlanningReservation, isPlanningSessionCurrent, isPlanningSessionPast, resolvePlanningCountdownDisplays, resolvePlanningFocusItem } from '../planningPresentation'
 import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
+import { readPendingInvitation } from '../invitation'
+import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getCurrentAppRoute, navigateTo, openRouteModal, type AppRoute } from '../navigation'
 import { buildSessionRecordingFormData, type SessionRecordingSubmission } from '../sessionRecording'
 import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
@@ -86,6 +88,7 @@ const availabilityNotice = ref<{ type: 'success' | 'error'; message: string } | 
 const credentialActionHintVisible = ref(false)
 const openDayKeys = ref<Set<string>>(new Set())
 const affiliationModalOpen = ref(false)
+const inviteVerificationModalOpen = ref(false)
 const affiliationCode = ref('')
 const addingAffiliation = ref(false)
 const affiliationMessage = ref('')
@@ -451,14 +454,18 @@ const loadInitialData = async () => {
     locations.value = locationsResponse.locations
     planningSyncSchedule.value = { ...locationsResponse.planningSyncSchedule }
     const savedView = settingsResponse.planning.view
-    viewMode.value = getResponsivePlanningView(savedView, window.innerWidth)
+    const routedView = getCurrentAppRoute().url.searchParams.get('view')
+    const requestedView = PLANNING_VIEW_OPTIONS.some(option => option.value === routedView)
+      ? routedView as PlanningViewMode
+      : savedView
+    viewMode.value = getResponsivePlanningView(requestedView, window.innerWidth)
     visibleFields.value = [...settingsResponse.planning.fields]
     dayStartHour.value = settingsResponse.planning.dayStartHour
     reservedOnly.value = settingsResponse.planning.reservedOnly
     hidePast.value = settingsResponse.planning.hidePast
 
     if (viewMode.value !== savedView) {
-      await changeView(viewMode.value)
+      await changeView(viewMode.value, false)
     }
 
     const rememberedId = readRememberedLocationId()
@@ -479,15 +486,27 @@ const loadInitialData = async () => {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les établissements')
   } finally {
     loadingInitial.value = false
+    await handlePlanningRouteChanged()
   }
 }
 
 // Open the escape-code dialog without exposing the administrator catalog to a normal account.
-const openAffiliationModal = () => {
-  affiliationCode.value = ''
+const openAffiliationModal = (updateRoute = true) => {
+  affiliationCode.value = readPendingInvitation() || ''
   affiliationMessage.value = ''
   error.value = ''
   affiliationModalOpen.value = true
+  if (updateRoute) openRouteModal('add-affiliation')
+}
+
+const closeAffiliationModal = () => {
+  affiliationModalOpen.value = false
+  closeRouteModal()
+}
+
+const closeInviteVerificationModal = () => {
+  inviteVerificationModalOpen.value = false
+  closeRouteModal()
 }
 
 // Unlock one additional escape using its administrator-generated registration code.
@@ -510,6 +529,12 @@ const addAffiliation = async () => {
     if (location) {
       affiliationModalOpen.value = false
       await selectLocation(location)
+      inviteVerificationModalOpen.value = !location.verifiedAt
+      if (inviteVerificationModalOpen.value) {
+        openRouteModal('verify-affiliation', { locationId: location.id })
+      } else {
+        closeRouteModal()
+      }
     }
 
     window.dispatchEvent(new CustomEvent('4gms-locations-changed', { detail: { locationId: response.locationId } }))
@@ -537,6 +562,10 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   rememberSelectedLocation(location.id)
 
   if (broadcast) {
+    const locationUrl = new URL(window.location.href)
+    locationUrl.pathname = '/planning'
+    locationUrl.searchParams.set('locationId', String(location.id))
+    navigateTo(locationUrl, { replace: true })
     window.dispatchEvent(new CustomEvent('4gms-location-selected', { detail: { locationId: location.id } }))
   }
 
@@ -605,6 +634,8 @@ const verifyAffiliation = async () => {
     credentialUsername.value = ''
     credentialPassword.value = ''
     changingIdentity.value = false
+    inviteVerificationModalOpen.value = false
+    if (getCurrentAppRoute().modal === 'verify-affiliation') closeRouteModal()
     window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
       detail: {
         locationId: location.id,
@@ -791,10 +822,17 @@ const broadcastPlanningPreferences = () => {
 }
 
 // Persist a quick view change while preserving all other planning preferences.
-const changeView = async (mode: PlanningViewMode) => {
+const changeView = async (mode: PlanningViewMode, updateRoute = true) => {
   const responsiveMode = getResponsivePlanningView(mode, window.innerWidth)
   viewMode.value = responsiveMode
   broadcastPlanningPreferences()
+
+  if (updateRoute && getCurrentAppRoute().appTab === 'planning') {
+    const viewUrl = new URL(window.location.href)
+    viewUrl.pathname = '/planning'
+    viewUrl.searchParams.set('view', responsiveMode)
+    navigateTo(viewUrl, { replace: true })
+  }
 
   try {
     await apiRequest('/api/settings/planning', {
@@ -1196,7 +1234,7 @@ const closeAvailabilityPickersOnOutsidePointerDown = (event: PointerEvent) => {
 }
 
 // Open the availability editor on the Monday after next and load it immediately.
-const openAvailability = async () => {
+const openAvailability = async (updateRoute = true) => {
   if (!selectedLocation.value?.hasStoredCredentials) {
     credentialActionHintVisible.value = true
     return
@@ -1206,7 +1244,13 @@ const openAvailability = async () => {
   clearAvailabilityNotice()
   availabilityDate.value = getSecondUpcomingMonday()
   availabilityModalOpen.value = true
+  if (updateRoute) openRouteModal('availability', { locationId: selectedLocationId.value })
   await loadAvailability()
+}
+
+const closeAvailability = () => {
+  availabilityModalOpen.value = false
+  closeRouteModal()
 }
 
 // Reload availability immediately after the native date picker changes.
@@ -1320,10 +1364,18 @@ const showRecordingNotice = async (type: 'success' | 'error' | 'warning', messag
 }
 
 // Open the recording queue and refresh its local Stats rows first.
-const openUnrecordedGames = async () => {
+const openUnrecordedGames = async (updateRoute = true) => {
   bookingAccessMessage.value = ''
   unrecordedGamesModalOpen.value = true
+  if (updateRoute) openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
   await loadUnrecordedGames(selectedLocationId.value, true)
+}
+
+const closeUnrecordedGames = () => {
+  if (recordingSubmitting.value) return
+  unrecordedGamesModalOpen.value = false
+  selectedRecordingItem.value = null
+  closeRouteModal()
 }
 
 // Open the session form only when the effective user stored personal 4escape credentials.
@@ -1333,11 +1385,19 @@ const openSessionRecording = (item: PlanningItem) => {
     return
   }
 
+  unrecordedGamesModalOpen.value = true
   selectedRecordingItem.value = item
+  openRouteModal('record-session', { locationId: selectedLocationId.value, bookingId: item.bookingId || item.cacheKey })
 }
 
 const closeSessionRecording = () => {
-  if (!recordingSubmitting.value) selectedRecordingItem.value = null
+  if (recordingSubmitting.value) return
+  selectedRecordingItem.value = null
+  if (unrecordedGamesModalOpen.value) {
+    openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
+  } else {
+    closeRouteModal()
+  }
 }
 
 // Send one backend multipart request; the backend performs every 4escape step with the client's own account.
@@ -1366,7 +1426,12 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
     )
     await loadUnrecordedGames(location.id)
 
-    if (unrecordedGames.value.length === 0) unrecordedGamesModalOpen.value = false
+    if (unrecordedGames.value.length === 0) {
+      unrecordedGamesModalOpen.value = false
+      closeRouteModal()
+    } else {
+      openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
+    }
   } catch (caughtError) {
     const sessionRecorded = caughtError instanceof ApiError && caughtError.data.sessionRecorded === true
 
@@ -1384,7 +1449,12 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
 
     if (sessionRecorded) {
       await loadUnrecordedGames(location.id)
-      if (unrecordedGames.value.length === 0) unrecordedGamesModalOpen.value = false
+      if (unrecordedGames.value.length === 0) {
+        unrecordedGamesModalOpen.value = false
+        closeRouteModal()
+      } else {
+        openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
+      }
     }
   } finally {
     recordingSubmitting.value = false
@@ -1754,6 +1824,7 @@ const handleUserContextChanged = async () => {
   recordingNotice.value = null
   openDayKeys.value = new Set()
   affiliationModalOpen.value = false
+  inviteVerificationModalOpen.value = false
   unrecordedGamesModalOpen.value = false
   selectedRecordingItem.value = null
   availabilityModalOpen.value = false
@@ -1780,6 +1851,103 @@ const handleRealtimeUpdate = (event: Event) => {
   }
 }
 
+// Restore every Planning workflow from its canonical modal route, including direct invitation links.
+const handlePlanningRouteChanged = async (event?: Event) => {
+  const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+
+  if (route.appTab !== 'planning' || loadingInitial.value) {
+    if (route.appTab !== 'planning') {
+      affiliationModalOpen.value = false
+      inviteVerificationModalOpen.value = false
+      availabilityModalOpen.value = false
+      unrecordedGamesModalOpen.value = false
+      selectedRecordingItem.value = null
+    }
+    return
+  }
+
+  const routedView = route.url.searchParams.get('view')
+  if (PLANNING_VIEW_OPTIONS.some(option => option.value === routedView)) {
+    const responsiveView = getResponsivePlanningView(routedView as PlanningViewMode, window.innerWidth)
+    if (viewMode.value !== responsiveView) await changeView(responsiveView, false)
+  }
+
+  if (route.modal === 'add-affiliation') {
+    inviteVerificationModalOpen.value = false
+    availabilityModalOpen.value = false
+    unrecordedGamesModalOpen.value = false
+    selectedRecordingItem.value = null
+    if (!affiliationModalOpen.value) openAffiliationModal(false)
+    return
+  }
+
+  affiliationModalOpen.value = false
+  const routeLocationId = Number.parseInt(route.url.searchParams.get('locationId') || '', 10)
+  if (Number.isInteger(routeLocationId) && selectedLocationId.value !== routeLocationId) {
+    let target = locations.value.find(location => location.id === routeLocationId)
+    if (!target) {
+      await handleLocationsChanged()
+      target = locations.value.find(location => location.id === routeLocationId)
+    }
+    if (target) await selectLocation(target, false)
+  }
+
+  if (route.modal === 'verify-affiliation') {
+    availabilityModalOpen.value = false
+    unrecordedGamesModalOpen.value = false
+    selectedRecordingItem.value = null
+    inviteVerificationModalOpen.value = Boolean(selectedLocation.value && !selectedLocation.value.verifiedAt)
+    if (!inviteVerificationModalOpen.value) closeRouteModal()
+    return
+  }
+
+  inviteVerificationModalOpen.value = false
+
+  if (route.modal === 'availability') {
+    unrecordedGamesModalOpen.value = false
+    selectedRecordingItem.value = null
+    if (!selectedLocation.value?.hasStoredCredentials) {
+      showCredentialActionHint()
+      closeRouteModal()
+      return
+    }
+    if (!availabilityModalOpen.value && !availabilityLoading.value) await openAvailability(false)
+    return
+  }
+
+  availabilityModalOpen.value = false
+
+  if (route.modal === 'unrecorded-sessions' || route.modal === 'record-session') {
+    if (!selectedLocation.value?.verifiedAt || !selectedLocation.value.selectedGmId) {
+      closeRouteModal()
+      return
+    }
+
+    unrecordedGamesModalOpen.value = true
+    if (!unrecordedGamesLoading.value) await loadUnrecordedGames(selectedLocationId.value, true)
+
+    if (route.modal === 'record-session') {
+      const bookingId = route.url.searchParams.get('bookingId') || ''
+      const item = unrecordedGames.value.find(candidate => candidate.bookingId === bookingId || candidate.cacheKey === bookingId)
+      if (!item || !selectedLocation.value.hasStoredCredentials) {
+        if (!selectedLocation.value.hasStoredCredentials) {
+          await showRecordingNotice('warning', 'Enregistre d’abord tes identifiants personnels 4escape pour enregistrer cette session.')
+        }
+        selectedRecordingItem.value = null
+        openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
+        return
+      }
+      selectedRecordingItem.value = item
+    } else {
+      selectedRecordingItem.value = null
+    }
+    return
+  }
+
+  unrecordedGamesModalOpen.value = false
+  selectedRecordingItem.value = null
+}
+
 let cacheRefreshTimer: number | null = null
 let planningClockTimer: number | null = null
 
@@ -1796,6 +1964,7 @@ onMounted(async () => {
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.addEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.addEventListener(APP_ROUTE_CHANGED_EVENT, handlePlanningRouteChanged)
 })
 
 onUnmounted(() => {
@@ -1818,6 +1987,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handlePlanningRouteChanged)
 })
 </script>
 
@@ -1849,7 +2019,7 @@ onUnmounted(() => {
           class="location-tile location-add-tile"
           type="button"
           title="Ajouter un escape avec un code"
-          @click="openAffiliationModal"
+          @click="openAffiliationModal()"
         >
           <Plus :size="30" />
           <strong>Ajouter un escape</strong>
@@ -2039,7 +2209,7 @@ onUnmounted(() => {
             <button
               type="button"
               class="planning-action-button unrecorded-games-action"
-              @click="openUnrecordedGames"
+              @click="openUnrecordedGames()"
             >
               A enregistrer
               <span v-if="unrecordedGames.length" class="admin-tab-count planning-record-count" :aria-label="`${unrecordedGames.length} parties à enregistrer`">{{ unrecordedGames.length }}</span>
@@ -2281,14 +2451,14 @@ onUnmounted(() => {
       </section>
     </template>
 
-    <div v-if="unrecordedGamesModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="unrecorded-games-modal-title" @click.self="unrecordedGamesModalOpen = false">
+    <div v-if="unrecordedGamesModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="unrecorded-games-modal-title" @click.self="closeUnrecordedGames">
       <article class="modal-card unrecorded-games-modal">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">{{ selectedLocation?.label }}</p>
             <h2 id="unrecorded-games-modal-title">Parties à enregistrer</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Fermer" @click="unrecordedGamesModalOpen = false"><X :size="20" /></button>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeUnrecordedGames"><X :size="20" /></button>
         </div>
 
         <p class="muted">Parties des deux dernières semaines que 4escape indique comme non enregistrées.</p>
@@ -2451,14 +2621,14 @@ onUnmounted(() => {
       @submit="submitSessionRecording"
     />
 
-    <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="availabilityModalOpen = false">
+    <div v-if="availabilityModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="availability-modal-title" @click.self="closeAvailability">
       <article class="modal-card availability-modal-card">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">{{ selectedLocation?.label }}</p>
             <h2 id="availability-modal-title">Disponibilités · {{ availabilityResponse?.gmName || selectedGmName }}</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Fermer" @click="availabilityModalOpen = false"><X :size="20" /></button>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeAvailability"><X :size="20" /></button>
         </div>
 
         <AppAlert
@@ -2588,14 +2758,51 @@ onUnmounted(() => {
       </article>
     </div>
 
-    <div v-if="affiliationModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="affiliation-modal-title" @click.self="affiliationModalOpen = false">
+    <div v-if="inviteVerificationModalOpen && selectedLocation && !selectedLocation.verifiedAt" class="modal-overlay invite-verification-overlay" role="dialog" aria-modal="true" aria-labelledby="invite-verification-modal-title" @click.self="closeInviteVerificationModal">
+      <article class="modal-card affiliation-verification-modal">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">Invitation acceptée · {{ selectedLocation.label }}</p>
+            <h2 id="invite-verification-modal-title">Vérifie ton compte 4escape</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeInviteVerificationModal"><X :size="20" /></button>
+        </div>
+        <p class="muted">L’escape est ajouté. Renseigne maintenant tes identifiants personnels 4escape pour confirmer ton affiliation.</p>
+        <form class="affiliation-form" @submit.prevent="verifyAffiliation">
+          <label class="field">
+            <span>Identifiant 4escape</span>
+            <input v-model="credentialUsername" type="text" autocomplete="username" required>
+          </label>
+          <PasswordField
+            id="invitation-4escape-password"
+            v-model="credentialPassword"
+            label="Mot de passe 4escape"
+            autocomplete="current-password"
+            required
+          />
+          <label class="save-credentials-choice">
+            <input v-model="savePersonalCredentials" type="checkbox">
+            <span>
+              <strong>Sauvegarder mes identifiants</strong>
+              <small>Ils seront chiffrés et utilisés uniquement pour les actions 4escape que tu déclenches.</small>
+            </span>
+          </label>
+          <AppAlert v-if="error" type="error" :message="error" />
+          <button class="button button-primary" type="submit" :disabled="verifyingAffiliation">
+            {{ verifyingAffiliation ? 'Vérification…' : 'Vérifier mon affiliation' }}
+          </button>
+        </form>
+      </article>
+    </div>
+
+    <div v-if="affiliationModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="affiliation-modal-title" @click.self="closeAffiliationModal">
       <article class="modal-card affiliation-code-modal">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">Nouvel escape</p>
             <h2 id="affiliation-modal-title">Ajouter avec un code</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Fermer" @click="affiliationModalOpen = false"><X :size="20" /></button>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeAffiliationModal"><X :size="20" /></button>
         </div>
         <p class="muted">Entre le code fourni pour cet escape. Il apparaîtra ensuite dans ta liste et tu devras vérifier ton affiliation avec tes identifiants 4escape.</p>
         <form class="stack" @submit.prevent="addAffiliation">

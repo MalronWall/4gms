@@ -90,6 +90,7 @@ const escapeHtmlAttribute = (value: string) => value
 
 // Keep launcher return navigation on one known 4GMs tab and prevent open redirects.
 const parseLauncherReturnTab = (value: unknown): 'planning' | 'stats' => value === 'stats' ? 'stats' : 'planning'
+const getLauncherReturnPath = (value: unknown, locationId: number) => `/${parseLauncherReturnTab(value)}?locationId=${encodeURIComponent(String(locationId))}`
 
 // Return the current wall-clock timestamp in the configured 4escape timezone.
 const getLocalTimestamp = (now: Date, timezone: string) => {
@@ -506,7 +507,7 @@ export const registerPlanningRoutes = (
         password: credentials.password,
         premiseId: loginPremiseId,
         date: getFourEscapePlanningDate(planningItem.start),
-        appReturnPath: `/?tab=${parseLauncherReturnTab(request.query.returnTab)}&locationId=${locationId}`
+        appReturnPath: getLauncherReturnPath(request.query.returnTab, locationId)
       })
 
       return reply
@@ -598,7 +599,7 @@ export const registerPlanningRoutes = (
         password: credentials.password,
         premiseId: loginPremiseId,
         date: getFourEscapePlanningDate(bookingItem.start),
-        appReturnPath: `/?tab=${parseLauncherReturnTab(request.query.returnTab)}&locationId=${locationId}`
+        appReturnPath: getLauncherReturnPath(request.query.returnTab, locationId)
       })
 
       return reply

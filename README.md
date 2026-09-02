@@ -114,6 +114,7 @@ GET    /api/admin/users
 PUT    /api/admin/users/:id
 DELETE /api/admin/users/:id
 GET    /api/admin/notifications/history
+POST   /api/admin/notifications/custom
 
 PUT    /api/admin/locations/:id/registration-code
 PUT    /api/admin/settings/planning-sync
@@ -123,6 +124,7 @@ PUT    /api/admin/settings/notifications
 POST   /api/feedback
 GET    /api/admin/feedback
 GET    /api/admin/feedback/count
+GET    /api/admin/feedback/:id
 PUT    /api/admin/feedback/:id
 DELETE /api/admin/feedback/:id
 
@@ -217,11 +219,17 @@ Le code possède exactement 8 caractères alphanumériques, affichés sous la fo
 AB12-CD34
 ```
 
-Le tiret n'a pas besoin d'être saisi.
+Le tiret n'a pas besoin d'être saisi. Sous le code, l’administrateur dispose aussi des boutons `Copier` et `Partager` pour le lien public `https://4gms.mwserver.fr/invite/AB12-CD34`. Le partage utilise la feuille native du téléphone afin de proposer les applications réellement installées (SMS, WhatsApp, Discord, etc.).
+
+Sur mobile ou tablette, ce lien propose en priorité d’installer la PWA. Le code est conservé dans le stockage local avant l’installation : une ouverture ultérieure depuis l’icône installée restaure l’invitation sans nouvelle saisie. Après inscription, ou immédiatement si un compte est déjà connecté, l’escape est ajouté puis la modale de vérification demande les identifiants personnels 4escape.
 
 ## Navigation
 
 Après chaque connexion, l'onglet ouvert par défaut est toujours `Plannings`, administrateur ou non.
+
+Chaque page, sous-onglet et modale possède une URL canonique pilotée par l’API History du navigateur. Les principales routes sont `/planning`, `/stats`, `/settings/:tab`, `/feedback` et `/admin/:tab`; l’initialisation et l’authentification utilisent `/setup`, `/login`, `/register` et `/invite/:code`. Les modales conservent leur contexte dans `?modal=...` afin que rechargement, lien direct et boutons précédent/suivant restaurent le même écran. Les anciens liens `/?tab=...` restent lus puis sont remplacés par leur route canonique.
+
+Toute nouvelle page, vue, tab ou modale ajoutée au projet doit être routée dans le même changement : aucun nouvel écran ne doit dépendre uniquement d’un `ref` Vue impossible à restaurer depuis l’URL.
 
 Sur desktop, les onglets sont affichés en haut.
 
@@ -568,6 +576,8 @@ Dans `Admin > Établissements`, le formulaire d’ajout/modification et chaque �
 - modifier ses identités GM par établissement
 - supprimer le compte
 
+Un panneau `Notification personnalisée`, placé avant la liste des comptes, permet de choisir n’importe quel utilisateur puis d’envoyer un titre et un contenu à tous ses appareils Push enregistrés. Le résultat distingue une remise complète, partielle ou impossible et l’action alimente l’historique `Envoyée`/`Reçue` avec l’administrateur comme expéditeur.
+
 La recherche continue de prendre en compte l’email, le rôle, les affiliations, les identités GM, les appareils et les préférences de notifications même lorsque ces informations ne sont pas toutes affichées directement dans le tableau.
 
 La ligne `Voir en tant que` propose `-- Choisir --`, puis `Nouveau`, puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
@@ -609,7 +619,7 @@ Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de
 
 Les utilisateurs non administrateurs disposent d’un onglet `Retours` pour transmettre un bug, une demande de fonctionnalité ou un conseil. Un titre de 160 caractères maximum peut être renseigné mais reste facultatif. Chaque message est stocké avec l’utilisateur, sa date et son heure.
 
-`Admin > Retours` affiche le titre facultatif au-dessus de la date/heure et de l’expéditeur. La liste est paginée côté serveur, filtrable par utilisateur et statut, et triable par date croissante ou décroissante. Le compteur de l’onglet correspond à tous les retours non marqués `Traité`, indépendamment de la page et des filtres, et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
+`Admin > Retours` affiche le titre facultatif au-dessus de la date/heure et de l’expéditeur. La liste est paginée côté serveur, filtrable par utilisateur et par plusieurs statuts simultanés, et triable par date croissante ou décroissante. `Backlog` et `En cours` sont cochés par défaut. Le compteur de l’onglet correspond à tous les retours non marqués `Traité`, indépendamment de la page et des filtres, et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 
@@ -739,7 +749,7 @@ Le numéro de version n'est plus recopié manuellement dans le backend, le front
 
 Le clic sur le logo affiche la version issue de `package.json` ainsi que la date du build injectée par Vite. Il n'existe plus de fichier, de validation ni de modale de patch notes.
 
-La disponibilité d’un nouveau Service Worker est vérifiée au chargement, chaque minute lorsque l’application est visible et en ligne, au retour au premier plan/réseau, ainsi qu’à chaque changement d’onglet de la navigation SPA. L’état reste mémorisé si le worker finit son installation avant que l’interface soit prête, et `/sw.js` est toujours servi sans cache intermédiaire afin que la modale apparaisse sans nécessiter un rechargement préalable.
+La disponibilité d’un nouveau Service Worker est vérifiée au chargement, chaque minute lorsque l’application est visible et en ligne, au retour au premier plan/réseau, ainsi qu’à chaque navigation SPA (page, tab ou modale). L’état reste mémorisé si le worker finit son installation avant que l’interface soit prête, et `/sw.js` est toujours servi sans cache intermédiaire afin que la modale apparaisse sans nécessiter un rechargement préalable.
 
 La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement.
 

@@ -4,6 +4,16 @@ import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
+import {
+  APP_ROUTE_CHANGED_EVENT,
+  closeRouteModal,
+  getCurrentAppRoute,
+  getSettingsTabPath,
+  navigateTo,
+  openRouteModal,
+  type AppRoute,
+  type SettingsTab
+} from '../navigation'
 import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
 import { isPwaInstalled } from '../pwa'
@@ -19,15 +29,13 @@ import type {
 
 const props = defineProps<{ isAdmin: boolean }>()
 
-type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences'
-
 interface CredentialDraft {
   username: string
   password: string
   saveCredentials: boolean
 }
 
-const activeTab = ref<SettingsTab>('locations')
+const activeTab = ref<SettingsTab>(getCurrentAppRoute().settingsTab)
 const loading = ref(true)
 const savingPlanning = ref(false)
 const planningSaveSequence = ref(0)
@@ -365,9 +373,10 @@ const verifyAndSavePersonalAccess = async (location: SettingsLocation) => {
 }
 
 // Open device-aware instructions and select the detected device family by default.
-const openNotificationGuide = async () => {
+const openNotificationGuide = async (updateRoute = true) => {
   notificationGuideOpen.value = true
   notificationGuideLoading.value = true
+  if (updateRoute) openRouteModal('notification-guide')
 
   try {
     const guide = await getNotificationDeliveryGuide()
@@ -376,6 +385,17 @@ const openNotificationGuide = async () => {
   } finally {
     notificationGuideLoading.value = false
   }
+}
+
+const closeNotificationGuide = () => {
+  notificationGuideOpen.value = false
+  closeRouteModal()
+}
+
+// Navigate settings tabs through canonical paths instead of local-only state.
+const selectSettingsTab = (tab: SettingsTab) => {
+  activeTab.value = tab
+  navigateTo(getSettingsTabPath(tab))
 }
 
 // Let administrators preview the instructions displayed for another supported device family.
@@ -621,12 +641,30 @@ const handleUserContextChanged = () => {
   void loadSettings(false)
 }
 
+// Restore the selected settings tab and its modal on direct links or browser history changes.
+const handleSettingsRouteChanged = (event?: Event) => {
+  const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+  if (route.appTab !== 'settings') {
+    notificationGuideOpen.value = false
+    return
+  }
+
+  activeTab.value = route.settingsTab
+  if (route.modal === 'notification-guide') {
+    if (!notificationGuideOpen.value && !notificationGuideLoading.value) void openNotificationGuide(false)
+  } else {
+    notificationGuideOpen.value = false
+  }
+}
+
 onMounted(() => {
   window.addEventListener('resize', handlePlanningViewportResize)
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.addEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
+  window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleSettingsRouteChanged)
+  handleSettingsRouteChanged()
   void loadSettings(false)
 })
 
@@ -636,6 +674,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.removeEventListener('4gms-planning-preferences-changed', handlePlanningPreferencesChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
+  window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleSettingsRouteChanged)
 })
 </script>
 
@@ -652,10 +691,10 @@ onUnmounted(() => {
     <AppAlert v-if="message" type="success" :message="message" />
 
     <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
-      <button type="button" :class="{ active: activeTab === 'locations' }" @click="activeTab = 'locations'">🏢 Établissements</button>
-      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="activeTab = 'notifications'">🔔 Notifications</button>
-      <button type="button" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">📅 Vue du planning</button>
-      <button type="button" :class="{ active: activeTab === 'preferences' }" @click="activeTab = 'preferences'">🎨 Préférences</button>
+      <button type="button" :class="{ active: activeTab === 'locations' }" @click="selectSettingsTab('locations')">🏢 Établissements</button>
+      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="selectSettingsTab('notifications')">🔔 Notifications</button>
+      <button type="button" :class="{ active: activeTab === 'planning' }" @click="selectSettingsTab('planning')">📅 Vue du planning</button>
+      <button type="button" :class="{ active: activeTab === 'preferences' }" @click="selectSettingsTab('preferences')">🎨 Préférences</button>
     </div>
 
     <div v-if="activeTab === 'notifications'" class="notification-help-row">
@@ -665,7 +704,7 @@ onUnmounted(() => {
         <span v-else>Besoin d’aide pour recevoir correctement les notifications sur cet appareil ?</span>
       </div>
       <div class="notification-help-actions">
-        <button class="button button-secondary button-small" type="button" @click="openNotificationGuide">
+        <button class="button button-secondary button-small" type="button" @click="openNotificationGuide()">
           <Info :size="16" />
           Bien recevoir les notifications
         </button>
@@ -1040,14 +1079,14 @@ onUnmounted(() => {
       </article>
     </template>
 
-    <div v-if="notificationGuideOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="notification-guide-title" @click.self="notificationGuideOpen = false">
+    <div v-if="notificationGuideOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="notification-guide-title" @click.self="closeNotificationGuide">
       <article class="modal-card notification-guide-modal">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">Notifications en arrière-plan</p>
             <h2 id="notification-guide-title">Bien recevoir les notifications</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Fermer" @click="notificationGuideOpen = false"><X :size="20" /></button>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeNotificationGuide"><X :size="20" /></button>
         </div>
 
         <p class="muted">4GMs utilise un service qui peut recevoir une notification même lorsque l’application est fermée. Attention à bien autoriser l'application à tourner en arrière plan sur mobile !</p>
@@ -1071,7 +1110,7 @@ onUnmounted(() => {
         <p class="notification-guide-disable-note">Si tu ne veux plus recevoir de notifications, décoche simplement les catégories concernées dans 4GMs.</p>
         <div class="button-row">
           <button class="button button-secondary" type="button" :disabled="testingPush" @click="testPush">{{ testingPush ? 'Envoi…' : 'Tester les notifications' }}</button>
-          <button class="button button-primary" type="button" @click="notificationGuideOpen = false">Compris</button>
+          <button class="button button-primary" type="button" @click="closeNotificationGuide">Compris</button>
         </div>
       </article>
     </div>

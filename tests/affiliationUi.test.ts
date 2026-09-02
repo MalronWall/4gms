@@ -41,7 +41,7 @@ describe('escape affiliations and alerts UI', () => {
     const stats = read('src/frontend/views/StatsView.vue')
     const styles = read('src/frontend/styles.css')
 
-    expect(stats).toContain("const mode = ref<StatsMode>('days')")
+    expect(stats).toContain("const mode = ref<StatsMode>(initialStatsRoute.url.searchParams.get('view') === 'rooms' ? 'rooms' : 'days')")
     expect(stats.indexOf('Jour par jour')).toBeLessThan(stats.indexOf('Par salle'))
     expect(stats).toContain('stats-money-button-corner')
     expect(styles).toMatch(/\.compact-month-field \{\r?\n  display: flex;/)

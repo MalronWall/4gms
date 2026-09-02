@@ -886,7 +886,7 @@ export const listFeedbackPage = (
   database: AppDatabase,
   filters: {
     userId?: number | null
-    status?: 'all' | FeedbackStatus
+    status?: 'all' | FeedbackStatus | FeedbackStatus[]
     sort?: 'asc' | 'desc'
     page?: number
     pageSize?: number
@@ -905,7 +905,15 @@ export const listFeedbackPage = (
     values.push(userId)
   }
 
-  if (status !== 'all') {
+  if (Array.isArray(status)) {
+    const statuses = [...new Set(status)]
+    if (statuses.length === 0) {
+      clauses.push('1 = 0')
+    } else {
+      clauses.push(`feedback.status IN (${statuses.map(() => '?').join(', ')})`)
+      values.push(...statuses)
+    }
+  } else if (status !== 'all') {
     clauses.push('feedback.status = ?')
     values.push(status)
   }

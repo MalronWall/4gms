@@ -5,9 +5,30 @@ import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from '
 import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
 import AppAlert from './components/AppAlert.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
-import { getDefaultAppTab, type AppTab } from './navigation'
+import {
+  APP_ROUTE_CHANGED_EVENT,
+  canonicalizeLegacyRoute,
+  closeRouteModal,
+  getAdminTabPath,
+  getAppTabPath,
+  getCurrentAppRoute,
+  getDefaultAppTab,
+  getSettingsTabPath,
+  navigateTo,
+  openRouteModal,
+  setSystemRouteDialog,
+  startBrowserNavigation,
+  type AppRoute,
+  type AppTab
+} from './navigation'
+import {
+  clearPendingInvitation,
+  normalizeInvitationCode,
+  persistPendingInvitation,
+  readPendingInvitation
+} from './invitation'
 import { readLastPlanningLocationId } from './planningStorage'
-import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable } from './pwa'
+import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable, setPwaInstallPromptCaptureEnabled } from './pwa'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
 import SetupView from './views/SetupView.vue'
@@ -23,12 +44,21 @@ declare const __APP_VERSION__: string
 declare const __APP_BUILD_TIMESTAMP__: string
 
 type AuthScreen = 'login' | 'register'
+startBrowserNavigation()
+const initialRoute = getCurrentAppRoute()
+const routeInvitationCode = initialRoute.invitationCode
+  ? persistPendingInvitation(initialRoute.invitationCode)
+  : null
+const pendingInvitationCode = ref(routeInvitationCode || readPendingInvitation())
+if (pendingInvitationCode.value) setPwaInstallPromptCaptureEnabled(true)
 const booting = ref(true)
 const needsSetup = ref(false)
 const user = ref<User | null>(null)
-const authScreen = ref<AuthScreen>('login')
+const authScreen = ref<AuthScreen>(initialRoute.authScreen || (pendingInvitationCode.value ? 'register' : 'login'))
 const bootstrapError = ref('')
 const activeTab = ref<AppTab>(getDefaultAppTab())
+const applyingInvitation = ref(false)
+const invitationError = ref('')
 const updateAvailable = ref(false)
 const brandTooltipOpen = ref(false)
 const appVersion = __APP_VERSION__
@@ -60,19 +90,60 @@ const alertOptions = [
   }
 ] as const
 
-// Resolve a notification deep-link tab without ever exposing the administrator view to a regular account.
-const getRequestedAppTab = (authenticatedUser: User): AppTab => {
-  const requested = new URLSearchParams(window.location.search).get('tab')
+// Resolve a route without ever exposing administrator or user-only views to the wrong role.
+const getRequestedAppTab = (authenticatedUser: User, route = getCurrentAppRoute()): AppTab => {
+  if (route.appTab === 'admin') return authenticatedUser.isAdmin ? 'admin' : 'planning'
+  if (route.appTab === 'feedback') return authenticatedUser.isAdmin ? 'planning' : 'feedback'
+  return route.appTab
+}
 
-  if (requested === 'stats' || requested === 'settings' || requested === 'feedback' && !authenticatedUser.isAdmin) {
-    return requested
+// Keep the visible shell synchronized with paths, browser history and legacy notification links.
+const applyAuthenticatedRoute = (authenticatedUser: User) => {
+  const route = getCurrentAppRoute()
+  const requestedTab = getRequestedAppTab(authenticatedUser, route)
+  activeTab.value = requestedTab
+
+  if (route.isLegacy) {
+    canonicalizeLegacyRoute(route)
+    return true
   }
 
-  if (requested === 'admin' && authenticatedUser.isAdmin) {
-    return 'admin'
+  const invalidRoleRoute = requestedTab !== route.appTab
+  const authOnlyRoute = route.authScreen !== null || route.setupScreen || route.url.pathname === '/'
+  const canonicalPath = requestedTab === 'settings'
+    ? getSettingsTabPath(route.settingsTab)
+    : requestedTab === 'admin'
+      ? getAdminTabPath(route.adminTab)
+      : getAppTabPath(requestedTab)
+  const nonCanonicalPath = route.url.pathname !== canonicalPath
+
+  if (invalidRoleRoute || authOnlyRoute || nonCanonicalPath) {
+    const target = new URL(canonicalPath, window.location.origin)
+    if (!invalidRoleRoute && !authOnlyRoute) target.search = route.url.search
+    navigateTo(target, { replace: true })
+    return true
   }
 
-  return 'planning'
+  return false
+}
+
+// Give unauthenticated screens stable routes and restore an invitation kept across PWA installation.
+const applyUnauthenticatedRoute = () => {
+  const route = getCurrentAppRoute()
+  const codeFromRoute = route.invitationCode ? persistPendingInvitation(route.invitationCode) : null
+  if (codeFromRoute) pendingInvitationCode.value = codeFromRoute
+  const pendingCode = pendingInvitationCode.value || readPendingInvitation()
+
+  if (route.invitationCode || pendingCode) {
+    authScreen.value = 'register'
+    if (!route.invitationCode && pendingCode) {
+      navigateTo(`/invite/${encodeURIComponent(pendingCode)}`, { replace: true })
+    }
+    return
+  }
+
+  authScreen.value = route.authScreen || 'login'
+  if (!route.authScreen) navigateTo('/login', { replace: true })
 }
 
 // Choose the first application tab according to the authenticated role.
@@ -101,6 +172,54 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
+// Apply a remembered invitation after login/registration and open the personal 4escape verification route.
+const applyPendingInvitation = async () => {
+  const routeCode = normalizeInvitationCode(getCurrentAppRoute().invitationCode || '')
+  const code = routeCode || pendingInvitationCode.value || readPendingInvitation()
+  if (!code || applyingInvitation.value) return
+
+  applyingInvitation.value = true
+  invitationError.value = ''
+
+  try {
+    let locationId: number | null = null
+
+    try {
+      const response = await apiRequest<{ locationId: number; locationLabel: string }>('/api/settings/affiliations', {
+        method: 'POST',
+        body: JSON.stringify({ registrationCode: code })
+      })
+      locationId = response.locationId
+    } catch (caughtError) {
+      if (
+        caughtError instanceof ApiError
+        && caughtError.status === 409
+        && Number.isInteger(Number(caughtError.data.locationId))
+      ) {
+        locationId = Number(caughtError.data.locationId)
+      } else {
+        throw caughtError
+      }
+    }
+
+    if (!locationId) throw new Error('Invitation valide mais établissement introuvable')
+    clearPendingInvitation()
+    pendingInvitationCode.value = null
+    const target = new URL('/planning', window.location.origin)
+    target.searchParams.set('locationId', String(locationId))
+    target.searchParams.set('modal', 'verify-affiliation')
+    navigateTo(target, { replace: true })
+    activeTab.value = 'planning'
+    window.dispatchEvent(new CustomEvent('4gms-locations-changed', { detail: { locationId } }))
+  } catch (caughtError) {
+    invitationError.value = getApiErrorMessage(caughtError, 'Impossible d’appliquer ce lien d’invitation')
+    navigateTo('/planning?modal=add-affiliation', { replace: true })
+    activeTab.value = 'planning'
+  } finally {
+    applyingInvitation.value = false
+  }
+}
+
 
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
 const setAuthenticatedUser = (authenticatedUser: User) => {
@@ -108,10 +227,12 @@ const setAuthenticatedUser = (authenticatedUser: User) => {
   setApiAdminDebugMode(authenticatedUser.isAdmin || authenticatedUser.isImpersonating === true)
   user.value = authenticatedUser
   needsSetup.value = false
-  activeTab.value = getRequestedAppTab(authenticatedUser)
+  applyAuthenticatedRoute(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
+  void applyPendingInvitation()
   startRealtimeUpdates()
+  window.queueMicrotask(() => navigateTo(window.location.href, { replace: true }))
 }
 
 // Determine whether initial setup is required and restore an existing session.
@@ -123,7 +244,9 @@ const bootstrap = async () => {
     const setup = await apiRequest<{ needsSetup: boolean }>('/api/setup/status')
     needsSetup.value = setup.needsSetup
 
-    if (!setup.needsSetup) {
+    if (setup.needsSetup) {
+      navigateTo('/setup', { replace: true })
+    } else {
       try {
         const response = await apiRequest<{ user: User }>('/api/auth/me')
         setAuthenticatedUser(response.user)
@@ -138,6 +261,7 @@ const bootstrap = async () => {
     console.error('Application bootstrap failed', error)
   } finally {
     booting.value = false
+    if (!needsSetup.value && !user.value) applyUnauthenticatedRoute()
   }
 }
 
@@ -146,7 +270,7 @@ const refreshAuthenticatedUser = async () => {
   const response = await apiRequest<{ user: User }>('/api/auth/me')
   setApiAdminDebugMode(response.user.isAdmin || response.user.isImpersonating === true)
   user.value = response.user
-  activeTab.value = getRequestedAppTab(response.user)
+  applyAuthenticatedRoute(response.user)
   alertModalOpen.value = false
   alertLocations.value = []
   alertRooms.value = []
@@ -181,7 +305,22 @@ const logout = async () => {
     adminFeedbackCount.value = 0
     authScreen.value = 'login'
     activeTab.value = getDefaultAppTab()
+    navigateTo('/login', { replace: true })
   }
+}
+
+// Switch authentication screens without leaving stale application paths in browser history.
+const selectAuthScreen = (screen: AuthScreen) => {
+  authScreen.value = screen
+  navigateTo(screen === 'register' && pendingInvitationCode.value
+    ? `/invite/${encodeURIComponent(pendingInvitationCode.value)}`
+    : `/${screen}`)
+}
+
+// Change primary views through canonical paths so reload, sharing and browser navigation are deterministic.
+const selectAppTab = (tab: AppTab) => {
+  activeTab.value = tab
+  navigateTo(getAppTabPath(tab))
 }
 
 // Load the rooms of one escape and preselect the sender's currently active room when the planning confirms it.
@@ -210,7 +349,7 @@ const loadAlertContext = async (locationId: number | null) => {
 }
 
 // Open the GM alert dialog using only escapes visible to the authenticated account.
-const openAlerts = async () => {
+const openAlerts = async (updateRoute = true) => {
   alertError.value = ''
   alertMessage.value = ''
 
@@ -228,10 +367,18 @@ const openAlerts = async () => {
     alertLocationId.value = remembered?.id ?? response.locations[0]?.id ?? null
     await loadAlertContext(alertLocationId.value)
     alertModalOpen.value = true
+    if (updateRoute) openRouteModal('alerts')
   } catch (caughtError) {
     alertError.value = getApiErrorMessage(caughtError, 'Impossible de charger les escapes disponibles')
     alertModalOpen.value = true
+    if (updateRoute) openRouteModal('alerts')
   }
+}
+
+// Close the operational alert dialog and its address together.
+const closeAlerts = () => {
+  alertModalOpen.value = false
+  closeRouteModal()
 }
 
 // Send one operational GM alert; the backend resolves and deduplicates eligible recipients.
@@ -260,11 +407,13 @@ const sendAlert = async (type: string) => {
 // Surface an explicit update prompt when a new service worker is ready.
 const showUpdatePrompt = () => {
   updateAvailable.value = true
+  setSystemRouteDialog('pwa-update')
 }
 
 // Apply the ready update whenever the update dialog is dismissed, including outside-click and close-button paths.
 const requestPwaUpdate = () => {
   updateAvailable.value = false
+  setSystemRouteDialog(null)
   applyPwaUpdate()
 }
 
@@ -303,6 +452,35 @@ const handleRealtimeFeedback = (event: Event) => {
   }
 }
 
+// Restore views and routed dialogs on direct links as well as browser back/forward actions.
+const handleBrowserRouteChanged = (event?: Event) => {
+  const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+  const invitationCode = route.invitationCode ? persistPendingInvitation(route.invitationCode) : null
+  if (invitationCode) pendingInvitationCode.value = invitationCode
+
+  void checkForPwaUpdate()
+
+  if (user.value) {
+    const redirected = applyAuthenticatedRoute(user.value)
+    if (invitationCode) void applyPendingInvitation()
+    if (redirected) return
+  } else if (!booting.value && !needsSetup.value) {
+    applyUnauthenticatedRoute()
+  }
+
+  if (user.value && route.modal === 'alerts') {
+    if (!alertModalOpen.value && !loadingAlertContext.value) void openAlerts(false)
+  } else if (alertModalOpen.value) {
+    alertModalOpen.value = false
+  }
+
+  if (updateAvailable.value && route.systemDialog !== 'pwa-update') {
+    requestPwaUpdate()
+  } else if (!updateAvailable.value && route.systemDialog === 'pwa-update') {
+    setSystemRouteDialog(null)
+  }
+}
+
 watch(alertLocationId, (locationId, previousLocationId) => {
   if (alertModalOpen.value && locationId !== previousLocationId) {
     void loadAlertContext(locationId)
@@ -321,6 +499,7 @@ onMounted(() => {
   window.addEventListener('4gms-theme-changed', handleThemeChanged)
   window.addEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.addEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleBrowserRouteChanged)
   void bootstrap()
 })
 
@@ -331,6 +510,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-theme-changed', handleThemeChanged)
   window.removeEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleBrowserRouteChanged)
 })
 </script>
 
@@ -344,6 +524,12 @@ onUnmounted(() => {
         aria-label="Fermer l’alerte de communication"
         @click="dismissServiceCommunicationAlert"
       >
+        <X :size="22" aria-hidden="true" />
+      </button>
+    </div>
+    <div v-if="invitationError" class="alert alert-error service-communication-alert" role="alert">
+      <span class="service-communication-alert-message">{{ invitationError }}</span>
+      <button class="alert-close" type="button" aria-label="Fermer l’alerte d’invitation" @click="invitationError = ''">
         <X :size="22" aria-hidden="true" />
       </button>
     </div>
@@ -362,12 +548,14 @@ onUnmounted(() => {
       v-if="authScreen === 'login'"
       :initial-error="bootstrapError"
       @logged-in="setAuthenticatedUser"
-      @register="authScreen = 'register'"
+      @register="selectAuthScreen('register')"
     />
     <RegisterView
       v-else
+      :initial-registration-code="pendingInvitationCode || ''"
+      :invitation="Boolean(pendingInvitationCode)"
       @registered="setAuthenticatedUser"
-      @login="authScreen = 'login'"
+      @login="selectAuthScreen('login')"
     />
   </template>
 
@@ -396,7 +584,7 @@ onUnmounted(() => {
             class="nav-item"
             :class="{ 'nav-item-active': activeTab === 'planning' }"
             type="button"
-            @click="activeTab = 'planning'"
+            @click="selectAppTab('planning')"
           >
             <CalendarDays class="nav-icon-svg" :size="18" />
             <span>Plannings</span>
@@ -405,7 +593,7 @@ onUnmounted(() => {
             class="nav-item"
             :class="{ 'nav-item-active': activeTab === 'stats' }"
             type="button"
-            @click="activeTab = 'stats'"
+            @click="selectAppTab('stats')"
           >
             <BarChart3 class="nav-icon-svg" :size="18" />
             <span>Stats</span>
@@ -414,7 +602,7 @@ onUnmounted(() => {
             class="nav-item"
             :class="{ 'nav-item-active': activeTab === 'settings' }"
             type="button"
-            @click="activeTab = 'settings'"
+            @click="selectAppTab('settings')"
           >
             <SettingsIcon class="nav-icon-svg" :size="18" />
             <span>Paramètres</span>
@@ -424,7 +612,7 @@ onUnmounted(() => {
             class="nav-item"
             :class="{ 'nav-item-active': activeTab === 'feedback' }"
             type="button"
-            @click="activeTab = 'feedback'"
+            @click="selectAppTab('feedback')"
           >
             <Vote class="nav-icon-svg" :size="18" />
             <span>Retours</span>
@@ -434,7 +622,7 @@ onUnmounted(() => {
             class="nav-item nav-admin-item"
             :class="{ 'nav-item-active': activeTab === 'admin' }"
             type="button"
-            @click="activeTab = 'admin'"
+            @click="selectAppTab('admin')"
           >
             <ShieldCheck class="nav-icon-svg" :size="18" />
             <span>Admin</span>
@@ -451,7 +639,7 @@ onUnmounted(() => {
             <LogOut :size="16" />
             {{ user.isImpersonating ? 'Revenir Admin' : 'Déconnexion' }}
           </button>
-          <button class="topbar-alert-button" type="button" @click="openAlerts">
+          <button class="topbar-alert-button" type="button" @click="openAlerts()">
             <TriangleAlert :size="17" />
             <span>Alertes</span>
           </button>
@@ -472,7 +660,7 @@ onUnmounted(() => {
         class="nav-item"
         :class="{ 'nav-item-active': activeTab === 'planning' }"
         type="button"
-        @click="activeTab = 'planning'"
+        @click="selectAppTab('planning')"
       >
         <CalendarDays class="nav-icon-svg" :size="20" />
         <span>Plannings</span>
@@ -481,7 +669,7 @@ onUnmounted(() => {
         class="nav-item"
         :class="{ 'nav-item-active': activeTab === 'stats' }"
         type="button"
-        @click="activeTab = 'stats'"
+        @click="selectAppTab('stats')"
       >
         <BarChart3 class="nav-icon-svg" :size="20" />
         <span>Stats</span>
@@ -490,7 +678,7 @@ onUnmounted(() => {
         class="nav-item"
         :class="{ 'nav-item-active': activeTab === 'settings' }"
         type="button"
-        @click="activeTab = 'settings'"
+        @click="selectAppTab('settings')"
       >
         <SettingsIcon class="nav-icon-svg" :size="20" />
         <span>Paramètres</span>
@@ -500,7 +688,7 @@ onUnmounted(() => {
         class="nav-item"
         :class="{ 'nav-item-active': activeTab === 'feedback' }"
         type="button"
-        @click="activeTab = 'feedback'"
+        @click="selectAppTab('feedback')"
       >
         <Vote class="nav-icon-svg" :size="20" />
         <span>Retours</span>
@@ -510,7 +698,7 @@ onUnmounted(() => {
         class="nav-item nav-admin-item"
         :class="{ 'nav-item-active': activeTab === 'admin' }"
         type="button"
-        @click="activeTab = 'admin'"
+        @click="selectAppTab('admin')"
       >
         <ShieldCheck class="nav-icon-svg" :size="20" />
         <span>Admin</span>
@@ -520,14 +708,14 @@ onUnmounted(() => {
 
   </div>
 
-  <div v-if="alertModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="gm-alert-title" @click.self="alertModalOpen = false">
+  <div v-if="alertModalOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="gm-alert-title" @click.self="closeAlerts">
     <article class="modal-card gm-alert-modal">
       <div class="modal-heading">
         <div>
           <p class="eyebrow">Alerte équipe</p>
           <h2 id="gm-alert-title">Prévenir les autres GMs</h2>
         </div>
-        <button class="icon-button" type="button" aria-label="Fermer" @click="alertModalOpen = false"><X :size="20" /></button>
+        <button class="icon-button" type="button" aria-label="Fermer" @click="closeAlerts"><X :size="20" /></button>
       </div>
 
       <label v-if="alertLocations.length > 1" class="field">

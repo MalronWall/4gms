@@ -56,7 +56,7 @@ export const registerFeedbackRoutes = (
       message: message.length > 180 ? `${message.slice(0, 177)}…` : message
     }, {
       tag: `feedback-${id}`,
-      appUrl: '/?tab=admin&adminTab=feedback'
+      appUrl: '/admin/feedback'
     })
     let notificationsSent = 0
     const historyBatchId = `feedback-${id}`
@@ -79,6 +79,7 @@ export const registerFeedbackRoutes = (
     const query = request.query as {
       userId?: unknown
       status?: unknown
+      statuses?: unknown
       sort?: unknown
       page?: unknown
       pageSize?: unknown
@@ -86,9 +87,12 @@ export const registerFeedbackRoutes = (
     const parsedUserId = typeof query.userId === 'string' ? Number.parseInt(query.userId, 10) : 0
     const parsedPage = typeof query.page === 'string' ? Number.parseInt(query.page, 10) : 1
     const parsedPageSize = typeof query.pageSize === 'string' ? Number.parseInt(query.pageSize, 10) : 10
-    const status = ['pending', 'backlog', 'in_progress', 'resolved'].includes(String(query.status))
-      ? query.status as FeedbackStatus
-      : 'all'
+    const allowedStatuses = new Set<FeedbackStatus>(['pending', 'backlog', 'in_progress', 'resolved'])
+    const status = typeof query.statuses === 'string'
+      ? [...new Set(query.statuses.split(',').filter((value): value is FeedbackStatus => allowedStatuses.has(value as FeedbackStatus)))]
+      : allowedStatuses.has(query.status as FeedbackStatus)
+        ? query.status as FeedbackStatus
+        : 'all'
     const page = listFeedbackPage(database, {
       userId: Number.isInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null,
       status,
@@ -132,6 +136,15 @@ export const registerFeedbackRoutes = (
   app.get('/api/admin/feedback/count', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) return
     return { pendingCount: countOpenFeedback(database) }
+  })
+
+  app.get<{ Params: FeedbackParams }>('/api/admin/feedback/:id', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) return
+    const id = Number.parseInt(request.params.id, 10)
+    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ message: 'Retour invalide' })
+    const feedback = listFeedback(database).find(entry => entry.id === id)
+    if (!feedback) return reply.code(404).send({ message: 'Retour introuvable' })
+    return { feedback }
   })
 
   app.put<{ Params: FeedbackParams }>('/api/admin/feedback/:id', async (request, reply) => {

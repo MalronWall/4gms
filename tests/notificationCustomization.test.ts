@@ -181,12 +181,12 @@ describe('administrator notification customization', () => {
         delai: '02:00'
       }, {
         tag: 'reminder-preview',
-        bookingUrl: '/?tab=planning&focus=session-test'
+        bookingUrl: '/planning?focus=session-test'
       })
 
       expect(reminder.clickHandler).toEqual(expect.objectContaining({
         behavior: 'navigate',
-        url: '/?tab=planning&focus=session-test'
+        url: '/planning?focus=session-test'
       }))
       expect(reminder.actions).toEqual([
         expect.objectContaining({ action: 'booking:sessionReminder:0', behavior: 'navigate' })

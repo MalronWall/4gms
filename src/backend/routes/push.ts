@@ -272,8 +272,8 @@ export const registerPushRoutes = (
         NOTIFICATION_TEMPLATE_TEST_VARIABLES[kind],
         {
           tag: `4gms-template-test-${kind}-${now}`,
-          appUrl: '/?tab=settings',
-          bookingUrl: '/?tab=planning',
+          appUrl: '/settings/notifications',
+          bookingUrl: '/planning',
           previewActions: true
         },
         template

@@ -174,10 +174,6 @@ export const registerSettingsRoutes = (
       return reply.code(403).send({ message: 'Le mode « Nouveau » est un aperçu et ne modifie pas ton compte administrateur' })
     }
 
-    if (user.isAdmin) {
-      return reply.code(400).send({ message: 'Un administrateur a déjà accès à tous les établissements' })
-    }
-
     try {
       const body = request.body as { registrationCode?: unknown }
       const registrationCode = validateRegistrationCode(body.registrationCode)
@@ -191,6 +187,15 @@ export const registerSettingsRoutes = (
 
       if (!location) {
         return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (user.isAdmin) {
+        return {
+          success: true,
+          locationId,
+          locationLabel: location.label,
+          alreadyAffiliated: true
+        }
       }
 
       if (hasUserLocationAffiliation(database, user.id, locationId)) {

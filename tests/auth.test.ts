@@ -68,6 +68,19 @@ describe('local authentication', () => {
       })
       expect(configureFirstCode.statusCode).toBe(200)
 
+      const adminInvitation = await app.inject({
+        method: 'POST',
+        url: '/api/settings/affiliations',
+        headers: { cookie: adminCookie },
+        payload: { registrationCode: 'AB12-CD34' }
+      })
+      expect(adminInvitation.statusCode).toBe(200)
+      expect(adminInvitation.json()).toMatchObject({
+        locationId: firstLocationId,
+        locationLabel: 'The Hostel',
+        alreadyAffiliated: true
+      })
+
       const duplicateEscapeCode = await app.inject({
         method: 'PUT',
         url: `/api/admin/locations/${secondLocationId}/registration-code`,

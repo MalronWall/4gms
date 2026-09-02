@@ -41,7 +41,8 @@ describe('v1.0.3 notification guidance and admin notes', () => {
     const route = read('src/backend/routes/feedback.ts')
     const database = read('src/backend/lib/database.ts')
 
-    expect(admin).toContain('feedbackCreateOpen = true')
+    expect(admin).toContain('const openFeedbackCreate = () =>')
+    expect(admin).toContain('feedbackCreateOpen.value = true')
     expect(admin).toContain("await apiRequest<{ feedback: FeedbackEntry }>('/api/admin/feedback'")
     expect(admin).toContain('Bloc-notes administrateur')
     expect(route).toContain("app.post('/api/admin/feedback'")

@@ -69,6 +69,8 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 - Sur mobile, conserver une navigation adaptée mobile-first.
 - Palette principale sombre, bordeaux/rouge inspirée Netflix avec accents jaunes lorsque cela correspond à l'interface existante.
 - Respecte le thème clair déjà prévu dans le projet.
+- Chaque page, vue, tab et modale possède obligatoirement une route canonique restaurable au rechargement et avec précédent/suivant. Toute future évolution qui ajoute un de ces écrans doit mettre à jour le routeur History API et ses tests dans le même changement ; ne jamais laisser un écran important piloté uniquement par un `ref` Vue.
+- Routes canoniques actuelles : `/setup`, `/planning`, `/stats`, `/settings/:tab`, `/feedback`, `/admin/:tab`, `/login`, `/register` et `/invite/:code`. Les workflows modaux utilisent `?modal=...` avec leurs identifiants de contexte ; conserver la lecture des anciens `/?tab=...` uniquement pour compatibilité.
 
 À chaque modification significative :
 - adapte ou ajoute les tests concernés ;
@@ -101,7 +103,7 @@ Quand une mise à jour PWA est prête :
 - aucune modale de patch note ne doit être affichée après le rechargement.
 
 Détection des mises à jour PWA :
-- vérifier au chargement, chaque minute lorsque l'application est visible et en ligne, au retour au premier plan/réseau et à chaque changement d'onglet de la navigation SPA ;
+- vérifier au chargement, chaque minute lorsque l'application est visible et en ligne, au retour au premier plan/réseau et à chaque changement de route de la navigation SPA, y compris tab et modale ;
 - observer aussi le worker déjà en cours d'installation au moment de l'enregistrement et conserver un état de mise à jour prêt si l'événement survient avant que l'interface écoute ;
 - servir `/sw.js` avec une politique sans cache intermédiaire ; se déplacer dans l'application doit suffire à faire apparaître la proposition sans rechargement préalable.
 
@@ -383,12 +385,13 @@ Personnalisation Admin des notifications :
 - action « Ouvrir réservation » pour les changements de réservation ;
 - changement de statut : variables `{date}`, `{statut_precedent}`, `{nb_joueurs}` en plus des variables déjà existantes.
 - l'action éditable « Fermer la notification » n'existe plus ; le parseur supprime silencieusement les anciens boutons enregistrés et convertit un ancien clic `close` en ouverture de 4GMs, tandis que le Service Worker conserve seulement la compatibilité nécessaire aux notifications déjà livrées.
+- `Admin > Comptes` commence par un panneau de notification personnalisée : choisir n'importe quel utilisateur, saisir titre et contenu, puis envoyer à tous ses appareils Push via `sendToUserDetailed`; enregistrer l'administrateur comme expéditeur dans l'historique et afficher honnêtement les résultats complet, partiel ou sans appareil actif.
 
 Retours utilisateur :
 - l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
 - la puce de nombre de retours à traiter apparaît dans l'administration et sur le bouton Admin ;
 - un retour possède un titre facultatif de 160 caractères maximum, affiché dans la liste juste au-dessus de sa date et de son expéditeur ;
-- `Admin > Retours` est paginé côté serveur et filtrable par utilisateur et statut, avec tri de date ascendant ou descendant.
+- `Admin > Retours` est paginé côté serveur et filtrable par utilisateur et par plusieurs statuts simultanés, avec `Backlog` et `En cours` cochés par défaut, et tri de date ascendant ou descendant.
 
 Admin > Historique — notifications :
 - afficher par défaut, pour chaque utilisateur, les 10 dernières actions `Envoyées` et les 10 dernières notifications `Reçues` correspondant aux filtres ; la limite par utilisateur et par type est réglable de 1 à 100 ;
@@ -442,6 +445,8 @@ Codes d'inscription :
 - possibilité de regénérer / reroll ;
 - la regénération sauvegarde immédiatement ;
 - pas de bouton séparé « Enregistrer ce code ».
+- sous le code conservé, afficher `Lien d’invitation` avec `Copier` et `Partager` pour `https://4gms.mwserver.fr/invite/[CODE]`; utiliser la feuille de partage native afin de proposer les messageries installées ;
+- sur mobile/tablette, un lien d’invitation propose d’abord l’installation PWA et persiste le code avant installation pour le restaurer au lancement depuis l’icône ; après inscription, ou immédiatement pour un compte déjà connecté, ajouter l’affiliation puis ouvrir la modale de vérification des identifiants personnels 4escape.
 
 Retours :
 - onglet Retours pour les utilisateurs réguliers ;

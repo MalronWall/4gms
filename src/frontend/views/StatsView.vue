@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Euro, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getCurrentAppRoute, navigateTo, openRouteModal, type AppRoute } from '../navigation'
 import { readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import { formatStatsSourceDay } from '../statsSourceDay'
 import type { PlanningLocation } from '../types'
@@ -45,12 +46,14 @@ interface CompensationResponse {
 const locations = ref<PlanningLocation[]>([])
 const selectedLocationId = ref<number | null>(null)
 const items = ref<StatsItem[]>([])
-const selectedMonth = ref('')
+const initialStatsRoute = getCurrentAppRoute()
+const routedInitialMonth = initialStatsRoute.url.searchParams.get('month') || ''
+const selectedMonth = ref(/^\d{4}-\d{2}$/.test(routedInitialMonth) ? routedInitialMonth : '')
 const allowedMonths = ref<string[]>([])
 const historyReady = ref(true)
 const syncPending = ref(false)
 const lastSyncAt = ref<string | null>(null)
-const mode = ref<StatsMode>('days')
+const mode = ref<StatsMode>(initialStatsRoute.url.searchParams.get('view') === 'rooms' ? 'rooms' : 'days')
 const loading = ref(true)
 const loadingStats = ref(false)
 const syncing = ref(false)
@@ -247,6 +250,14 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   }
 
   if (broadcast) {
+    if (getCurrentAppRoute().appTab === 'stats') {
+      const routeUrl = new URL(window.location.href)
+      routeUrl.pathname = '/stats'
+      routeUrl.searchParams.set('locationId', String(location.id))
+      routeUrl.searchParams.set('view', mode.value)
+      if (selectedMonth.value) routeUrl.searchParams.set('month', selectedMonth.value)
+      navigateTo(routeUrl, { replace: true })
+    }
     window.dispatchEvent(new CustomEvent('4gms-location-selected', { detail: { locationId: location.id } }))
   }
 
@@ -267,7 +278,19 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
 // Select one of the current/M-1/M-2 months and immediately display whatever is already cached.
 const changeMonth = async (monthKey: string) => {
   selectedMonth.value = monthKey
+  const routeUrl = new URL(window.location.href)
+  routeUrl.pathname = '/stats'
+  routeUrl.searchParams.set('month', monthKey)
+  navigateTo(routeUrl, { replace: true })
   await loadStats(true, true)
+}
+
+const selectStatsMode = (nextMode: StatsMode) => {
+  mode.value = nextMode
+  const routeUrl = new URL(window.location.href)
+  routeUrl.pathname = '/stats'
+  routeUrl.searchParams.set('view', nextMode)
+  navigateTo(routeUrl, { replace: true })
 }
 
 // Force a Stats refresh for the selected month when the signed-in user is an administrator.
@@ -292,7 +315,7 @@ const refreshStats = async () => {
 }
 
 // Open the compensation editor with a detached draft.
-const openCompensation = async () => {
+const openCompensation = async (updateRoute = true) => {
   if (!compensation.value) {
     await loadCompensation()
   }
@@ -301,6 +324,12 @@ const openCompensation = async () => {
     ? { netPercent: compensation.value.netPercent, rooms: compensation.value.rooms.map(room => ({ ...room })) }
     : { netPercent: 78.6, rooms: [] }
   compensationModalOpen.value = true
+  if (updateRoute) openRouteModal('stats-compensation')
+}
+
+const closeCompensation = () => {
+  compensationModalOpen.value = false
+  closeRouteModal()
 }
 
 // Apply one editable rate to every actual room currently listed in the compensation editor.
@@ -335,7 +364,7 @@ const saveCompensation = async () => {
       netPercent: Number(compensationDraft.value.netPercent),
       rooms: compensationDraft.value.rooms.map(room => ({ ...room, rate: Number(room.rate) }))
     }
-    compensationModalOpen.value = false
+    closeCompensation()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer l’estimation')
   } finally {
@@ -373,6 +402,11 @@ const loadLocations = async (preserveSelected = false) => {
   let rememberedId = previousId
 
   if (!rememberedId) {
+    const routedLocationId = Number.parseInt(getCurrentAppRoute().url.searchParams.get('locationId') || '', 10)
+    if (Number.isInteger(routedLocationId) && routedLocationId > 0) rememberedId = routedLocationId
+  }
+
+  if (!rememberedId) {
     try {
       rememberedId = readLastPlanningLocationId(window.localStorage)
     } catch {
@@ -406,6 +440,7 @@ const loadInitialData = async () => {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les statistiques')
   } finally {
     loading.value = false
+    handleStatsRouteChanged()
   }
 }
 
@@ -490,6 +525,34 @@ const handleRealtimeUpdate = (event: Event) => {
   }
 }
 
+// Restore the compensation editor from its route and close it on back navigation.
+const handleStatsRouteChanged = async (event?: Event) => {
+  const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+  if (route.appTab !== 'stats') {
+    compensationModalOpen.value = false
+    return
+  }
+
+  mode.value = route.url.searchParams.get('view') === 'rooms' ? 'rooms' : 'days'
+  const routedLocationId = Number.parseInt(route.url.searchParams.get('locationId') || '', 10)
+  const routedLocation = locations.value.find(location => location.id === routedLocationId)
+  if (routedLocation && selectedLocationId.value !== routedLocation.id) {
+    await selectLocation(routedLocation, false)
+  }
+
+  const routedMonth = route.url.searchParams.get('month') || ''
+  if (/^\d{4}-\d{2}$/.test(routedMonth) && routedMonth !== selectedMonth.value && selectedLocation.value?.verifiedAt) {
+    selectedMonth.value = routedMonth
+    await loadStats(true, true)
+  }
+
+  if (route.appTab === 'stats' && route.modal === 'stats-compensation') {
+    if (!compensationModalOpen.value && !loading.value) void openCompensation(false)
+  } else {
+    compensationModalOpen.value = false
+  }
+}
+
 let cacheRefreshTimer: number | null = null
 
 onMounted(() => {
@@ -498,6 +561,7 @@ onMounted(() => {
   window.addEventListener('4gms-locations-changed', handleLocationsChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.addEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleStatsRouteChanged)
   document.addEventListener('visibilitychange', refreshVisibleStatsCache)
   cacheRefreshTimer = window.setInterval(refreshVisibleStatsCache, 20_000)
   void loadInitialData()
@@ -509,6 +573,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-locations-changed', handleLocationsChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleStatsRouteChanged)
   document.removeEventListener('visibilitychange', refreshVisibleStatsCache)
   if (cacheRefreshTimer !== null) window.clearInterval(cacheRefreshTimer)
 })
@@ -546,7 +611,7 @@ onUnmounted(() => {
       </div>
 
       <article v-if="selectedLocation" class="panel stats-panel">
-        <button v-if="selectedLocation.verifiedAt" class="stats-money-button stats-money-button-corner" type="button" title="Estimer ma rémunération" @click="openCompensation">
+        <button v-if="selectedLocation.verifiedAt" class="stats-money-button stats-money-button-corner" type="button" title="Estimer ma rémunération" @click="openCompensation()">
           <Euro :size="16" /> Estimations
         </button>
         <div class="stats-toolbar">
@@ -572,8 +637,8 @@ onUnmounted(() => {
             </label>
 
             <div class="view-switcher" aria-label="Vue des statistiques">
-              <button type="button" :class="{ active: mode === 'days' }" @click="mode = 'days'">Jour par jour</button>
-              <button type="button" :class="{ active: mode === 'rooms' }" @click="mode = 'rooms'">Par salle</button>
+              <button type="button" :class="{ active: mode === 'days' }" @click="selectStatsMode('days')">Jour par jour</button>
+              <button type="button" :class="{ active: mode === 'rooms' }" @click="selectStatsMode('rooms')">Par salle</button>
             </div>
 
             <button
@@ -675,14 +740,14 @@ onUnmounted(() => {
       </article>
     </template>
 
-    <div v-if="compensationModalOpen && compensationDraft" class="modal-backdrop" @click.self="compensationModalOpen = false">
+    <div v-if="compensationModalOpen && compensationDraft" class="modal-backdrop" @click.self="closeCompensation">
       <section class="modal-card stats-compensation-modal" role="dialog" aria-modal="true" aria-labelledby="stats-compensation-title">
         <div class="modal-heading">
           <div>
             <p class="eyebrow">Estimation</p>
             <h2 id="stats-compensation-title">Tarifs de prestation</h2>
           </div>
-          <button class="icon-button" type="button" aria-label="Fermer" @click="compensationModalOpen = false"><X :size="20" /></button>
+          <button class="icon-button" type="button" aria-label="Fermer" @click="closeCompensation"><X :size="20" /></button>
         </div>
 
         <label class="field stats-bulk-rate-field">
@@ -718,7 +783,7 @@ onUnmounted(() => {
         <AppAlert v-if="compensationDraft.rooms.length === 0" type="warning">Aucune salle n’est encore connue. Lance une synchronisation Stats ou Planning afin de charger le catalogue complet des salles.</AppAlert>
 
         <div class="modal-actions">
-          <button class="button button-secondary" type="button" @click="compensationModalOpen = false">Annuler</button>
+          <button class="button button-secondary" type="button" @click="closeCompensation">Annuler</button>
           <button class="button button-primary" type="button" :disabled="savingCompensation" @click="saveCompensation">
             {{ savingCompensation ? 'Enregistrement…' : 'Enregistrer' }}
           </button>

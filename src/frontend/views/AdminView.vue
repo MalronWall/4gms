@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ChevronDown, Eye, Info, RefreshCw, RotateCcw, X } from 'lucide-vue-next'
+import { BellRing, ChevronDown, Copy, Eye, Info, RefreshCw, RotateCcw, Send, Share2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import { buildInvitationUrl } from '../invitation'
+import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
 import type {
   AdminLocation,
@@ -73,13 +75,11 @@ interface UserDraft {
   profiles: Record<string, string>
 }
 
-type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'history' | 'logs'
-
 const FOUR_ESCAPE_SUFFIX = '.4escape.io'
+const NOTIFICATION_TEST_RESULT_STORAGE_KEY = '4gms-admin-notification-test-result'
+const NOTIFICATION_RECIPIENTS_STORAGE_KEY = '4gms-admin-notification-recipients'
 
-const requestedAdminTab = new URLSearchParams(window.location.search).get('adminTab')
-const ADMIN_TABS = new Set<AdminTab>(['locations', 'accounts', 'personalization', 'feedback', 'history', 'logs'])
-const activeAdminTab = ref<AdminTab>(ADMIN_TABS.has(requestedAdminTab as AdminTab) ? requestedAdminTab as AdminTab : 'locations')
+const activeAdminTab = ref<AdminTab>(getCurrentAppRoute().adminTab)
 const locations = ref<AdminLocation[]>([])
 const loading = ref(true)
 const saving = ref(false)
@@ -88,6 +88,7 @@ const message = ref('')
 const error = ref('')
 const registrationCodes = reactive<Record<string, string>>({})
 const updatingRegistrationLocationId = ref<number | null>(null)
+const copiedInvitationLocationId = ref<number | null>(null)
 const editingId = ref<number | null>(null)
 const customDomain = ref(false)
 const detectedPremises = ref<Premise[]>([])
@@ -135,7 +136,13 @@ const savingNotificationTemplates = ref(false)
 const testingNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTestRecipientId = ref<number | null>(null)
 const notificationTestResult = ref<NotificationTestResult | null>(null)
+const customNotificationUserId = ref<number | null>(null)
+const customNotificationTitle = ref('')
+const customNotificationBody = ref('')
+const sendingCustomNotification = ref(false)
+const customNotificationNotice = ref<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null)
 const feedbackEntries = ref<FeedbackEntry[]>([])
+const routedFeedbackEntry = ref<FeedbackEntry | null>(null)
 const feedbackUsers = ref<Array<{ id: number; email: string }>>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
@@ -145,7 +152,7 @@ const feedbackDraft = ref('')
 const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const feedbackUserId = ref(0)
-const feedbackStatusFilter = ref<'all' | FeedbackStatus>('all')
+const feedbackStatusFilters = ref<FeedbackStatus[]>(['backlog', 'in_progress'])
 const feedbackSort = ref<'asc' | 'desc'>('desc')
 const feedbackPage = ref(1)
 const feedbackPageSize = ref(10)
@@ -620,6 +627,7 @@ const getUserDraft = (userId: number) => userDrafts[String(userId)] as UserDraft
 const openUserEditor = (user: AdminUser) => {
   userDrafts[String(user.id)] = buildUserDraft(user)
   editingUserId.value = user.id
+  openRouteModal('account', { userId: user.id })
 }
 
 // Close the account editor and discard unsaved changes.
@@ -631,6 +639,7 @@ const closeUserEditor = () => {
   }
 
   editingUserId.value = null
+  closeRouteModal()
 }
 
 const editingUser = computed(() => users.value.find(user => user.id === editingUserId.value) || null)
@@ -673,12 +682,68 @@ const loadUsers = async () => {
         ?? null
     }
 
+    if (!response.users.some(candidate => candidate.id === customNotificationUserId.value)) {
+      customNotificationUserId.value = null
+    }
+
     accountPage.value = 1
     rebuildUserDrafts()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger les comptes')
   } finally {
     loadingUsers.value = false
+  }
+}
+
+// Send one administrator-written Push notification to every registered device of the selected account.
+const sendCustomNotification = async () => {
+  if (!customNotificationUserId.value || sendingCustomNotification.value) return
+
+  sendingCustomNotification.value = true
+  customNotificationNotice.value = null
+
+  try {
+    const response = await apiRequest<{
+      success: boolean
+      outcome: 'accepted' | 'partial' | 'failed'
+      recipient: { id: number; email: string }
+      delivery: { registeredDevices: number; acceptedDevices: number; failedDevices: number }
+    }>('/api/admin/notifications/custom', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId: customNotificationUserId.value,
+        title: customNotificationTitle.value,
+        body: customNotificationBody.value
+      })
+    })
+
+    if (response.outcome === 'accepted') {
+      customNotificationNotice.value = {
+        type: 'success',
+        message: `Notification envoyée à ${response.recipient.email} sur ${response.delivery.acceptedDevices} appareil${response.delivery.acceptedDevices > 1 ? 's' : ''}.`
+      }
+      customNotificationTitle.value = ''
+      customNotificationBody.value = ''
+    } else if (response.outcome === 'partial') {
+      customNotificationNotice.value = {
+        type: 'warning',
+        message: `Notification envoyée sur ${response.delivery.acceptedDevices}/${response.delivery.registeredDevices} appareils de ${response.recipient.email}.`
+      }
+    } else {
+      customNotificationNotice.value = {
+        type: 'error',
+        message: response.delivery.registeredDevices === 0
+          ? `${response.recipient.email} n’a aucun appareil Push actif.`
+          : `La notification n’a pu être remise à aucun appareil de ${response.recipient.email}.`
+      }
+    }
+  } catch (caughtError) {
+    customNotificationNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible d’envoyer cette notification')
+    }
+  } finally {
+    sendingCustomNotification.value = false
   }
 }
 
@@ -709,6 +774,7 @@ const saveUser = async (user: AdminUser) => {
       })
     })
     editingUserId.value = null
+    closeRouteModal()
     await loadUsers()
     message.value = `Paramètres de ${user.email} enregistrés.`
   } catch (caughtError) {
@@ -730,7 +796,10 @@ const removeUser = async (user: AdminUser) => {
 
   try {
     await apiRequest(`/api/admin/users/${user.id}`, { method: 'DELETE' })
-    if (editingUserId.value === user.id) editingUserId.value = null
+    if (editingUserId.value === user.id) {
+      editingUserId.value = null
+      closeRouteModal()
+    }
     await loadUsers()
     message.value = `${user.email} supprimé.`
   } catch (caughtError) {
@@ -746,7 +815,7 @@ const getSelectedLogLevels = () => (Object.entries(logFilters) as Array<[AppLogL
   .map(([level]) => level)
 
 // Load retained application logs using the active level filters.
-const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? null)
+const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? routedFeedbackEntry.value)
 
 // Load one filtered feedback page for administrator triage.
 const loadFeedback = async () => {
@@ -754,7 +823,7 @@ const loadFeedback = async () => {
   try {
     const query = new URLSearchParams({
       userId: feedbackUserId.value > 0 ? String(feedbackUserId.value) : '',
-      status: feedbackStatusFilter.value,
+      statuses: feedbackStatusFilters.value.join(','),
       sort: feedbackSort.value,
       page: String(feedbackPage.value),
       pageSize: String(feedbackPageSize.value)
@@ -788,6 +857,28 @@ const applyFeedbackFilters = () => {
   void loadFeedback()
 }
 
+const openFeedbackCreate = () => {
+  feedbackCreateOpen.value = true
+  openRouteModal('feedback-create')
+}
+
+const closeFeedbackCreate = () => {
+  feedbackCreateOpen.value = false
+  closeRouteModal()
+}
+
+const openFeedbackDetails = (entry: FeedbackEntry) => {
+  routedFeedbackEntry.value = entry
+  feedbackModalId.value = entry.id
+  openRouteModal('feedback', { feedbackId: entry.id })
+}
+
+const closeFeedbackDetails = () => {
+  feedbackModalId.value = null
+  routedFeedbackEntry.value = null
+  closeRouteModal()
+}
+
 // Move to another feedback page without changing its active filters.
 const changeFeedbackPage = (page: number) => {
   feedbackPage.value = Math.min(Math.max(page, 1), feedbackTotalPages.value)
@@ -815,6 +906,7 @@ const createAdminFeedback = async () => {
     feedbackTitleDraft.value = ''
     feedbackDraft.value = ''
     feedbackCreateOpen.value = false
+    closeRouteModal()
     feedbackPage.value = 1
     await loadFeedback()
     message.value = 'Retour administrateur ajouté au Backlog.'
@@ -832,12 +924,16 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
     if (action === 'delete') {
       await apiRequest(`/api/admin/feedback/${entry.id}`, { method: 'DELETE' })
       feedbackModalId.value = null
+      routedFeedbackEntry.value = null
+      closeRouteModal()
     } else {
       await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
         method: 'PUT',
         body: JSON.stringify({ status: action })
       })
       feedbackModalId.value = null
+      routedFeedbackEntry.value = null
+      closeRouteModal()
     }
     await loadFeedback()
   } catch (caughtError) {
@@ -941,6 +1037,22 @@ const formatNotificationHistoryDirection = (direction: NotificationHistoryDirect
 // Open the recipient list for one user-triggered notification action.
 const openNotificationHistoryRecipients = (entry: AdminNotificationHistoryEntry) => {
   notificationHistoryRecipientsEntry.value = entry
+  try {
+    window.sessionStorage.setItem(NOTIFICATION_RECIPIENTS_STORAGE_KEY, JSON.stringify(entry))
+  } catch {
+    // The route still works in memory when browser storage is unavailable.
+  }
+  openRouteModal('notification-recipients', { historyId: `${entry.direction}-${entry.id}` })
+}
+
+const closeNotificationHistoryRecipients = () => {
+  notificationHistoryRecipientsEntry.value = null
+  try {
+    window.sessionStorage.removeItem(NOTIFICATION_RECIPIENTS_STORAGE_KEY)
+  } catch {
+    // Storage cleanup is optional and must never prevent the modal from closing.
+  }
+  closeRouteModal()
 }
 
 const loadLogs = async () => {
@@ -1270,11 +1382,22 @@ const testNotificationTemplate = async (key: keyof NotificationTemplates) => {
       })
     })
     notificationTestResult.value = response
+    try {
+      window.sessionStorage.setItem(NOTIFICATION_TEST_RESULT_STORAGE_KEY, JSON.stringify(response))
+    } catch {
+      // The modal remains available for the current view when session storage is unavailable.
+    }
+    openRouteModal('notification-test')
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’envoyer cette notification de test')
   } finally {
     testingNotificationTemplateKey.value = null
   }
+}
+
+const closeNotificationTestResult = () => {
+  notificationTestResult.value = null
+  closeRouteModal()
 }
 
 // Persist one automatic background refresh schedule.
@@ -1329,12 +1452,8 @@ const forceOtherSync = async (setting: AdminOtherSyncSetting) => {
   }
 }
 
-// Switch administrator sections and lazily load account data when required.
-const selectAdminTab = async (tab: AdminTab) => {
-  activeAdminTab.value = tab
-  error.value = ''
-  message.value = ''
-
+// Lazily load the dataset owned by one administrator route.
+const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'personalization') {
@@ -1346,6 +1465,15 @@ const selectAdminTab = async (tab: AdminTab) => {
   } else if (tab === 'logs') {
     await loadLogs()
   }
+}
+
+// Switch administrator sections through canonical paths while preserving browser history.
+const selectAdminTab = async (tab: AdminTab) => {
+  activeAdminTab.value = tab
+  error.value = ''
+  message.value = ''
+  navigateTo(getAdminTabPath(tab))
+  await loadAdminTab(tab)
 }
 
 // Regenerate the single active registration code and persist it immediately.
@@ -1372,6 +1500,67 @@ const regenerateRegistrationCode = async (location: AdminLocation) => {
     error.value = getApiErrorMessage(caughtError, 'Régénération impossible')
   } finally {
     updatingRegistrationLocationId.value = null
+  }
+}
+
+// Copy text even on browsers where the asynchronous Clipboard API is unavailable.
+const copyText = async (value: string) => {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value)
+    return
+  }
+
+  const input = document.createElement('textarea')
+  input.value = value
+  input.setAttribute('readonly', '')
+  input.style.position = 'fixed'
+  input.style.opacity = '0'
+  document.body.appendChild(input)
+  input.select()
+  const copied = document.execCommand('copy')
+  input.remove()
+  if (!copied) throw new Error('Copie indisponible sur ce navigateur')
+}
+
+const getLocationInvitationUrl = (location: AdminLocation) => buildInvitationUrl(getRegistrationCode(location.id))
+
+// Copy the permanent invitation URL rather than asking the administrator to assemble it manually.
+const copyInvitationLink = async (location: AdminLocation) => {
+  const invitationUrl = getLocationInvitationUrl(location)
+  if (!invitationUrl) return
+
+  try {
+    await copyText(invitationUrl)
+    copiedInvitationLocationId.value = location.id
+    message.value = `Lien d’invitation de ${location.label} copié.`
+    window.setTimeout(() => {
+      if (copiedInvitationLocationId.value === location.id) copiedInvitationLocationId.value = null
+    }, 2_000)
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de copier le lien d’invitation')
+  }
+}
+
+// Open the operating system share sheet so installed messaging applications are proposed automatically.
+const shareInvitationLink = async (location: AdminLocation) => {
+  const invitationUrl = getLocationInvitationUrl(location)
+  if (!invitationUrl) return
+
+  if (!navigator.share) {
+    await copyInvitationLink(location)
+    message.value = `Partage direct indisponible : le lien d’invitation de ${location.label} a été copié.`
+    return
+  }
+
+  try {
+    await navigator.share({
+      title: `Invitation 4GMs · ${location.label}`,
+      text: `Rejoins ${location.label} sur 4GMs`,
+      url: invitationUrl
+    })
+  } catch (caughtError) {
+    if (caughtError instanceof DOMException && caughtError.name === 'AbortError') return
+    error.value = getApiErrorMessage(caughtError, 'Impossible de partager le lien d’invitation')
   }
 }
 
@@ -1415,18 +1604,128 @@ const handleRealtimeFeedback = (event: Event) => {
   }
 }
 
-onMounted(() => {
-  window.addEventListener('4gms-realtime', handleRealtimeFeedback)
-  void loadLocations()
-  void loadFeedback()
+const clearAdminRouteModals = () => {
+  editingUserId.value = null
+  feedbackCreateOpen.value = false
+  feedbackModalId.value = null
+  routedFeedbackEntry.value = null
+  notificationTestResult.value = null
+  notificationHistoryRecipientsEntry.value = null
+}
 
-  if (activeAdminTab.value !== 'locations') {
-    void selectAdminTab(activeAdminTab.value)
+// Restore administrator tabs and their dialogs from a direct URL or browser back/forward action.
+const handleAdminRouteChanged = async (event?: Event, forceLoad = false) => {
+  const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+  if (route.appTab !== 'admin') {
+    clearAdminRouteModals()
+    return
   }
+
+  const tabChanged = activeAdminTab.value !== route.adminTab
+  activeAdminTab.value = route.adminTab
+  if (tabChanged || forceLoad) await loadAdminTab(route.adminTab)
+
+  if (route.modal === 'account' && route.adminTab === 'accounts') {
+    if (users.value.length === 0) await loadUsers()
+    const userId = Number.parseInt(route.url.searchParams.get('userId') || '', 10)
+    const account = users.value.find(candidate => candidate.id === userId)
+    clearAdminRouteModals()
+    if (!account) {
+      closeRouteModal()
+      return
+    }
+    userDrafts[String(account.id)] = buildUserDraft(account)
+    editingUserId.value = account.id
+    return
+  }
+
+  if (route.modal === 'feedback-create' && route.adminTab === 'feedback') {
+    clearAdminRouteModals()
+    feedbackCreateOpen.value = true
+    return
+  }
+
+  if (route.modal === 'feedback' && route.adminTab === 'feedback') {
+    const feedbackId = Number.parseInt(route.url.searchParams.get('feedbackId') || '', 10)
+    clearAdminRouteModals()
+    if (!Number.isInteger(feedbackId) || feedbackId <= 0) {
+      closeRouteModal()
+      return
+    }
+    let entry = feedbackEntries.value.find(candidate => candidate.id === feedbackId) || null
+    if (!entry) {
+      try {
+        const response = await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${feedbackId}`)
+        entry = response.feedback
+      } catch {
+        closeRouteModal()
+        return
+      }
+    }
+    routedFeedbackEntry.value = entry
+    feedbackModalId.value = entry.id
+    return
+  }
+
+  if (route.modal === 'notification-test' && route.adminTab === 'personalization') {
+    const currentResult = notificationTestResult.value
+    clearAdminRouteModals()
+    if (currentResult) {
+      notificationTestResult.value = currentResult
+      return
+    }
+    try {
+      const stored = JSON.parse(window.sessionStorage.getItem(NOTIFICATION_TEST_RESULT_STORAGE_KEY) || 'null') as NotificationTestResult | null
+      if (stored?.recipient && stored.delivery) {
+        notificationTestResult.value = stored
+        return
+      }
+    } catch {
+      // A malformed browser-only diagnostic result must never break administrator navigation.
+    }
+    closeRouteModal()
+    return
+  }
+
+  if (route.modal === 'notification-recipients' && route.adminTab === 'history') {
+    if (notificationHistoryEntries.value.length === 0) await loadNotificationHistory()
+    const historyId = route.url.searchParams.get('historyId') || ''
+    let entry = notificationHistoryEntries.value.find(candidate => `${candidate.direction}-${candidate.id}` === historyId) || null
+    if (!entry) {
+      try {
+        const stored = JSON.parse(window.sessionStorage.getItem(NOTIFICATION_RECIPIENTS_STORAGE_KEY) || 'null') as AdminNotificationHistoryEntry | null
+        if (stored && `${stored.direction}-${stored.id}` === historyId && Array.isArray(stored.recipients)) {
+          entry = stored
+        }
+      } catch {
+        // Ignore malformed browser-only state and fall back to the canonical history page.
+      }
+    }
+    clearAdminRouteModals()
+    if (!entry) {
+      closeRouteModal()
+      return
+    }
+    notificationHistoryRecipientsEntry.value = entry
+    return
+  }
+
+  clearAdminRouteModals()
+  if (route.modal && ['account', 'feedback-create', 'feedback', 'notification-test', 'notification-recipients'].includes(route.modal)) {
+    closeRouteModal()
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleAdminRouteChanged)
+  await Promise.all([loadLocations(), loadFeedback()])
+  await handleAdminRouteChanged(undefined, true)
 })
 
 onUnmounted(() => {
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleAdminRouteChanged)
   if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
   if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
 })
@@ -1649,8 +1948,32 @@ onUnmounted(() => {
                   ? '8 caractères, lettres majuscules et chiffres.'
                   : location.hasRegistrationCode
                     ? 'Le code actuel provient d’une ancienne version : régénère-le une fois pour pouvoir le réafficher.'
-                    : 'Régénère le code pour créer le premier code actif.'"
+                  : 'Régénère le code pour créer le premier code actif.'"
               />
+              <div class="admin-invitation-link-actions">
+                <strong>Lien d’invitation</strong>
+                <div class="button-row compact-button-row">
+                  <button
+                    class="button button-secondary button-small"
+                    type="button"
+                    :disabled="!getLocationInvitationUrl(location)"
+                    @click="copyInvitationLink(location)"
+                  >
+                    <Copy :size="16" aria-hidden="true" />
+                    {{ copiedInvitationLocationId === location.id ? 'Copié' : 'Copier' }}
+                  </button>
+                  <button
+                    class="button button-secondary button-small"
+                    type="button"
+                    :disabled="!getLocationInvitationUrl(location)"
+                    @click="shareInvitationLink(location)"
+                  >
+                    <Share2 :size="16" aria-hidden="true" />
+                    Partager
+                  </button>
+                </div>
+                <small class="muted">Le partage ouvre les applications disponibles sur l’appareil : SMS, WhatsApp, Discord et autres messageries installées.</small>
+              </div>
               <div class="button-row">
                 <button
                   class="button button-secondary button-small"
@@ -1677,6 +2000,39 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'accounts'">
+      <article class="panel admin-custom-notification-panel">
+        <div class="panel-heading">
+          <div>
+            <h2><BellRing :size="22" aria-hidden="true" /> Notification personnalisée</h2>
+            <p class="muted">Envoie un titre et un contenu à tous les appareils Push enregistrés par l’utilisateur choisi.</p>
+          </div>
+        </div>
+        <form class="admin-custom-notification-form" @submit.prevent="sendCustomNotification">
+          <label class="field">
+            <span>Utilisateur</span>
+            <select v-model.number="customNotificationUserId" required :disabled="loadingUsers || sendingCustomNotification">
+              <option :value="null" disabled>-- Choisir --</option>
+              <option v-for="candidate in users" :key="candidate.id" :value="candidate.id">
+                {{ candidate.email }} · {{ candidate.pushDevices.length }} appareil{{ candidate.pushDevices.length > 1 ? 's' : '' }}
+              </option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Titre</span>
+            <input v-model="customNotificationTitle" type="text" maxlength="120" required :disabled="sendingCustomNotification">
+          </label>
+          <label class="field admin-custom-notification-body">
+            <span>Contenu</span>
+            <textarea v-model="customNotificationBody" rows="4" maxlength="1000" required :disabled="sendingCustomNotification"></textarea>
+          </label>
+          <AppAlert v-if="customNotificationNotice" :type="customNotificationNotice.type" :message="customNotificationNotice.message" />
+          <button class="button button-primary admin-custom-notification-submit" type="submit" :disabled="sendingCustomNotification || !customNotificationUserId || !customNotificationTitle.trim() || !customNotificationBody.trim()">
+            <Send :size="17" aria-hidden="true" />
+            {{ sendingCustomNotification ? 'Envoi…' : 'Envoyer la notification' }}
+          </button>
+        </form>
+      </article>
+
       <article class="panel">
         <div class="panel-heading">
           <div>
@@ -2161,7 +2517,7 @@ onUnmounted(() => {
         role="dialog"
         aria-modal="true"
         aria-labelledby="notification-test-result-title"
-        @click.self="notificationTestResult = null"
+        @click.self="closeNotificationTestResult"
       >
         <section class="modal-card notification-history-recipients-modal">
           <div class="modal-heading">
@@ -2171,7 +2527,7 @@ onUnmounted(() => {
                 {{ notificationTestResult.outcome === 'accepted' ? 'Notification acceptée' : notificationTestResult.outcome === 'partial' ? 'Envoi partiel' : 'Notification non remise' }}
               </h2>
             </div>
-            <button class="icon-button" type="button" aria-label="Fermer" @click="notificationTestResult = null"><X :size="20" /></button>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="closeNotificationTestResult"><X :size="20" /></button>
           </div>
 
           <p class="muted compact">
@@ -2217,7 +2573,7 @@ onUnmounted(() => {
           </div>
           <div class="button-row compact-button-row">
             <button class="button button-secondary button-small" type="button" :disabled="loadingFeedback" @click="loadFeedback">Actualiser</button>
-            <button class="button button-primary button-small" type="button" @click="feedbackCreateOpen = true">Ajouter</button>
+            <button class="button button-primary button-small" type="button" @click="openFeedbackCreate">Ajouter</button>
           </div>
         </div>
 
@@ -2229,16 +2585,13 @@ onUnmounted(() => {
               <option v-for="candidate in feedbackUsers" :key="candidate.id" :value="candidate.id">{{ candidate.email }}</option>
             </select>
           </label>
-          <label class="field">
-            <span>Statut</span>
-            <select v-model="feedbackStatusFilter" @change="applyFeedbackFilters">
-              <option value="all">Tous</option>
-              <option value="pending">Nouveau</option>
-              <option value="backlog">Backlog</option>
-              <option value="in_progress">En cours</option>
-              <option value="resolved">Traité</option>
-            </select>
-          </label>
+          <fieldset class="field admin-feedback-status-filter">
+            <legend>Statuts</legend>
+            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="pending" @change="applyFeedbackFilters"><span>Nouveau</span></label>
+            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="backlog" @change="applyFeedbackFilters"><span>Backlog</span></label>
+            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="in_progress" @change="applyFeedbackFilters"><span>En cours</span></label>
+            <label class="compact-checkbox"><input v-model="feedbackStatusFilters" type="checkbox" value="resolved" @change="applyFeedbackFilters"><span>Traité</span></label>
+          </fieldset>
           <label class="field">
             <span>Trier par date</span>
             <select v-model="feedbackSort" @change="applyFeedbackFilters">
@@ -2269,7 +2622,7 @@ onUnmounted(() => {
                   <span class="admin-feedback-list-meta">{{ formatFeedbackDate(entry.createdAt) }} · {{ entry.email }}</span>
                 </td>
                 <td><span class="status-pill">{{ formatFeedbackStatus(entry.status) }}</span></td>
-                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click="feedbackModalId = entry.id"><Eye :size="18" /></button></td>
+                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click="openFeedbackDetails(entry)"><Eye :size="18" /></button></td>
               </tr>
             </tbody>
           </table>
@@ -2284,27 +2637,27 @@ onUnmounted(() => {
         </div>
       </article>
 
-      <div v-if="feedbackCreateOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-create-title" @click.self="feedbackCreateOpen = false">
+      <div v-if="feedbackCreateOpen" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-create-title" @click.self="closeFeedbackCreate">
         <form class="modal-card admin-feedback-modal" @submit.prevent="createAdminFeedback">
           <div class="modal-heading">
             <div><p class="eyebrow">Bloc-notes administrateur</p><h2 id="feedback-create-title">Ajouter un retour</h2></div>
-            <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackCreateOpen = false"><X :size="20" /></button>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="closeFeedbackCreate"><X :size="20" /></button>
           </div>
           <p class="muted">Ce retour sera associé à ton compte et ajouté directement avec le statut « Backlog ».</p>
           <label class="field"><span>Titre <small class="muted">(optionnel)</small></span><input v-model="feedbackTitleDraft" type="text" maxlength="160" placeholder="Ex. Amélioration du planning"></label>
           <label class="field"><span>Message</span><textarea v-model="feedbackDraft" rows="8" maxlength="5000" required placeholder="Bug, idée, tâche à prévoir…"></textarea></label>
           <div class="button-row">
-            <button class="button button-secondary" type="button" :disabled="creatingFeedback" @click="feedbackCreateOpen = false">Annuler</button>
+            <button class="button button-secondary" type="button" :disabled="creatingFeedback" @click="closeFeedbackCreate">Annuler</button>
             <button class="button button-primary" type="submit" :disabled="creatingFeedback || !feedbackDraft.trim()">{{ creatingFeedback ? 'Ajout…' : 'Ajouter' }}</button>
           </div>
         </form>
       </div>
 
-      <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title" @click.self="feedbackModalId = null">
+      <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title" @click.self="closeFeedbackDetails">
         <section class="modal-card admin-feedback-modal">
           <div class="modal-heading">
             <div><p class="eyebrow">Retour utilisateur</p><h2 id="feedback-admin-title">{{ selectedFeedback.email }}</h2></div>
-            <button class="icon-button" type="button" aria-label="Fermer" @click="feedbackModalId = null"><X :size="20" /></button>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="closeFeedbackDetails"><X :size="20" /></button>
           </div>
           <p class="muted compact">{{ formatFeedbackDate(selectedFeedback.createdAt) }}</p>
           <label v-if="selectedFeedback.title" class="field"><span>Titre</span><input :value="selectedFeedback.title" type="text" readonly></label>
@@ -2440,7 +2793,7 @@ onUnmounted(() => {
         role="dialog"
         aria-modal="true"
         aria-labelledby="notification-history-recipients-title"
-        @click.self="notificationHistoryRecipientsEntry = null"
+        @click.self="closeNotificationHistoryRecipients"
       >
         <section class="modal-card notification-history-recipients-modal">
           <div class="modal-heading">
@@ -2448,7 +2801,7 @@ onUnmounted(() => {
               <p class="eyebrow">Notification envoyée</p>
               <h2 id="notification-history-recipients-title">Utilisateurs concernés</h2>
             </div>
-            <button class="icon-button" type="button" aria-label="Fermer" @click="notificationHistoryRecipientsEntry = null"><X :size="20" /></button>
+            <button class="icon-button" type="button" aria-label="Fermer" @click="closeNotificationHistoryRecipients"><X :size="20" /></button>
           </div>
           <p class="muted compact"><strong>{{ notificationHistoryRecipientsEntry.userEmail }}</strong> a déclenché cette notification pour {{ notificationHistoryRecipientsEntry.recipients.length }} utilisateur{{ notificationHistoryRecipientsEntry.recipients.length > 1 ? 's' : '' }}.</p>
           <div class="notification-history-recipient-list">

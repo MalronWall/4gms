@@ -218,7 +218,7 @@ describe('Planning navigation, focus and visibility', () => {
       username: 'gm@example.com',
       password: 'secret',
       date: '2026-08-25',
-      appReturnPath: '/?tab=planning&locationId=7'
+      appReturnPath: '/planning?locationId=7'
     })
     const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
     expect(script).toBeTruthy()
@@ -269,7 +269,7 @@ describe('Planning navigation, focus and visibility', () => {
     expect(freshClick.replaceState).toHaveBeenCalledWith(
       { fourEscapeLauncher: true },
       '',
-      '/?tab=planning&locationId=7'
+      '/planning?locationId=7'
     )
 
     const historyReturn = runLauncher('back_forward')

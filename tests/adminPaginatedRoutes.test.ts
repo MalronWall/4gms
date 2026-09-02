@@ -88,6 +88,33 @@ describe('paginated administrator routes', () => {
       ]))
       expect(payload).toMatchObject({ pendingCount: 3, page: 1, total: 1, totalPages: 1 })
 
+      const inProgressId = createUserFeedback(database, secondUserId, 'Travail en cours', 'in_progress')
+      const multiStatusResponse = await app.inject({
+        method: 'GET',
+        url: '/api/admin/feedback?statuses=backlog,in_progress&sort=desc&page=1&pageSize=10',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` }
+      })
+      const multiStatusPayload = multiStatusResponse.json() as { feedback: Array<{ id: number; status: string }>; total: number }
+      expect(multiStatusResponse.statusCode).toBe(200)
+      expect(multiStatusPayload.total).toBe(3)
+      expect(multiStatusPayload.feedback.map(entry => entry.status).sort()).toEqual(['backlog', 'backlog', 'in_progress'])
+      expect(multiStatusPayload.feedback.some(entry => entry.id === inProgressId)).toBe(true)
+
+      const noStatusResponse = await app.inject({
+        method: 'GET',
+        url: '/api/admin/feedback?statuses=&page=1&pageSize=10',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` }
+      })
+      expect(noStatusResponse.json()).toMatchObject({ feedback: [], total: 0 })
+
+      const detailResponse = await app.inject({
+        method: 'GET',
+        url: `/api/admin/feedback/${inProgressId}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` }
+      })
+      expect(detailResponse.statusCode).toBe(200)
+      expect(detailResponse.json().feedback).toMatchObject({ id: inProgressId, status: 'in_progress' })
+
       const forbidden = await app.inject({
         method: 'GET',
         url: '/api/admin/feedback',

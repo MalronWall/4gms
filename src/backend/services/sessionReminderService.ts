@@ -301,7 +301,7 @@ export const sendDueSessionReminders = async (
         delai: formatSessionReminderLead(preference.leadMinutes)
       }, {
         tag: `session-reminder-${preference.userId}-${preference.locationId}-${candidate.operationalDayKey}`,
-        appUrl: `/?tab=planning&locationId=${encodeURIComponent(String(preference.locationId))}`,
+        appUrl: `/planning?locationId=${encodeURIComponent(String(preference.locationId))}`,
         bookingUrl
       })
       const sent = await notificationService.sendToUser(preference.userId, payload)

@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import { isMobileOrTablet } from '../invitation'
+import { getPwaInstallState, promptPwaInstall, setPwaInstallPromptCaptureEnabled, type PwaInstallState } from '../pwa'
 import type { User } from '../types'
+
+const props = withDefaults(defineProps<{
+  initialRegistrationCode?: string
+  invitation?: boolean
+}>(), {
+  initialRegistrationCode: '',
+  invitation: false
+})
 
 const emit = defineEmits<{
   registered: [user: User]
@@ -14,9 +24,42 @@ const emit = defineEmits<{
 const email = ref('')
 const password = ref('')
 const passwordConfirmation = ref('')
-const registrationCode = ref('')
+const registrationCode = ref(props.initialRegistrationCode)
 const loading = ref(false)
 const error = ref('')
+const pwaInstallState = ref<PwaInstallState>(getPwaInstallState())
+const installingPwa = ref(false)
+const installMessage = ref('')
+const showInvitationInstall = computed(() => props.invitation && isMobileOrTablet(navigator.userAgent, navigator.maxTouchPoints))
+
+// Keep the code restored from the invitation route even when App resolves it after mount.
+watch(() => props.initialRegistrationCode, value => {
+  if (value) registrationCode.value = value
+})
+
+const refreshPwaInstallState = () => {
+  pwaInstallState.value = getPwaInstallState()
+  if (pwaInstallState.value === 'installed') installMessage.value = ''
+}
+
+// Ask for installation before registration while the invitation remains persisted locally.
+const installPwa = async () => {
+  installingPwa.value = true
+  installMessage.value = ''
+
+  try {
+    const installed = await promptPwaInstall()
+    refreshPwaInstallState()
+    if (!installed && pwaInstallState.value !== 'installed') {
+      installMessage.value = 'Installation annulée. Le lien d’invitation reste mémorisé sur cet appareil.'
+    }
+  } catch {
+    installMessage.value = 'Utilise le menu du navigateur pour installer 4GMs. Le code restera mémorisé.'
+    refreshPwaInstallState()
+  } finally {
+    installingPwa.value = false
+  }
+}
 
 // Register a normal user with the administrator-provided invitation code.
 const submit = async () => {
@@ -45,6 +88,19 @@ const submit = async () => {
     loading.value = false
   }
 }
+
+onMounted(() => {
+  if (!showInvitationInstall.value) return
+  setPwaInstallPromptCaptureEnabled(true)
+  window.addEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
+  refreshPwaInstallState()
+})
+
+onUnmounted(() => {
+  if (!showInvitationInstall.value) return
+  setPwaInstallPromptCaptureEnabled(false)
+  window.removeEventListener('4gms-pwa-install-state-changed', refreshPwaInstallState)
+})
 </script>
 
 <template>
@@ -53,7 +109,30 @@ const submit = async () => {
       <img class="brand-logo brand-logo-auth brand-logo-dark" src="/logo.svg" alt="4GMs">
       <img class="brand-logo brand-logo-auth brand-logo-light" src="/logo-light.svg" alt="4GMs">
       <p class="eyebrow">Nouveau compte</p>
-      <h1>Créer un compte</h1>
+      <h1>{{ invitation ? 'Invitation 4GMs' : 'Créer un compte' }}</h1>
+
+      <aside v-if="showInvitationInstall && pwaInstallState !== 'installed'" class="pwa-install-proposal" aria-labelledby="invite-install-title">
+        <div>
+          <strong id="invite-install-title">Installer 4GMs en priorité</strong>
+          <p>Le code de cette invitation est mémorisé. Après installation, ouvre 4GMs depuis ton écran d’accueil pour poursuivre sans le ressaisir.</p>
+        </div>
+        <button
+          v-if="pwaInstallState === 'prompt'"
+          class="button button-primary pwa-install-button"
+          type="button"
+          :disabled="installingPwa"
+          @click="installPwa"
+        >
+          {{ installingPwa ? 'Installation…' : 'Installer 4GMs' }}
+        </button>
+        <p v-else-if="pwaInstallState === 'ios'" class="pwa-install-help">
+          Sur iPhone ou iPad : ouvre Partager puis choisis « Sur l’écran d’accueil ». Le code restera disponible dans l’application installée.
+        </p>
+        <p v-else class="pwa-install-help">
+          Utilise « Installer l’application » ou « Ajouter à l’écran d’accueil » dans le menu du navigateur.
+        </p>
+        <AppAlert v-if="installMessage" type="warning" :message="installMessage" />
+      </aside>
 
       <form class="stack" @submit.prevent="submit">
         <label class="field">

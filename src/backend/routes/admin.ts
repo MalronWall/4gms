@@ -26,6 +26,7 @@ import { hashSecret } from '../lib/password.js'
 import { validateRegistrationCode } from '../lib/validation.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { LogService } from '../services/logService.js'
+import { NotificationService } from '../services/notificationService.js'
 import { realtimeService } from '../services/realtimeService.js'
 import {
   createLocation,
@@ -55,6 +56,12 @@ interface AdminUserUpdateInput {
 interface AdminImpersonationInput {
   userId?: unknown
   mode?: unknown
+}
+
+interface AdminCustomNotificationInput {
+  userId?: unknown
+  title?: unknown
+  body?: unknown
 }
 
 // Parse and validate a numeric route identifier.
@@ -129,7 +136,8 @@ export const registerAdminRoutes = (
   app: FastifyInstance,
   database: AppDatabase,
   encryptionKey: Buffer,
-  logService: LogService
+  logService: LogService,
+  notificationService: NotificationService
 ) => {
   app.get('/api/admin/locations', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) {
@@ -352,6 +360,62 @@ export const registerAdminRoutes = (
       pageSize,
       total,
       totalPages
+    }
+  })
+
+  app.post('/api/admin/notifications/custom', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    const body = request.body as AdminCustomNotificationInput
+    const userId = typeof body.userId === 'number'
+      ? body.userId
+      : Number.parseInt(String(body.userId ?? ''), 10)
+    const title = typeof body.title === 'string' ? body.title.trim() : ''
+    const content = typeof body.body === 'string' ? body.body.trim() : ''
+
+    if (!Number.isInteger(userId) || userId <= 0) {
+      return reply.code(400).send({ message: 'Choisis un utilisateur' })
+    }
+    if (!title || title.length > 120) {
+      return reply.code(400).send({ message: 'Le titre doit contenir entre 1 et 120 caractères' })
+    }
+    if (!content || content.length > 1000) {
+      return reply.code(400).send({ message: 'Le contenu doit contenir entre 1 et 1000 caractères' })
+    }
+
+    const recipient = listAdminUsers(database).find(candidate => candidate.id === userId)
+    if (!recipient) return reply.code(404).send({ message: 'Compte introuvable' })
+
+    const delivery = await notificationService.sendToUserDetailed(userId, {
+      title,
+      body: content,
+      url: '/planning',
+      tag: `admin-custom-${admin.id}-${Date.now()}`,
+      clickHandler: { behavior: 'navigate', url: '/planning' }
+    }, {
+      senderUserId: admin.id,
+      historyBatchId: `admin-custom-${admin.id}-${userId}-${Date.now()}`
+    })
+    const outcome = delivery.acceptedDevices === 0
+      ? 'failed'
+      : delivery.failedDevices > 0
+        ? 'partial'
+        : 'accepted'
+
+    logService.write(outcome === 'accepted' ? 'ok' : 'warning', 'push', 'Notification personnalisée administrateur envoyée', {
+      adminUserId: admin.id,
+      recipientUserId: userId,
+      registeredDevices: delivery.registeredDevices,
+      acceptedDevices: delivery.acceptedDevices,
+      failedDevices: delivery.failedDevices
+    })
+
+    return {
+      success: delivery.acceptedDevices > 0,
+      outcome,
+      recipient: { id: recipient.id, email: recipient.email },
+      delivery
     }
   })
 

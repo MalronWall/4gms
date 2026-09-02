@@ -322,7 +322,6 @@ export class NotificationService {
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
     const focusParameters = new URLSearchParams({
-      tab: 'planning',
       locationId: String(locationId),
       focus: item.cacheKey,
       focusBookingId: item.bookingId || '',
@@ -331,7 +330,7 @@ export class NotificationService {
       focusRoomId: item.roomId || '',
       focusRoomName: item.roomName
     })
-    const bookingUrl = `/?${focusParameters.toString()}`
+    const bookingUrl = `/planning?${focusParameters.toString()}`
     const payload = this.buildTemplatePayload('planningReservation', {
       etablissement: locationLabel,
       date: formatPlanningDate(item.start),
@@ -344,7 +343,7 @@ export class NotificationService {
       nb_joueurs: item.playerCount === null ? '' : String(item.playerCount)
     }, {
       tag: `planning-${item.cacheKey}-${Date.now()}`,
-      appUrl: '/?tab=planning',
+      appUrl: '/planning',
       bookingUrl
     })
 
