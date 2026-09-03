@@ -4,14 +4,17 @@ import {
   findLocationById,
   findPlanningHistoryBooking,
   getUserGmProfile,
+  getUserPlanningPreferences,
   getUserLocationVerifiedAt,
   gmMemberExists,
+  hasPlanningStatsBackfill,
   hasUserEscapeCredentials,
   hasUserLocationAffiliation,
   listGmMembers,
   listLocations,
   sortLocationsForUser,
   listPlanningCache,
+  listPlanningHistoryRange,
   markUserLocationVerified,
   mergeGmMembers,
   upsertUserGmProfile,
@@ -28,9 +31,11 @@ import {
 import { getFourEscapePlanningDate } from '../services/fourEscapePlanningDate.js'
 import { getCurrentPlanningDayKeys, getPlanningWindow } from '../services/planningWindow.js'
 import { getOtherSyncInterval, getOtherSyncSchedule } from '../services/maintenanceSettings.js'
-import { getLatestPlanningSyncAt } from '../services/planningSyncService.js'
+import { enrichPlanningItemsWithOrderComments, getLatestPlanningSyncAt } from '../services/planningSyncService.js'
+import { readLocationCredentials } from '../services/locationService.js'
 import { realtimeService } from '../services/realtimeService.js'
 import { parseZonedLocalDateTime } from '../services/zonedDateTime.js'
+import { getAllowedStatsMonths } from '../services/statsSyncService.js'
 
 interface LocationIdParams {
   id: string
@@ -46,6 +51,11 @@ interface PlanningItemParams extends LocationIdParams {
 
 interface BookingLauncherQuery {
   returnTab?: string
+}
+
+interface FullPlanningQuery {
+  date?: string
+  probe?: string
 }
 
 // Parse a location identifier from a planning route.
@@ -191,6 +201,77 @@ export const buildBookingLauncher = (input: {
   </script>
 </body>
 </html>`
+}
+
+// Shift a local planning day key without applying timezone conversion to the wall-clock value.
+const shiftPlanningDayKey = (dayKey: string, days: number) => {
+  const [year, month, day] = dayKey.split('-').map(Number)
+  const date = new Date(Date.UTC(year || 1970, (month || 1) - 1, (day || 1) + days))
+  return date.toISOString().slice(0, 10)
+}
+
+// Validate an explicit planning day without letting Date silently normalize invalid calendar dates.
+const normalizeFullPlanningDayKey = (value: unknown, fallback: string) => {
+  if (typeof value !== 'string' || !value.trim()) return fallback
+  const dayKey = value.trim()
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
+    throw new Error('Date de planning invalide')
+  }
+
+  const parsed = new Date(`${dayKey}T00:00:00.000Z`)
+
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dayKey) {
+    throw new Error('Date de planning invalide')
+  }
+
+  return dayKey
+}
+
+// Build one user-visible 00:00/06:00 planning window from an explicit local day key.
+const getFullPlanningDayWindowForKey = (dayKey: string, dayStartHour: 0 | 6) => {
+  const hour = String(dayStartHour).padStart(2, '0')
+
+  return {
+    dayKey,
+    start: `${dayKey}T${hour}:00:00`,
+    end: `${shiftPlanningDayKey(dayKey, 1)}T${hour}:00:00`
+  }
+}
+
+// Build the current user-visible day window from the persisted 00:00/06:00 planning preference.
+const getFullPlanningDayWindow = (now: Date, timezone: string, dayStartHour: 0 | 6) => {
+  const dayKeys = getCurrentPlanningDayKeys(now, timezone)
+  const dayKey = dayStartHour === 0 ? dayKeys.civil : dayKeys.operational
+  return getFullPlanningDayWindowForKey(dayKey, dayStartHour)
+}
+
+// Tell whether the multi-week Planning cache fully covers one requested local day.
+const isFullPlanningWindowCached = (rangeStart: string | null, rangeEnd: string | null, start: string, end: string) => {
+  const normalizedStart = rangeStart?.replace(' ', 'T') ?? ''
+  const normalizedEnd = rangeEnd?.replace(' ', 'T') ?? ''
+  return Boolean(normalizedStart && normalizedEnd && normalizedStart <= start && normalizedEnd >= end)
+}
+
+// Stats can safely answer historical days only when every civil month touched by the user-visible window was backfilled.
+const isFullPlanningWindowBackfilledInStats = (
+  database: AppDatabase,
+  locationId: number,
+  dayKey: string,
+  dayStartHour: 0 | 6,
+  now: Date,
+  timezone: string
+) => {
+  const monthKeys = new Set([dayKey.slice(0, 7)])
+  const allowedMonths = new Set(getAllowedStatsMonths(now, timezone))
+
+  if (dayStartHour === 6) {
+    monthKeys.add(shiftPlanningDayKey(dayKey, 1).slice(0, 7))
+  }
+
+  return [...monthKeys].every(monthKey =>
+    allowedMonths.has(monthKey) && hasPlanningStatsBackfill(database, locationId, monthKey)
+  )
 }
 
 // Register fast cache-backed planning, affiliation and Game Master identity routes.
@@ -356,6 +437,125 @@ export const registerPlanningRoutes = (
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Requête invalide'
       logService.write('warning', 'planning', 'Impossible d’enregistrer l’identité Game Master', {
+        userId: user.id,
+        message
+      })
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.get<{ Params: LocationIdParams; Querystring: FullPlanningQuery }>('/api/planning/locations/:id/full-schedule', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+
+    if (!user) {
+      return
+    }
+
+    try {
+      const locationId = parseLocationId(request.params.id)
+      const location = findLocationById(database, locationId)
+
+      if (!location) {
+        return reply.code(404).send({ message: 'Établissement introuvable' })
+      }
+
+      if (!userCanAccessLocation(database, user, locationId)) {
+        return reply.code(403).send({ message: 'Cet établissement ne fait pas partie de tes affiliations' })
+      }
+
+      if (!getUserLocationVerifiedAt(database, user.id, locationId)) {
+        return reply.code(403).send({ message: 'Vérifie d’abord ton affiliation 4escape à cet établissement' })
+      }
+
+      const dayStartHour = getUserPlanningPreferences(database, user.id).dayStartHour
+      const now = new Date()
+      const currentWindow = getFullPlanningDayWindow(now, timezone, dayStartHour)
+      const dayKey = normalizeFullPlanningDayKey(request.query.date, currentWindow.dayKey)
+      const window = getFullPlanningDayWindowForKey(dayKey, dayStartHour)
+      const currentLocalTimestamp = getLocalTimestamp(now, timezone)
+      const source = isFullPlanningWindowCached(location.planningRangeStart, location.planningRangeEnd, window.start, window.end)
+        ? 'planning-cache'
+        : dayKey < currentWindow.dayKey && isFullPlanningWindowBackfilledInStats(database, locationId, dayKey, dayStartHour, now, timezone)
+          ? 'stats'
+          : '4escape'
+
+      if (request.query.probe === '1') {
+        return {
+          dayKey,
+          dayStartHour,
+          source,
+          requiresRemoteFetch: source === '4escape'
+        }
+      }
+
+      const historyItems = source === 'stats'
+        ? listPlanningHistoryRange(database, locationId, window.start, window.end)
+        : []
+      let items = source === 'planning-cache'
+        ? listPlanningCache(database, locationId)
+        : historyItems
+      let responseMembers = listGmMembers(database, locationId)
+      let loadedAt: string | null = source === 'planning-cache'
+        ? getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt)
+        : source === 'stats'
+          ? historyItems.reduce<string | null>((latest, item) => {
+              const syncedAt = item.syncedAt ?? null
+              return !latest || syncedAt && syncedAt > latest ? syncedAt : latest
+            }, null)
+          : null
+
+      if (source === '4escape') {
+        const credentials = readLocationCredentials(database, encryptionKey, locationId)
+        const client = new FourEscapeClient(location.baseUrl)
+        const snapshot = await client.fetchPlanningSnapshot({
+          ...credentials,
+          premiseIds: location.premises.map(premise => premise.id),
+          timezone,
+          start: window.start,
+          end: window.end
+        })
+        const enriched = await enrichPlanningItemsWithOrderComments(client, snapshot.items, [])
+        items = enriched.items
+        responseMembers = [...new Map(
+          [...responseMembers, ...snapshot.planningMembers].map(member => [member.externalId, member])
+        ).values()]
+        loadedAt = new Date().toISOString()
+
+        if (enriched.failedOrderCount > 0) {
+          logService.write('warning', 'full-planning', 'Certains commentaires du planning consulté directement sur 4escape n’ont pas pu être chargés', {
+            userId: user.id,
+            locationId,
+            dayKey,
+            failedOrderCount: enriched.failedOrderCount
+          })
+        }
+      }
+
+      const scopedItems = items
+        .filter(item => {
+          const start = item.start.replace(' ', 'T').slice(0, 19)
+          return start >= window.start && start < window.end
+        })
+        .sort((left, right) => left.start.localeCompare(right.start) || left.roomName.localeCompare(right.roomName, 'fr'))
+        .map(item => ({
+          ...item,
+          startInstant: getPlanningInstant(item.start, timezone),
+          endInstant: getPlanningInstant(item.end, timezone)
+        }))
+
+      return {
+        dayKey: window.dayKey,
+        dayStartHour,
+        source,
+        items: scopedItems,
+        gms: responseMembers,
+        currentLocalTimestamp,
+        lastSyncAt: loadedAt,
+        lastSyncError: source === 'planning-cache' ? location.lastPlanningSyncError : null
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Impossible de lire le planning complet'
+      logService.write('error', 'full-planning', 'Échec de chargement du planning complet', {
         userId: user.id,
         message
       })

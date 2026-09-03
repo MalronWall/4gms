@@ -120,13 +120,30 @@ describe('4escape booking session sequence', () => {
     expect(mutationCalls[0]?.init.body).toBeInstanceOf(FormData)
     expect(new Headers(mutationCalls[0]?.init.headers).has('content-type')).toBe(false)
     expect(Object.fromEntries((mutationCalls[1]?.init.body as URLSearchParams).entries())).toEqual({
-      'session.success': '0',
       'session.score': '',
       'session.time_minutes': '0',
       'session.time_seconds': '0',
       'session.rating_game_master': '1',
       'session.video_url': ''
     })
+  })
+
+  it('sends the mission-success checkbox only when it is enabled', async () => {
+    const sessionBodies: URLSearchParams[] = []
+    globalThis.fetch = async (input, init = {}) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/login' && init.method !== 'POST') return new Response('<form action="/login"><input name="username"><input name="password"></form>')
+      if (path === '/login') return new Response('', { status: 302 })
+      if (path.endsWith('/session-informations-edit-json')) sessionBodies.push(init.body as URLSearchParams)
+      return Response.json({ success: true })
+    }
+
+    await new FourEscapeClient('https://mock.4escape.test').recordBookingSession({ ...actionInput, photo: null, missionSucceeded: false })
+    await new FourEscapeClient('https://mock.4escape.test').recordBookingSession({ ...actionInput, photo: null, missionSucceeded: true })
+
+    expect(sessionBodies).toHaveLength(2)
+    expect(sessionBodies[0]?.has('session.success')).toBe(false)
+    expect(sessionBodies[1]?.get('session.success')).toBe('1')
   })
 
   it('skips the photo endpoint when no optional photo is provided', async () => {

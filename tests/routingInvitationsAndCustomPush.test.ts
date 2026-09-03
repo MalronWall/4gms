@@ -56,6 +56,8 @@ describe('canonical application routes and invitations', () => {
       'availability',
       'unrecorded-sessions',
       'record-session',
+      'full-planning',
+      'full-planning-booking',
       'add-affiliation',
       'verify-affiliation',
       'stats-compensation',
@@ -97,6 +99,9 @@ describe('canonical application routes and invitations', () => {
     expect(app).toContain("openRouteModal('alerts')")
     expect(planning).toContain("openRouteModal('availability'")
     expect(planning).toContain("openRouteModal('record-session'")
+    expect(planning).toContain("openRouteModal('full-planning'")
+    expect(planning).toContain("openRouteModal('full-planning-booking'")
+    expect(planning).toContain('day: fullPlanningDayKey.value')
     expect(planning).toContain("route.modal === 'verify-affiliation'")
     expect(settings).toContain("openRouteModal('notification-guide')")
     expect(stats).toContain("openRouteModal('stats-compensation')")

@@ -3,6 +3,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Check, CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import FullPlanningModal from '../components/FullPlanningModal.vue'
+import IdentityCompactSelector from '../components/IdentityCompactSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import SessionRecordingModal from '../components/SessionRecordingModal.vue'
@@ -18,7 +20,7 @@ import { clearLastPlanningLocationId, readLastPlanningLocationId, saveLastPlanni
 import { readPendingInvitation } from '../invitation'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getCurrentAppRoute, navigateTo, openRouteModal, type AppRoute } from '../navigation'
 import { buildSessionRecordingFormData, type SessionRecordingSubmission } from '../sessionRecording'
-import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
+import type { AdminOtherSyncSchedule, AppSettingsResponse, AvailabilityResponse, FullPlanningScheduleProbeResponse, FullPlanningScheduleResponse, PlanningField, PlanningItem, PlanningLocation, PlanningViewMode } from '../types'
 
 const props = defineProps<{ isAdmin: boolean }>()
 
@@ -35,7 +37,6 @@ const temporarilyVisibleFocusCacheKey = ref('')
 const locations = ref<PlanningLocation[]>([])
 const selectedLocationId = ref<number | null>(null)
 const selectedGmId = ref('')
-const changingIdentity = ref(false)
 const items = ref<PlanningItem[]>([])
 const range = ref<{ start: string; end: string } | null>(null)
 const currentDayKeys = ref<{ civil: string; operational: string } | null>(null)
@@ -73,6 +74,14 @@ const unrecordedGamesLoading = ref(false)
 const selectedRecordingItem = ref<PlanningItem | null>(null)
 const recordingSubmitting = ref(false)
 const recordingNotice = ref<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
+const fullPlanningModalOpen = ref(false)
+const fullPlanningLoading = ref(false)
+const fullPlanningLoadingFromFourEscape = ref(false)
+const fullPlanningError = ref('')
+const fullPlanningSchedule = ref<FullPlanningScheduleResponse | null>(null)
+const fullPlanningSelectedItem = ref<PlanningItem | null>(null)
+const fullPlanningDayKey = ref(resolveCurrentPlanningDayKey(new Date(), 6))
+let fullPlanningRequestId = 0
 const availabilityModalOpen = ref(false)
 const availabilityDate = ref(getSecondUpcomingMonday())
 const availabilityLoading = ref(false)
@@ -549,7 +558,6 @@ const addAffiliation = async () => {
 const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   selectedLocationId.value = location.id
   selectedGmId.value = location.selectedGmId || ''
-  changingIdentity.value = Boolean(location.verifiedAt && !location.selectedGmId)
   credentialUsername.value = ''
   credentialPassword.value = ''
   savePersonalCredentials.value = location.hasStoredCredentials
@@ -559,6 +567,11 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   unrecordedGamesModalOpen.value = false
   selectedRecordingItem.value = null
   recordingNotice.value = null
+  fullPlanningModalOpen.value = false
+  fullPlanningSchedule.value = null
+  fullPlanningSelectedItem.value = null
+  fullPlanningLoadingFromFourEscape.value = false
+  fullPlanningError.value = ''
   rememberSelectedLocation(location.id)
 
   if (broadcast) {
@@ -633,7 +646,6 @@ const verifyAffiliation = async () => {
     selectedGmId.value = response.gmExternalId
     credentialUsername.value = ''
     credentialPassword.value = ''
-    changingIdentity.value = false
     inviteVerificationModalOpen.value = false
     if (getCurrentAppRoute().modal === 'verify-affiliation') closeRouteModal()
     window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
@@ -653,49 +665,40 @@ const verifyAffiliation = async () => {
   }
 }
 
-// Open the identity selector only when the user explicitly wants to change the saved GM.
-const editIdentity = () => {
-  selectedGmId.value = selectedLocation.value?.selectedGmId || ''
-  changingIdentity.value = true
-}
-
-// Close the identity selector without changing the stored profile.
-const cancelIdentityChange = () => {
-  if (!selectedLocation.value?.selectedGmId) {
+// Persist a Game Master identity immediately when it is selected from the searchable compact dropdown.
+const saveProfile = async (gmExternalId: string) => {
+  const location = selectedLocation.value
+  if (!location || !gmExternalId || savingProfile.value) return
+  if (location.selectedGmId === gmExternalId) {
+    selectedGmId.value = gmExternalId
     return
   }
 
-  selectedGmId.value = selectedLocation.value.selectedGmId
-  changingIdentity.value = false
-}
-
-// Persist the selected Game Master identity for the active location.
-const saveProfile = async () => {
-  if (!selectedLocation.value || !selectedGmId.value) {
-    return
-  }
-
+  const previousGmId = location.selectedGmId || ''
+  selectedGmId.value = gmExternalId
+  location.selectedGmId = gmExternalId
   savingProfile.value = true
   error.value = ''
 
   try {
-    await apiRequest(`/api/planning/locations/${selectedLocation.value.id}/profile`, {
+    await apiRequest(`/api/planning/locations/${location.id}/profile`, {
       method: 'PUT',
-      body: JSON.stringify({ gmExternalId: selectedGmId.value })
+      body: JSON.stringify({ gmExternalId })
     })
-    selectedLocation.value.selectedGmId = selectedGmId.value
-    planningMemory.delete(selectedLocation.value.id)
-    changingIdentity.value = false
+    location.selectedGmId = gmExternalId
+    planningMemory.delete(location.id)
     window.dispatchEvent(new CustomEvent('4gms-affiliation-changed', {
       detail: {
-        locationId: selectedLocation.value.id,
-        verifiedAt: selectedLocation.value.verifiedAt,
-        selectedGmId: selectedGmId.value,
-        hasStoredCredentials: selectedLocation.value.hasStoredCredentials
+        locationId: location.id,
+        verifiedAt: location.verifiedAt,
+        selectedGmId: gmExternalId,
+        hasStoredCredentials: location.hasStoredCredentials
       }
     }))
     await loadPlanningCache()
   } catch (caughtError) {
+    location.selectedGmId = previousGmId || null
+    selectedGmId.value = previousGmId
     error.value = getApiErrorMessage(caughtError, 'Impossible d’enregistrer ton identité')
   } finally {
     savingProfile.value = false
@@ -1330,6 +1333,112 @@ const showCredentialActionHint = () => {
   }
 }
 
+// Resolve the authoritative current day key whenever the Planning API already supplied it.
+const getDefaultFullPlanningDayKey = () => dayStartHour.value === 0
+  ? currentDayKeys.value?.civil || resolveCurrentPlanningDayKey(new Date(), 0)
+  : currentDayKeys.value?.operational || resolveCurrentPlanningDayKey(new Date(), 6)
+
+// Load one full-planning day, probing first so the UI can explicitly announce direct 4escape reads.
+const loadFullPlanning = async (
+  locationId = selectedLocationId.value,
+  reportError = false,
+  requestedDayKey = fullPlanningDayKey.value || getDefaultFullPlanningDayKey()
+) => {
+  if (!locationId || !selectedLocation.value?.verifiedAt) {
+    fullPlanningSchedule.value = null
+    return
+  }
+
+  const requestId = ++fullPlanningRequestId
+  const dayKey = requestedDayKey || getDefaultFullPlanningDayKey()
+  fullPlanningDayKey.value = dayKey
+  fullPlanningLoading.value = true
+  fullPlanningLoadingFromFourEscape.value = false
+  fullPlanningError.value = ''
+
+  try {
+    const query = `date=${encodeURIComponent(dayKey)}`
+    const probe = await apiRequest<FullPlanningScheduleProbeResponse>(
+      `/api/planning/locations/${locationId}/full-schedule?${query}&probe=1`
+    )
+
+    if (requestId !== fullPlanningRequestId || selectedLocationId.value !== locationId) return
+    fullPlanningDayKey.value = probe.dayKey
+    fullPlanningLoadingFromFourEscape.value = probe.requiresRemoteFetch
+
+    const response = await apiRequest<FullPlanningScheduleResponse>(
+      `/api/planning/locations/${locationId}/full-schedule?date=${encodeURIComponent(probe.dayKey)}`
+    )
+
+    if (requestId !== fullPlanningRequestId || selectedLocationId.value !== locationId) return
+
+    const selected = fullPlanningSelectedItem.value
+    fullPlanningSchedule.value = response
+    fullPlanningDayKey.value = response.dayKey
+
+    if (selected) {
+      fullPlanningSelectedItem.value = response.items.find(item =>
+        (selected.bookingId && item.bookingId === selected.bookingId) || item.cacheKey === selected.cacheKey
+      ) ?? null
+      if (!fullPlanningSelectedItem.value && getCurrentAppRoute().modal === 'full-planning-booking') {
+        openRouteModal('full-planning', { locationId, day: response.dayKey })
+      }
+    }
+  } catch (caughtError) {
+    if (requestId === fullPlanningRequestId && selectedLocationId.value === locationId && reportError) {
+      fullPlanningError.value = getApiErrorMessage(caughtError, 'Impossible de charger le planning entier')
+    }
+  } finally {
+    if (requestId === fullPlanningRequestId && selectedLocationId.value === locationId) {
+      fullPlanningLoading.value = false
+      fullPlanningLoadingFromFourEscape.value = false
+    }
+  }
+}
+
+const openFullPlanning = async (updateRoute = true) => {
+  fullPlanningModalOpen.value = true
+  fullPlanningSelectedItem.value = null
+  fullPlanningDayKey.value = getDefaultFullPlanningDayKey()
+
+  if (updateRoute) {
+    openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+    return
+  }
+
+  await loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value)
+}
+
+const closeFullPlanning = () => {
+  fullPlanningModalOpen.value = false
+  fullPlanningSelectedItem.value = null
+  fullPlanningRequestId += 1
+  closeRouteModal()
+}
+
+const changeFullPlanningDate = (dayKey: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) return
+  fullPlanningSelectedItem.value = null
+  fullPlanningDayKey.value = dayKey
+  openRouteModal('full-planning', { locationId: selectedLocationId.value, day: dayKey })
+}
+
+const openFullPlanningDetail = (item: PlanningItem) => {
+  fullPlanningModalOpen.value = true
+  fullPlanningSelectedItem.value = item
+  openRouteModal('full-planning-booking', {
+    locationId: selectedLocationId.value,
+    day: fullPlanningDayKey.value,
+    bookingId: item.bookingId || undefined,
+    cacheKey: item.cacheKey
+  })
+}
+
+const closeFullPlanningDetail = () => {
+  fullPlanningSelectedItem.value = null
+  openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+}
+
 // Read the independent two-week Stats queue without contacting 4escape.
 const loadUnrecordedGames = async (locationId = selectedLocationId.value, reportError = false) => {
   if (!locationId || !selectedLocation.value?.verifiedAt || !selectedLocation.value.selectedGmId) {
@@ -1724,6 +1833,7 @@ const handlePlanningPreferencesChanged = (event: Event) => {
 
   if (dayBoundaryChanged) {
     openDefaultPlanningDay()
+    if (fullPlanningModalOpen.value) void loadFullPlanning(selectedLocationId.value, true)
   }
 }
 
@@ -1808,7 +1918,6 @@ const handleUserContextChanged = async () => {
   locations.value = []
   selectedLocationId.value = null
   selectedGmId.value = ''
-  changingIdentity.value = false
   credentialUsername.value = ''
   credentialPassword.value = ''
   savePersonalCredentials.value = false
@@ -1827,6 +1936,11 @@ const handleUserContextChanged = async () => {
   inviteVerificationModalOpen.value = false
   unrecordedGamesModalOpen.value = false
   selectedRecordingItem.value = null
+  fullPlanningModalOpen.value = false
+  fullPlanningSchedule.value = null
+  fullPlanningSelectedItem.value = null
+  fullPlanningLoadingFromFourEscape.value = false
+  fullPlanningError.value = ''
   availabilityModalOpen.value = false
   clearAvailabilityNotice()
   await loadInitialData()
@@ -1844,6 +1958,7 @@ const handleRealtimeUpdate = (event: Event) => {
   if (detail.type === 'planning-updated' && detail.locationId === selectedLocationId.value) {
     if (detail.locationId) planningMemory.delete(detail.locationId)
     void loadPlanningCache()
+    if (fullPlanningModalOpen.value) void loadFullPlanning(detail.locationId)
   } else if (detail.type === 'stats-updated' && detail.locationId === selectedLocationId.value) {
     void loadUnrecordedGames(detail.locationId)
   } else if (detail.type === 'settings-updated') {
@@ -1862,6 +1977,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
       availabilityModalOpen.value = false
       unrecordedGamesModalOpen.value = false
       selectedRecordingItem.value = null
+      fullPlanningModalOpen.value = false
+      fullPlanningSelectedItem.value = null
     }
     return
   }
@@ -1877,6 +1994,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
     availabilityModalOpen.value = false
     unrecordedGamesModalOpen.value = false
     selectedRecordingItem.value = null
+    fullPlanningModalOpen.value = false
+    fullPlanningSelectedItem.value = null
     if (!affiliationModalOpen.value) openAffiliationModal(false)
     return
   }
@@ -1896,12 +2015,53 @@ const handlePlanningRouteChanged = async (event?: Event) => {
     availabilityModalOpen.value = false
     unrecordedGamesModalOpen.value = false
     selectedRecordingItem.value = null
+    fullPlanningModalOpen.value = false
+    fullPlanningSelectedItem.value = null
     inviteVerificationModalOpen.value = Boolean(selectedLocation.value && !selectedLocation.value.verifiedAt)
     if (!inviteVerificationModalOpen.value) closeRouteModal()
     return
   }
 
   inviteVerificationModalOpen.value = false
+
+  if (route.modal === 'full-planning' || route.modal === 'full-planning-booking') {
+    availabilityModalOpen.value = false
+    unrecordedGamesModalOpen.value = false
+    selectedRecordingItem.value = null
+
+    if (!selectedLocation.value?.verifiedAt) {
+      fullPlanningModalOpen.value = false
+      fullPlanningSelectedItem.value = null
+      closeRouteModal()
+      return
+    }
+
+    fullPlanningModalOpen.value = true
+    const routeDayKey = route.url.searchParams.get('day') || getDefaultFullPlanningDayKey()
+    fullPlanningDayKey.value = routeDayKey
+    if (
+      !fullPlanningSchedule.value
+      || fullPlanningSchedule.value.dayStartHour !== dayStartHour.value
+      || fullPlanningSchedule.value.dayKey !== routeDayKey
+    ) {
+      await loadFullPlanning(selectedLocationId.value, true, routeDayKey)
+    }
+
+    if (route.modal === 'full-planning-booking') {
+      const bookingId = route.url.searchParams.get('bookingId') || ''
+      const cacheKey = route.url.searchParams.get('cacheKey') || ''
+      fullPlanningSelectedItem.value = fullPlanningSchedule.value?.items.find(item =>
+        (bookingId && item.bookingId === bookingId) || (cacheKey && item.cacheKey === cacheKey)
+      ) ?? null
+      if (!fullPlanningSelectedItem.value) openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+    } else {
+      fullPlanningSelectedItem.value = null
+    }
+    return
+  }
+
+  fullPlanningModalOpen.value = false
+  fullPlanningSelectedItem.value = null
 
   if (route.modal === 'availability') {
     unrecordedGamesModalOpen.value = false
@@ -2080,36 +2240,22 @@ onUnmounted(() => {
         </form>
       </article>
 
-      <article v-else-if="selectedLocation && (changingIdentity || !selectedLocation.selectedGmId)" class="panel identity-panel">
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">{{ selectedLocation.label }}</p>
-            <h2>Qui es-tu dans 4escape ?</h2>
-          </div>
-          <button
-            v-if="selectedLocation.selectedGmId"
-            class="button button-ghost button-small"
-            type="button"
-            @click="cancelIdentityChange"
-          >
-            Annuler
-          </button>
+      <section v-else-if="selectedLocation && selectedLocation.verifiedAt && !selectedLocation.selectedGmId" class="identity-onboarding">
+        <div>
+          <p class="eyebrow">{{ selectedLocation.label }}</p>
+          <h2>Qui es-tu dans 4escape ?</h2>
         </div>
-
-        <div v-if="selectedLocation.gms.length" class="profile-selector">
-          <label class="field grow-field">
-            <span>Game Master</span>
-            <select v-model="selectedGmId">
-              <option value="" disabled>Sélectionner ton nom</option>
-              <option v-for="gm in selectedLocation.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
-            </select>
-          </label>
-          <button class="button button-primary" type="button" :disabled="!selectedGmId || savingProfile" @click="saveProfile">
-            {{ savingProfile ? 'Enregistrement…' : 'Valider' }}
-          </button>
-        </div>
+        <IdentityCompactSelector
+          v-if="selectedLocation.gms.length"
+          :members="selectedLocation.gms"
+          :selected-id="selectedGmId"
+          selected-name=""
+          :saving="savingProfile"
+          force-open
+          @select="saveProfile"
+        />
         <AppAlert v-else type="error">Aucun GM n’a été récupéré pour cet établissement.</AppAlert>
-      </article>
+      </section>
 
       <section v-if="selectedLocation && selectedLocation.verifiedAt && selectedLocation.selectedGmId" class="schedule-section">
         <div class="planning-context-layout">
@@ -2119,12 +2265,22 @@ onUnmounted(() => {
               <h2>{{ formatRange() }}</h2>
             </div>
 
+            <button
+              class="button button-outline button-small full-planning-open-button"
+              type="button"
+              @click="openFullPlanning()"
+            >
+              Voir planning entier
+            </button>
+
             <div class="planning-identity-actions">
-              <button class="identity-compact" type="button" title="Changer de Game Master" @click="editIdentity">
-                <span>GM</span>
-                <strong>{{ selectedGmName }}</strong>
-                <small>Changer</small>
-              </button>
+              <IdentityCompactSelector
+                :members="selectedLocation.gms"
+                :selected-id="selectedLocation.selectedGmId || ''"
+                :selected-name="selectedGmName"
+                :saving="savingProfile"
+                @select="saveProfile"
+              />
 
               <button
                 v-if="isAdmin"
@@ -2610,6 +2766,21 @@ onUnmounted(() => {
 
       </article>
     </div>
+
+    <FullPlanningModal
+      v-if="fullPlanningModalOpen"
+      :location-label="selectedLocation?.label || ''"
+      :loading="fullPlanningLoading"
+      :loading-from-four-escape="fullPlanningLoadingFromFourEscape"
+      :error="fullPlanningError"
+      :day-key="fullPlanningDayKey"
+      :schedule="fullPlanningSchedule"
+      :selected-item="fullPlanningSelectedItem"
+      @close="closeFullPlanning"
+      @select="openFullPlanningDetail"
+      @close-detail="closeFullPlanningDetail"
+      @change-date="changeFullPlanningDate"
+    />
 
     <SessionRecordingModal
       v-if="selectedRecordingItem"

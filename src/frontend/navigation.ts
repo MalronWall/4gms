@@ -6,6 +6,8 @@ export type RouteModal =
   | 'availability'
   | 'unrecorded-sessions'
   | 'record-session'
+  | 'full-planning'
+  | 'full-planning-booking'
   | 'add-affiliation'
   | 'verify-affiliation'
   | 'stats-compensation'
@@ -37,6 +39,8 @@ export const ROUTE_MODALS = new Set<RouteModal>([
   'availability',
   'unrecorded-sessions',
   'record-session',
+  'full-planning',
+  'full-planning-booking',
   'add-affiliation',
   'verify-affiliation',
   'stats-compensation',
@@ -48,7 +52,7 @@ export const ROUTE_MODALS = new Set<RouteModal>([
   'notification-recipients'
 ])
 
-const MODAL_CONTEXT_KEYS = ['bookingId', 'userId', 'feedbackId', 'historyId']
+const MODAL_CONTEXT_KEYS = ['bookingId', 'cacheKey', 'userId', 'feedbackId', 'historyId', 'day']
 let browserNavigationStarted = false
 
 // Keep malformed user-provided paths from breaking the application shell.

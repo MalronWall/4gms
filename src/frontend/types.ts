@@ -167,6 +167,26 @@ export interface PlanningItem {
   isNotificationTombstone?: boolean
 }
 
+export type FullPlanningScheduleSource = 'planning-cache' | 'stats' | '4escape'
+
+export interface FullPlanningScheduleProbeResponse {
+  dayKey: string
+  dayStartHour: 0 | 6
+  source: FullPlanningScheduleSource
+  requiresRemoteFetch: boolean
+}
+
+export interface FullPlanningScheduleResponse {
+  dayKey: string
+  dayStartHour: 0 | 6
+  source: FullPlanningScheduleSource
+  items: PlanningItem[]
+  gms: GmMember[]
+  currentLocalTimestamp: string
+  lastSyncAt: string | null
+  lastSyncError: string | null
+}
+
 export type PlanningViewMode = 'cards' | 'table' | 'timeline'
 
 export type PlanningField =

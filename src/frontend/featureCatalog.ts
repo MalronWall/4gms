@@ -31,9 +31,10 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
       {
         id: 'planning-display',
         title: 'Affichage et navigation',
-        description: 'Trois présentations adaptées à l’écran et des informations configurables.',
+        description: 'Trois vues principales adaptées à l’écran, un planning entier plein écran et des informations configurables.',
         items: [
           { title: 'Vues cartes, timeline et tableau', description: 'La vue tableau bascule automatiquement vers la timeline sur petit écran.' },
+          { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec tableau à repères compacts 30 minutes en paysage ou 1 heure en portrait, créneaux proportionnels et empilés en cas de chevauchement, indicateurs paiement/en appel, mode mobile portrait automatiquement compact, vrais créneaux libres gris sur fond transparent et scroll vertical tactile de la modale entière, ou liste repliée par défaut regroupée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
           { title: 'Filtres du planning', description: 'Afficher seulement les parties réservées, masquer les créneaux passés et choisir le début de journée à 00:00 ou 06:00.' },
           { title: 'Champs personnalisables', description: 'Choisir les statuts, contacts, paiements, commentaires, icônes et autres informations affichées.' },
           { title: 'Compte à rebours', description: 'Voir le temps restant d’une partie active et le lancement des astreintes prévues dans les deux prochaines heures.' }
@@ -109,6 +110,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Lien ou code d’invitation', description: 'Rejoindre un établissement depuis un code ou un lien partageable, y compris après installation mobile.' },
           { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer facultativement ses accès chiffrés pour les actions personnelles.' },
+          { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement.' },
           { title: 'Ordre des établissements', description: 'Réorganiser l’ordre partagé entre Paramètres et Planning.' }
         ]
       },

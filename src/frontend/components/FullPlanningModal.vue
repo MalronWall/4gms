@@ -1,0 +1,530 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
+import {
+  FULL_PLANNING_GRID_STEP_MINUTES,
+  FULL_PLANNING_PORTRAIT_GRID_STEP_MINUTES,
+  buildFullPlanningGrid,
+  buildFullPlanningList,
+  buildFullPlanningRoomLayout,
+  getFullPlanningGridPosition,
+  getFullPlanningSlotState,
+  getFullPlanningTemporalState,
+  getPlanningGmInitials,
+  getPlanningGmNames,
+  isPlanningPaymentIncomplete,
+  shiftFullPlanningDayKey,
+  shouldShowFullPlanningNowDivider,
+  type FullPlanningListMode
+} from '../fullPlanning'
+import type { FullPlanningScheduleResponse, PlanningItem } from '../types'
+
+const props = defineProps<{
+  locationLabel: string
+  loading: boolean
+  loadingFromFourEscape: boolean
+  error: string
+  dayKey: string
+  schedule: FullPlanningScheduleResponse | null
+  selectedItem: PlanningItem | null
+}>()
+
+const emit = defineEmits<{
+  close: []
+  select: [item: PlanningItem]
+  closeDetail: []
+  changeDate: [dayKey: string]
+}>()
+
+const primaryView = ref<'table' | 'list'>('table')
+const listMode = ref<FullPlanningListMode>('gm')
+const dateInput = ref<HTMLInputElement | null>(null)
+const roomTooltip = ref<{ id: string; label: string; top: number; left: number } | null>(null)
+const roomTooltipElement = ref<HTMLElement | null>(null)
+let roomTooltipTimer: ReturnType<typeof setTimeout> | null = null
+let roomTooltipOutsideListenerScheduled = false
+const FULL_PLANNING_LANE_HEIGHT_PX = 52
+
+type ScrollLockSnapshot = {
+  scrollX: number
+  scrollY: number
+  htmlOverflow: string
+  htmlOverscrollBehavior: string
+  bodyPosition: string
+  bodyTop: string
+  bodyLeft: string
+  bodyRight: string
+  bodyWidth: string
+  bodyOverflow: string
+  bodyOverscrollBehavior: string
+}
+
+let scrollLockSnapshot: ScrollLockSnapshot | null = null
+
+// Freeze the document behind the fullscreen modal while preserving its exact scroll position.
+const lockBackgroundScroll = () => {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || scrollLockSnapshot) return
+
+  const html = document.documentElement
+  const body = document.body
+  scrollLockSnapshot = {
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    htmlOverflow: html.style.overflow,
+    htmlOverscrollBehavior: html.style.overscrollBehavior,
+    bodyPosition: body.style.position,
+    bodyTop: body.style.top,
+    bodyLeft: body.style.left,
+    bodyRight: body.style.right,
+    bodyWidth: body.style.width,
+    bodyOverflow: body.style.overflow,
+    bodyOverscrollBehavior: body.style.overscrollBehavior
+  }
+
+  html.style.overflow = 'hidden'
+  html.style.overscrollBehavior = 'none'
+  body.style.position = 'fixed'
+  body.style.top = `-${scrollLockSnapshot.scrollY}px`
+  body.style.left = `-${scrollLockSnapshot.scrollX}px`
+  body.style.right = '0'
+  body.style.width = '100%'
+  body.style.overflow = 'hidden'
+  body.style.overscrollBehavior = 'none'
+}
+
+// Restore the page exactly as it was before the fullscreen modal captured scrolling.
+const unlockBackgroundScroll = () => {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !scrollLockSnapshot) return
+
+  const snapshot = scrollLockSnapshot
+  const html = document.documentElement
+  const body = document.body
+  html.style.overflow = snapshot.htmlOverflow
+  html.style.overscrollBehavior = snapshot.htmlOverscrollBehavior
+  body.style.position = snapshot.bodyPosition
+  body.style.top = snapshot.bodyTop
+  body.style.left = snapshot.bodyLeft
+  body.style.right = snapshot.bodyRight
+  body.style.width = snapshot.bodyWidth
+  body.style.overflow = snapshot.bodyOverflow
+  body.style.overscrollBehavior = snapshot.bodyOverscrollBehavior
+  scrollLockSnapshot = null
+  window.scrollTo(snapshot.scrollX, snapshot.scrollY)
+}
+
+const items = computed(() => props.schedule?.items ?? [])
+const members = computed(() => props.schedule?.gms ?? [])
+const isPortraitViewport = ref(false)
+const isCompactPortraitViewport = ref(false)
+let portraitMediaQuery: MediaQueryList | null = null
+let compactPortraitMediaQuery: MediaQueryList | null = null
+const compactPortraitEnabled = computed(() => isCompactPortraitViewport.value)
+const gridStepMinutes = computed(() => isPortraitViewport.value
+  ? FULL_PLANNING_PORTRAIT_GRID_STEP_MINUTES
+  : FULL_PLANNING_GRID_STEP_MINUTES)
+const grid = computed(() => buildFullPlanningGrid(items.value, gridStepMinutes.value))
+const roomLayouts = computed(() => new Map(grid.value.rooms.map(room => {
+  const roomItems = items.value.filter(item => (item.roomId || item.roomName) === room.id)
+  return [room.id, buildFullPlanningRoomLayout(roomItems)]
+})))
+const listGroups = computed(() => buildFullPlanningList(items.value, members.value, listMode.value))
+const currentLocalTimestamp = computed(() => props.schedule?.currentLocalTimestamp || '')
+const gridStyle = computed(() => ({
+  '--full-planning-time-count': String(Math.max(1, grid.value.times.length)),
+  '--full-planning-room-count': String(Math.max(1, grid.value.rooms.length))
+}))
+
+const formatTime = (value: string | null | undefined) => value?.slice(11, 16) || '—'
+
+const formatHorizontalStartTime = (value: string | null | undefined) => {
+  const time = formatTime(value)
+  return time === '—' ? time : time.replace(':', 'h')
+}
+
+const formatCompactStartTime = (value: string | null | undefined) => {
+  const time = formatTime(value)
+  if (time === '—') return { hours: '—', minutes: '' }
+  const [hours = '00', minutes = '00'] = time.split(':')
+  return { hours: `${hours}h`, minutes: `${minutes}m` }
+}
+
+const formatDate = (dayKey: string) => {
+  const date = new Date(`${dayKey}T12:00:00`)
+  if (Number.isNaN(date.getTime())) return dayKey
+  return new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(date)
+}
+
+const formatHeaderDate = (dayKey: string) => {
+  const date = new Date(`${dayKey}T12:00:00`)
+  if (Number.isNaN(date.getTime())) return dayKey
+  return new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }).format(date)
+}
+
+const formatMoney = (value: number | null | undefined) => typeof value === 'number'
+  ? new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' }).format(value)
+  : '—'
+
+const formatPayment = (item: PlanningItem) => {
+  if (!item.isBooked) return 'Non applicable'
+  if (item.paymentStatus === 'paid') return 'Payé'
+  if (item.paymentStatus === 'unpaid') return 'Paiement incomplet'
+  return 'Inconnu'
+}
+
+const formatRecordedState = (item: PlanningItem) => {
+  if (!item.isBooked) return 'Aucune réservation'
+  if (item.isSessionRecorded === true) return 'Enregistrée'
+  return 'Pas encore enregistrée'
+}
+
+const getGridRoomLayout = (roomId: string) => roomLayouts.value.get(roomId) ?? { laneCount: 1, items: [] }
+
+const getGridLaneHeight = () => compactPortraitEnabled.value ? 76 : FULL_PLANNING_LANE_HEIGHT_PX
+
+const getGridTimelineStyle = (roomId: string) => ({
+  '--full-planning-time-count': String(Math.max(1, grid.value.times.length)),
+  minHeight: `${getGridRoomLayout(roomId).laneCount * getGridLaneHeight()}px`
+})
+
+const getGridItemStyle = (item: PlanningItem, lane: number) => {
+  const position = getFullPlanningGridPosition(item, grid.value)
+  if (!position) return { display: 'none' }
+
+  const laneHeight = getGridLaneHeight()
+  return {
+    left: `${position.leftPercent}%`,
+    width: `${position.widthPercent}%`,
+    top: `${lane * laneHeight + 3}px`,
+    height: `${laneHeight - 6}px`
+  }
+}
+
+const detailRows = computed(() => {
+  const item = props.selectedItem
+  if (!item) return []
+
+  return [
+    ['Date', item.start.slice(0, 10)],
+    ['Début', formatTime(item.start)],
+    ['Fin', formatTime(item.end)],
+    ['Salle', item.roomName || '—'],
+    ['Game Master', props.schedule?.gms ? getPlanningGmNames(item, props.schedule.gms).join(', ') || 'Sans GM' : '—'],
+    ['Réservation', item.isBooked ? 'Oui' : 'Non'],
+    ['Session', formatRecordedState(item)],
+    ['Statut session', item.sessionStatus || '—'],
+    ['Joueurs', item.playerCount ?? '—'],
+    ['Équipes', item.teamCount ?? '—'],
+    ['Client', item.customerName || '—'],
+    ['Téléphone', item.phoneNumber || '—'],
+    ['Email', item.customerEmail || '—'],
+    ['Référence', item.bookingReference || '—'],
+    ['Source', item.bookingSource || '—'],
+    ['Paiement', formatPayment(item)],
+    ['Total', formatMoney(item.amountTotal)],
+    ['Payé', formatMoney(item.amountPaid)],
+    ['Reste dû', formatMoney(item.remainingDue)],
+    ['En appel', item.availableOnCall === true ? 'Oui' : 'Non']
+  ]
+})
+
+// Remove the floating room tooltip and every pending automatic-close listener/timer.
+const closeRoomTooltip = () => {
+  roomTooltip.value = null
+
+  if (roomTooltipTimer) {
+    clearTimeout(roomTooltipTimer)
+    roomTooltipTimer = null
+  }
+
+  document.removeEventListener('pointerdown', closeRoomTooltip)
+  roomTooltipOutsideListenerScheduled = false
+}
+
+// Render room names outside the sticky table so following rows can never clip the tooltip.
+const toggleRoomTooltip = async (event: MouseEvent, room: { id: string; name: string }) => {
+  event.stopPropagation()
+
+  if (roomTooltip.value?.id === room.id) {
+    closeRoomTooltip()
+    return
+  }
+
+  closeRoomTooltip()
+  const target = event.currentTarget as HTMLElement
+  const bounds = target.getBoundingClientRect()
+  roomTooltip.value = { id: room.id, label: room.name, top: bounds.bottom + 6, left: Math.max(10, bounds.left) }
+  await nextTick()
+
+  if (roomTooltip.value?.id === room.id && roomTooltipElement.value) {
+    const tooltipBounds = roomTooltipElement.value.getBoundingClientRect()
+    const left = Math.max(10, Math.min(bounds.left, window.innerWidth - tooltipBounds.width - 10))
+    const belowTop = bounds.bottom + 6
+    const top = belowTop + tooltipBounds.height <= window.innerHeight - 10
+      ? belowTop
+      : Math.max(10, bounds.top - tooltipBounds.height - 6)
+    roomTooltip.value = { ...roomTooltip.value, top, left }
+  }
+
+  roomTooltipTimer = setTimeout(closeRoomTooltip, 3000)
+  roomTooltipOutsideListenerScheduled = true
+  setTimeout(() => {
+    if (roomTooltipOutsideListenerScheduled && roomTooltip.value) {
+      document.addEventListener('pointerdown', closeRoomTooltip, { once: true })
+    }
+  }, 0)
+}
+
+// Ask the browser for its native date picker while keeping a compact custom header button.
+const openDatePicker = () => {
+  const input = dateInput.value
+  if (!input) return
+
+  if (typeof input.showPicker === 'function') input.showPicker()
+  else {
+    input.focus()
+    input.click()
+  }
+}
+
+// Load the exact calendar day selected by the native date input.
+const handleDateInput = (event: Event) => {
+  const dayKey = (event.target as HTMLInputElement).value
+  if (dayKey) emit('changeDate', dayKey)
+}
+
+// Move the full planning by exactly one displayed planning day.
+const shiftDate = (days: number) => emit('changeDate', shiftFullPlanningDayKey(props.dayKey, days))
+
+const isCurrentEntry = (item: PlanningItem) => item.isBooked && currentLocalTimestamp.value
+  ? getFullPlanningTemporalState(item, currentLocalTimestamp.value) === 'current'
+  : false
+
+// Keep grid markers and the forced compact mobile layout synchronized with the viewport.
+const updateViewportModes = () => {
+  isPortraitViewport.value = portraitMediaQuery?.matches ?? false
+  isCompactPortraitViewport.value = compactPortraitMediaQuery?.matches ?? false
+}
+
+onMounted(() => {
+  lockBackgroundScroll()
+  portraitMediaQuery = window.matchMedia('(orientation: portrait)')
+  compactPortraitMediaQuery = window.matchMedia('(orientation: portrait) and (max-width: 700px) and (hover: none) and (pointer: coarse)')
+  updateViewportModes()
+  portraitMediaQuery.addEventListener('change', updateViewportModes)
+  compactPortraitMediaQuery.addEventListener('change', updateViewportModes)
+})
+
+onBeforeUnmount(() => {
+  closeRoomTooltip()
+  portraitMediaQuery?.removeEventListener('change', updateViewportModes)
+  compactPortraitMediaQuery?.removeEventListener('change', updateViewportModes)
+  portraitMediaQuery = null
+  compactPortraitMediaQuery = null
+  unlockBackgroundScroll()
+})
+</script>
+
+<template>
+  <div class="modal-overlay full-planning-overlay" role="dialog" aria-modal="true" aria-labelledby="full-planning-title">
+    <section class="full-planning-modal">
+      <header class="full-planning-header">
+        <div class="full-planning-heading-block">
+          <p class="eyebrow full-planning-location-label">{{ locationLabel }}</p>
+          <h2 id="full-planning-title">Planning entier</h2>
+        </div>
+
+        <div class="full-planning-date-block">
+          <div class="full-planning-date-navigation" aria-label="Navigation par date">
+            <button class="icon-button" type="button" aria-label="Jour précédent" @click="shiftDate(-1)"><ChevronLeft :size="20" /></button>
+            <button class="full-planning-date-button" type="button" :title="formatDate(dayKey)" @click="openDatePicker">
+              {{ formatHeaderDate(dayKey) }}
+            </button>
+            <input ref="dateInput" class="full-planning-native-date-input" type="date" :value="dayKey" tabindex="-1" aria-hidden="true" @change="handleDateInput">
+            <button class="icon-button" type="button" aria-label="Jour suivant" @click="shiftDate(1)"><ChevronRight :size="20" /></button>
+          </div>
+          <p v-if="schedule" class="muted compact full-planning-day-range">
+            Journée de {{ schedule.dayStartHour === 6 ? '06:00 → 06:00' : '00:00 → 00:00' }}
+          </p>
+        </div>
+
+        <button class="icon-button full-planning-close-button" type="button" aria-label="Fermer" @click="emit('close')"><X :size="22" /></button>
+      </header>
+
+      <div class="full-planning-view-tabs" role="tablist" aria-label="Vue du planning entier">
+        <button type="button" :class="{ active: primaryView === 'table' }" @click="primaryView = 'table'">Tableau</button>
+        <button type="button" :class="{ active: primaryView === 'list' }" @click="primaryView = 'list'">Liste</button>
+      </div>
+
+      <div v-if="loading" class="full-planning-state">
+        <strong>{{ loadingFromFourEscape ? 'Recherche des informations sur 4escape…' : 'Chargement du planning…' }}</strong>
+        <small v-if="loadingFromFourEscape">Cette consultation est temporaire et ne sera pas enregistrée dans 4GMs.</small>
+      </div>
+      <div v-else-if="error" class="full-planning-state full-planning-state-error">{{ error }}</div>
+      <div v-else-if="!schedule || schedule.items.length === 0" class="full-planning-state">
+        <strong>Aucun créneau sur cette journée.</strong>
+        <small v-if="schedule?.source === 'stats'">Journée lue depuis l’historique Stats.</small>
+        <small v-else-if="schedule?.source === '4escape'">Données consultées directement sur 4escape sans être enregistrées.</small>
+      </div>
+
+      <template v-else>
+        <p v-if="schedule.source === 'stats'" class="full-planning-source-note">Historique chargé depuis les données Stats disponibles dans 4GMs.</p>
+        <p v-else-if="schedule.source === '4escape'" class="full-planning-source-note">Planning chargé directement depuis 4escape · aucune donnée de cette consultation n’a été enregistrée dans 4GMs.</p>
+
+        <section v-if="primaryView === 'table'" class="full-planning-table-view" :class="{ 'is-compact-portrait': compactPortraitEnabled }">
+          <div class="full-planning-rotate-hint">Tourner votre écran pour mieux voir</div>
+
+          <div class="full-planning-legend" aria-label="Légende du planning entier">
+            <span><i class="full-planning-legend-color state-empty"></i>Aucune réservation pour le moment</span>
+            <span><i class="full-planning-legend-color state-recorded"></i>Réservation enregistrée</span>
+            <span><i class="full-planning-legend-color state-unrecorded"></i>Réservation à enregistrer</span>
+            <span><i class="full-planning-legend-color state-unrecorded-comment"></i>Réservation à enregistrer avec commentaire</span>
+            <span class="full-planning-legend-symbols">
+              <span><strong>📞</strong>En appel</span>
+              <span><strong>💲</strong>Paiement incomplet</span>
+            </span>
+          </div>
+
+          <div class="full-planning-grid-scroll" :class="{ 'is-compact-portrait': compactPortraitEnabled }" @scroll.passive="closeRoomTooltip">
+            <table class="full-planning-grid" :class="{ 'is-compact-portrait': compactPortraitEnabled }" :style="gridStyle">
+              <colgroup>
+                <col class="full-planning-room-column">
+                <col v-for="time in grid.times" :key="`col-${time.key}`" class="full-planning-time-column">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th class="full-planning-room-heading">Salle</th>
+                  <th v-for="time in grid.times" :key="time.key" class="full-planning-time-heading">{{ time.label }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="room in grid.rooms" :key="room.id">
+                  <th class="full-planning-room-name" scope="row">
+                    <button type="button" :aria-expanded="roomTooltip?.id === room.id" @click="toggleRoomTooltip($event, room)">
+                      <span>{{ room.name }}</span>
+                    </button>
+                  </th>
+                  <td class="full-planning-room-timeline-cell" :colspan="Math.max(1, grid.times.length)">
+                    <div class="full-planning-room-timeline" :style="getGridTimelineStyle(room.id)">
+                      <span v-for="time in grid.times" :key="`${room.id}-background-${time.key}`" class="full-planning-grid-empty-cell" aria-hidden="true"></span>
+                      <button
+                        v-for="laneItem in getGridRoomLayout(room.id).items"
+                        :key="laneItem.item.cacheKey"
+                        type="button"
+                        class="full-planning-slot"
+                        :class="`state-${getFullPlanningSlotState(laneItem.item)}`"
+                        :style="getGridItemStyle(laneItem.item, laneItem.lane)"
+                        :title="`${laneItem.item.roomName} · ${formatTime(laneItem.item.start)} → ${formatTime(laneItem.item.end)}`"
+                        @click="emit('select', laneItem.item)"
+                      >
+                        <template v-if="compactPortraitEnabled">
+                          <span class="full-planning-slot-time full-planning-slot-hour">{{ formatCompactStartTime(laneItem.item.start).hours }}</span>
+                          <span class="full-planning-slot-time full-planning-slot-minute">{{ formatCompactStartTime(laneItem.item.start).minutes }}</span>
+                          <span class="full-planning-slot-gm">{{ getPlanningGmInitials(laneItem.item, members) }}</span>
+                          <span v-if="isPlanningPaymentIncomplete(laneItem.item) || laneItem.item.availableOnCall === true" class="full-planning-slot-alerts">
+                            <span v-if="laneItem.item.availableOnCall === true" class="full-planning-on-call-alert" aria-label="En appel">📞</span>
+                            <span v-if="isPlanningPaymentIncomplete(laneItem.item)" class="full-planning-payment-alert" aria-label="Paiement incomplet">💲</span>
+                          </span>
+                        </template>
+                        <template v-else>
+                          <span class="full-planning-slot-time">{{ formatHorizontalStartTime(laneItem.item.start) }}</span>
+                          <span class="full-planning-slot-gm">{{ getPlanningGmInitials(laneItem.item, members) }}</span>
+                          <span v-if="isPlanningPaymentIncomplete(laneItem.item) || laneItem.item.availableOnCall === true" class="full-planning-slot-alerts">
+                            <span v-if="laneItem.item.availableOnCall === true" class="full-planning-on-call-alert" aria-label="En appel">📞</span>
+                            <span v-if="isPlanningPaymentIncomplete(laneItem.item)" class="full-planning-payment-alert" aria-label="Paiement incomplet">💲</span>
+                          </span>
+                        </template>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section v-else class="full-planning-list-view">
+          <div class="full-planning-list-tabs" role="tablist" aria-label="Regroupement de la liste">
+            <button type="button" :class="{ active: listMode === 'gm' }" @click="listMode = 'gm'">Par GM</button>
+            <button type="button" :class="{ active: listMode === 'room' }" @click="listMode = 'room'">Par salle</button>
+          </div>
+
+          <div class="full-planning-list-groups">
+            <details v-for="group in listGroups" :key="group.key" class="full-planning-list-group">
+              <summary>{{ group.label }}</summary>
+              <ul>
+                <template v-for="(entry, index) in group.items" :key="`${entry.item.cacheKey}-${entry.counterpart}`">
+                  <li v-if="currentLocalTimestamp && shouldShowFullPlanningNowDivider(group.items, index, currentLocalTimestamp)" class="full-planning-now-divider" aria-hidden="true">
+                    <hr>
+                  </li>
+                  <li :class="{ 'is-current': isCurrentEntry(entry.item) }">
+                    <button type="button" @click="emit('select', entry.item)">
+                      <strong>{{ formatTime(entry.item.start) }}</strong>
+                      <span>: {{ entry.counterpart }}</span>
+                      <span v-if="entry.item.availableOnCall === true" aria-label="En appel"> 📞</span>
+                      <span v-if="isPlanningPaymentIncomplete(entry.item)" aria-label="Paiement incomplet"> 💲</span>
+                    </button>
+                  </li>
+                </template>
+              </ul>
+            </details>
+          </div>
+        </section>
+      </template>
+    </section>
+
+    <Teleport to="body">
+      <div
+        v-if="roomTooltip"
+        ref="roomTooltipElement"
+        class="full-planning-room-tooltip"
+        role="tooltip"
+        :style="{ top: `${roomTooltip.top}px`, left: `${roomTooltip.left}px` }"
+        @pointerdown.stop
+      >
+        {{ roomTooltip.label }}
+      </div>
+    </Teleport>
+
+    <div v-if="selectedItem" class="modal-overlay full-planning-detail-overlay" role="dialog" aria-modal="true" aria-labelledby="full-planning-detail-title" @click.self="emit('closeDetail')">
+      <article class="modal-card full-planning-detail-modal">
+        <div class="modal-heading">
+          <div>
+            <p class="eyebrow">{{ selectedItem.roomName }} · {{ formatTime(selectedItem.start) }}</p>
+            <h2 id="full-planning-detail-title">Détails du créneau</h2>
+          </div>
+          <button class="icon-button" type="button" aria-label="Fermer les détails" @click="emit('closeDetail')"><X :size="20" /></button>
+        </div>
+
+        <dl class="full-planning-detail-grid">
+          <div v-for="([label, value], index) in detailRows" :key="`${label}-${index}`">
+            <dt>{{ label }}</dt>
+            <dd>{{ value }}</dd>
+          </div>
+        </dl>
+
+        <section v-if="selectedItem.bookingObservation || selectedItem.clientObservation || selectedItem.observations" class="full-planning-detail-section">
+          <h3>Commentaires et observations</h3>
+          <p v-if="selectedItem.bookingObservation"><strong>Réservation :</strong> {{ selectedItem.bookingObservation }}</p>
+          <p v-if="selectedItem.clientObservation"><strong>Client :</strong> {{ selectedItem.clientObservation }}</p>
+          <p v-if="selectedItem.observations"><strong>Planning :</strong> {{ selectedItem.observations }}</p>
+        </section>
+
+        <section v-if="selectedItem.orderComments?.length" class="full-planning-detail-section">
+          <h3>Commentaires de commande</h3>
+          <article v-for="(comment, index) in selectedItem.orderComments" :key="`${comment.createdAt || 'comment'}-${index}`" class="full-planning-order-comment">
+            <strong>{{ comment.author || '4escape' }}</strong>
+            <small v-if="comment.createdAt">{{ comment.createdAt }}</small>
+            <p>{{ comment.content }}</p>
+          </article>
+        </section>
+
+        <section v-if="selectedItem.iconUrls?.length" class="full-planning-detail-section">
+          <h3>Images</h3>
+          <div class="planning-inline-icons full-planning-detail-images">
+            <img v-for="icon in selectedItem.iconUrls" :key="icon" class="full-planning-detail-image" :src="icon" alt="" loading="lazy">
+          </div>
+        </section>
+      </article>
+    </div>
+  </div>
+</template>

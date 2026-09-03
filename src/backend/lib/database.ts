@@ -3243,6 +3243,21 @@ export const listPlanningHistory = (database: AppDatabase, locationId: number, m
     }
   })
 
+// Read the complete Stats-backed planning rows inside one arbitrary local planning window.
+export const listPlanningHistoryRange = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string
+) => (database.prepare(`
+  SELECT ${planningHistorySelect}
+  FROM planning_history
+  WHERE location_id = ?
+    AND replace(start_at, ' ', 'T') >= ?
+    AND replace(start_at, ' ', 'T') < ?
+  ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
+`).all(locationId, start, end) as PlanningHistoryRow[]).map(mapPlanningHistoryRow)
+
 // Read recent booked Stats rows before source-level recording-state reconciliation.
 export const listPlanningHistorySessionCandidates = (
   database: AppDatabase,

@@ -2568,13 +2568,18 @@ export class FourEscapeClient {
     }
 
     const sessionBody = new URLSearchParams({
-      'session.success': input.missionSucceeded ? '1' : '0',
       'session.score': input.score,
       'session.time_minutes': String(input.timeMinutes),
       'session.time_seconds': String(input.timeSeconds),
       'session.rating_game_master': input.ratingGameMaster ? '1' : '0',
       'session.video_url': input.videoUrl
     })
+
+    // 4escape treats the presence of the checkbox field as truthy, even when its string value is "0".
+    // Match the native unchecked-checkbox request instead: omit the field entirely when the mission failed.
+    if (input.missionSucceeded) {
+      sessionBody.set('session.success', '1')
+    }
     await this.submitBookingAction(
       `/admin/bookings/${bookingId}/session-informations-edit-json`,
       sessionBody,
