@@ -167,7 +167,7 @@ describe('planning actions and availability', () => {
     expect(styles).toMatch(/\.full-planning-overlay\s*\{[^}]*overscroll-behavior:\s*none/s)
     expect(styles).toMatch(/\.full-planning-modal\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scroll-padding-bottom:\s*calc\(max\(18px, env\(safe-area-inset-bottom\)\) \+ 12px\)[^}]*-webkit-overflow-scrolling:\s*touch/s)
     expect(styles).toMatch(/\.full-planning-modal::after\s*\{[^}]*safe-area-inset-bottom[^}]*pointer-events:\s*none/s)
-    expect(styles).toMatch(/\.full-planning-header\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/s)
+    expect(styles).toMatch(/\.full-planning-header\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto auto/s)
     expect(styles).toMatch(/\.full-planning-table-view,\s*\.full-planning-list-view\s*\{[^}]*flex:\s*0 0 auto[^}]*overflow:\s*visible/s)
     expect(styles).toMatch(/\.full-planning-grid-scroll\s*\{[^}]*flex:\s*0 0 auto[^}]*overflow-x:\s*auto[^}]*overflow-y:\s*hidden[^}]*touch-action:\s*pan-x pan-y/s)
     expect(styles).toMatch(/@media \(orientation: landscape\)[\s\S]*?\.full-planning-grid-scroll\s*\{[^}]*flex:\s*0 0 auto[^}]*overflow:\s*visible[^}]*touch-action:\s*auto/s)
