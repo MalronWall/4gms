@@ -1,9 +1,10 @@
 import {
   findLocationById,
-  findUnrecordedPlanningHistoryBooking,
   getUserGmProfile,
   listGmMembers,
-  listUnrecordedPlanningHistory,
+  listPlanningCache,
+  listPlanningHistorySessionCandidates,
+  listRecordedBookingSessionIds,
   markPlanningHistorySessionRecorded,
   type AppDatabase
 } from '../lib/database.js'
@@ -13,6 +14,7 @@ import { resolveGmExternalIds } from './gmAliases.js'
 import { realtimeService } from './realtimeService.js'
 import { shiftCivilDay } from './statsSyncService.js'
 import { readUserEscapeCredentials } from './userEscapeCredentialService.js'
+import type { PlanningItem } from '../types.js'
 
 export const MAX_SESSION_PHOTO_BYTES = 12 * 1024 * 1024
 
@@ -53,6 +55,71 @@ export const getUnrecordedSessionRange = (now: Date, timezone: string) => {
   }
 }
 
+interface SessionCandidateState {
+  candidate: PlanningItem | null
+  candidatePriority: number
+  remotelyRecorded: boolean
+}
+
+// Merge the slower Stats history with today's fresher Planning cache without duplicating bookings.
+const listUnrecordedSessionCandidates = (
+  database: AppDatabase,
+  locationId: number,
+  timezone: string,
+  now: Date
+) => {
+  const range = getUnrecordedSessionRange(now, timezone)
+  const currentCivilDayStart = `${range.end.slice(0, 10)}T00:00:00`
+  const durableRecordedIds = new Set(listRecordedBookingSessionIds(database, locationId))
+  const candidates = new Map<string, SessionCandidateState>()
+
+  const mergeItem = (item: PlanningItem, priority: number) => {
+    const bookingId = item.bookingId?.trim()
+    const start = item.start.replace(' ', 'T').slice(0, 19)
+
+    if (!item.isBooked || !bookingId || start < range.start || start >= range.end) {
+      return
+    }
+
+    const state = candidates.get(bookingId) ?? {
+      candidate: null,
+      candidatePriority: -1,
+      remotelyRecorded: false
+    }
+
+    if (item.isSessionRecorded === true) {
+      state.remotelyRecorded = true
+    } else if (item.isSessionRecorded === false && priority >= state.candidatePriority) {
+      state.candidate = item
+      state.candidatePriority = priority
+    }
+
+    candidates.set(bookingId, state)
+  }
+
+  for (const item of listPlanningHistorySessionCandidates(database, locationId, range.start, range.end)) {
+    mergeItem(item, 1)
+  }
+
+  // Planning is refreshed more often than Stats, so use its current civil-day rows as the
+  // presentation source when the same booking exists in both stores. Older cache rows are not
+  // merged because the multi-week Planning cache can intentionally outlive a daily refresh.
+  for (const item of listPlanningCache(database, locationId)) {
+    const start = item.start.replace(' ', 'T').slice(0, 19)
+
+    if (start >= currentCivilDayStart && start < range.end) {
+      mergeItem(item, 2)
+    }
+  }
+
+  const items = [...candidates.entries()]
+    .filter(([bookingId, state]) => !durableRecordedIds.has(bookingId) && !state.remotelyRecorded && state.candidate)
+    .map(([, state]) => state.candidate as PlanningItem)
+    .sort((left, right) => right.start.localeCompare(left.start) || left.roomName.localeCompare(right.roomName, 'fr'))
+
+  return { range, items }
+}
+
 // Keep only sessions owned by the effective Game Master and already ended in APP_TIMEZONE.
 export const listUserUnrecordedSessions = (
   database: AppDatabase,
@@ -68,12 +135,12 @@ export const listUserUnrecordedSessions = (
   }
 
   const aliases = new Set(resolveGmExternalIds(listGmMembers(database, locationId), selectedGmId))
-  const range = getUnrecordedSessionRange(now, timezone)
-  const items = listUnrecordedPlanningHistory(database, locationId, range.start, range.end)
+  const { range, items: candidates } = listUnrecordedSessionCandidates(database, locationId, timezone, now)
+  const items = candidates
     .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
     .filter(item => {
       const effectiveEnd = (item.end || item.start).replace(' ', 'T').slice(0, 19)
-      return effectiveEnd < range.end || (item.sessionStatus === 'finished' && item.start.replace(' ', 'T').slice(0, 19) < range.end)
+      return effectiveEnd <= range.end
     })
 
   return { range, items }
@@ -111,8 +178,8 @@ export const recordUserBookingSession = async (
   }
 
   const aliases = new Set(resolveGmExternalIds(listGmMembers(database, locationId), selectedGmId))
-  const range = getUnrecordedSessionRange(now, timezone)
-  const item = findUnrecordedPlanningHistoryBooking(database, locationId, bookingId, range.start, range.end)
+  const { range, items } = listUnrecordedSessionCandidates(database, locationId, timezone, now)
+  const item = items.find(candidate => candidate.bookingId === bookingId) ?? null
 
   if (!item || !item.gmExternalIds.some(id => aliases.has(id))) {
     throw new FourEscapeActionError('Cette partie ne fait plus partie de tes sessions à enregistrer', 409)
@@ -120,7 +187,7 @@ export const recordUserBookingSession = async (
 
   const effectiveEnd = (item.end || item.start).replace(' ', 'T').slice(0, 19)
 
-  if (effectiveEnd >= range.end && item.sessionStatus !== 'finished') {
+  if (effectiveEnd > range.end) {
     throw new FourEscapeActionError('Cette partie n’est pas encore terminée', 409)
   }
 

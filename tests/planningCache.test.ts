@@ -41,6 +41,8 @@ const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
   bookingReference: '2026-P5502',
   bookingSource: 'public',
   availableOnCall: true,
+  isSessionRecorded: false,
+  sessionStatus: 'finished',
   ...overrides
 })
 

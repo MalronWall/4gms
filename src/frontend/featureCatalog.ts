@@ -48,7 +48,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
           { title: 'Alertes entre GMs', description: 'Prévenir les collègues éligibles d’un retard, de joueurs compliqués ou d’un besoin d’aide.' },
           { title: 'Détail d’une réservation', description: 'Ouvrir une partie ciblée avec ses informations actualisées et son contexte.' },
           { title: 'Ouvrir dans 4escape', description: 'Accéder directement à la salle et à la date concernées avec son compte personnel.' },
-          { title: 'Parties à enregistrer', description: 'Retrouver ses sessions récentes non enregistrées, joindre une photo et saisir les informations de session, avec ou sans emails de remerciement.' }
+          { title: 'Parties à enregistrer', description: 'Retrouver sans attendre la synchro Stats les parties terminées du jour et ses sessions récentes non enregistrées, sans doublon, puis saisir les informations de session.' }
         ]
       }
     ]

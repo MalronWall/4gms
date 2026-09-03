@@ -14,8 +14,10 @@ import {
   markUserLocationVerified,
   replaceGmMembers,
   replaceLocationPremises,
+  replacePlanningCache,
   upsertPlanningHistory
 } from '../src/backend/lib/database.js'
+import { getUnrecordedSessionRange } from '../src/backend/services/bookingSessionService.js'
 import { saveUserEscapeCredentials } from '../src/backend/services/userEscapeCredentialService.js'
 import type { LogService } from '../src/backend/services/logService.js'
 import type { PlanningItem } from '../src/backend/types.js'
@@ -89,6 +91,8 @@ const createFixture = async (isAdmin = false) => {
 
   return {
     app,
+    database,
+    item,
     locationId,
     cookie: `${SESSION_COOKIE_NAME}=${token}`,
     logService
@@ -165,6 +169,67 @@ describe('planning session routes', () => {
         headers: { cookie }
       })
       expect(after.json().items).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('records a completed session sourced only from the fresh Planning cache before Stats catches up', async () => {
+    const { app, database, item, locationId, cookie } = await createFixture()
+    const currentRange = getUnrecordedSessionRange(new Date(), 'Europe/Paris')
+    const currentDay = currentRange.end.slice(0, 10)
+    const planningOnly = {
+      ...item,
+      id: 'event-planning-only',
+      cacheKey: 'event-planning-only',
+      start: `${currentDay} 00:00:00`,
+      end: currentRange.end.replace('T', ' '),
+      bookingId: '6a8e25c541c8a552afe09fff',
+      customerName: 'Planning Only'
+    }
+    replacePlanningCache(database, locationId, [planningOnly], {
+      start: `${currentDay}T00:00:00`,
+      end: `${currentDay}T23:59:59`
+    })
+    const upstreamPaths: string[] = []
+    globalThis.fetch = async (input, init = {}) => {
+      const requestPath = new URL(String(input)).pathname
+      upstreamPaths.push(`${init.method || 'GET'} ${requestPath}`)
+      if (requestPath === '/login' && init.method !== 'POST') return new Response('<form action="/login"><input name="username"><input name="password"></form>')
+      if (requestPath === '/login') return new Response('', { status: 302 })
+      return Response.json({ success: true })
+    }
+    try {
+      const before = await app.inject({
+        method: 'GET',
+        url: `/api/planning/locations/${locationId}/unrecorded-sessions`,
+        headers: { cookie }
+      })
+      expect(before.statusCode).toBe(200)
+      expect(before.json().items).toEqual(expect.arrayContaining([expect.objectContaining({
+        bookingId: planningOnly.bookingId,
+        customerName: 'Planning Only'
+      })]))
+
+      const encoded = await encodeMultipart(false, false)
+      const saved = await app.inject({
+        method: 'POST',
+        url: `/api/planning/locations/${locationId}/bookings/${planningOnly.bookingId}/session`,
+        headers: { cookie, 'content-type': encoded.contentType },
+        payload: encoded.payload
+      })
+      expect(saved.statusCode).toBe(200)
+      expect(upstreamPaths.filter(requestPath => requestPath.startsWith('POST'))).toEqual([
+        'POST /login',
+        `POST /admin/bookings/${planningOnly.bookingId}/session-informations-edit-json`
+      ])
+
+      const after = await app.inject({
+        method: 'GET',
+        url: `/api/planning/locations/${locationId}/unrecorded-sessions`,
+        headers: { cookie }
+      })
+      expect(after.json().items.some((candidate: PlanningItem) => candidate.bookingId === planningOnly.bookingId)).toBe(false)
     } finally {
       await app.close()
     }

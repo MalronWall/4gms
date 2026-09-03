@@ -178,7 +178,7 @@ describe('4escape parsing', () => {
     expect(items.map(item => item.availableOnCall)).toEqual([true, false, false])
   })
 
-  it('combines strict session data with the exact customer room history and ignores booking is_played', () => {
+  it('uses session-specific recording signals and ignores booking history or is_played', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [
         {
@@ -259,7 +259,7 @@ describe('4escape parsing', () => {
       ]
     }, new Map())
 
-    expect(items.map(item => item.isSessionRecorded)).toEqual([false, true, null, null, true, false, true])
+    expect(items.map(item => item.isSessionRecorded)).toEqual([true, true, null, null, true, true, true])
     expect(items.map(item => item.sessionStatus)).toEqual([
       'finished',
       'finished',
@@ -271,7 +271,7 @@ describe('4escape parsing', () => {
     ])
   })
 
-  it('recognizes the exact persisted customer-room history of the recorded payloads', () => {
+  it('ignores persisted customer-room history and relies on session-specific state', () => {
     const defaultFinishedSession = {
       is_record: false,
       rating_game_master: true,
@@ -364,13 +364,13 @@ describe('4escape parsing', () => {
 
     expect(Object.fromEntries(items.map(item => [item.bookingId, item.isSessionRecorded]))).toEqual({
       '6a907e464bc89b198f7d862f': true,
-      '6a902b0d3d74f87627fe5fcf': true,
+      '6a902b0d3d74f87627fe5fcf': false,
       '6a8efc04b51ba9bebb301c02': true,
       '6a8e259da435541f85ccd4e6': true
     })
   })
 
-  it('does not treat order.session, a foreign room history or active players as recorded', () => {
+  it('does not treat order.session, room history or active players as recording proof without a finished session', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [
         {
@@ -385,7 +385,7 @@ describe('4escape parsing', () => {
               uuid: '7c9de533-e135-4bfb-9596-4f870b99c703',
               session: '7c9de533-e135-4bfb-9596-4f870b99c703'
             },
-            customer: { room_links: [] },
+            customer: { room_links: [{ booking: '6a97e446cad3ee704838e013' }] },
             players: [],
             attachments: [],
             session: { is_record: false, rating_game_master: true }
@@ -457,7 +457,14 @@ describe('4escape parsing', () => {
       ]
     }, new Map())
 
-    expect(items.map(item => item.isSessionRecorded)).toEqual([false, false, false, false, false, false])
+    expect(Object.fromEntries(items.map(item => [item.bookingId, item.isSessionRecorded]))).toEqual({
+      '6a97e446cad3ee704838e013': false,
+      'booking-with-foreign-link': true,
+      'booking-empty-order-session': true,
+      'booking-active-players': false,
+      'booking-finished-players-without-history': true,
+      'booking-later-update-without-history': true
+    })
   })
 
   it('keeps a recorded session recorded when duplicate planning representations disagree', () => {
@@ -1242,7 +1249,7 @@ describe('4escape booked Game Master authority and cross-day merge', () => {
     expect(items[0]).toMatchObject({
       start: '2026-08-09 00:00:00',
       isBooked: true,
-      isSessionRecorded: false,
+      isSessionRecorded: true,
       sessionStatus: 'finished',
       bookingId: 'booking-midnight',
       gmExternalIds: ['gm-real']

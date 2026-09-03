@@ -76,30 +76,19 @@ const getNumber = (record: UnknownRecord, key: string) => typeof record[key] ===
 // Safely read a boolean property from an unknown record.
 const getBoolean = (record: UnknownRecord, key: string) => typeof record[key] === 'boolean' ? record[key] as boolean : null
 
-// Detect a completed session-information save even though planning/json keeps session.is_record false.
-const extractSessionRecordedState = (booking: UnknownRecord | null, session: UnknownRecord | null) => {
-  const bookingId = booking ? getString(booking, '_id')?.trim() : null
-  const customer = booking ? getRecord(booking, 'customer') : null
-  const customerRoomLinks = customer && Array.isArray(customer.room_links) ? customer.room_links : []
-  const hasPersistedCustomerRoomLink = Boolean(
-    bookingId
-    && customerRoomLinks.some(link => isRecord(link) && getString(link, 'booking')?.trim() === bookingId)
-  )
-
-  // A session saved by 4escape is materialized in the customer's room history. Conversely,
-  // order.session is commonly present as soon as the booking is created and is not proof of
-  // a recorded session (including when it happens to equal order.uuid).
-  if (hasPersistedCustomerRoomLink) {
-    return true
-  }
-
+// Detect a completed session-information save from session-specific values only.
+const extractSessionRecordedState = (session: UnknownRecord | null) => {
+  // customer.room_links is a visit-history relation created automatically by 4escape and can
+  // appear for an unrecorded booking after the day rolls over. It is therefore never proof
+  // that the session-information form was saved. order.session is equally non-authoritative.
   if (!session) {
     return null
   }
 
   const rawState = getBoolean(session, 'is_record')
+  const status = getString(session, 'status')?.trim().toLowerCase()
 
-  if (rawState === true) {
+  if (rawState === true || status === 'finished') {
     return true
   }
 
@@ -1953,7 +1942,7 @@ export const normalizePlanningSnapshotItems = (
       bookingReference: extractBookingReference(rawEvent),
       bookingSource: extractBookingSource(rawEvent),
       availableOnCall: getBoolean(rawEvent, 'availableOnCall') === true,
-      isSessionRecorded: extractSessionRecordedState(booking, session),
+      isSessionRecorded: extractSessionRecordedState(session),
       sessionStatus: session ? getString(session, 'status') : null,
       iconUrls: extractIconUrls(rawEvent)
     }

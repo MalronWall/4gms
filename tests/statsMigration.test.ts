@@ -19,10 +19,10 @@ afterEach(() => {
 })
 
 describe('Stats cache migrations', () => {
-  it('records the latest Stats timezone and identity rebuild migration', () => {
+  it('records the latest Stats session-signal rebuild migration', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-migration-'))
     const database = createDatabase(directory)
-    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v9'").get() as { value: string } | undefined
+    const migration = database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v14'").get() as { value: string } | undefined
 
     expect(migration?.value).toBe('done')
     database.close()
@@ -154,6 +154,42 @@ describe('Stats cache migrations', () => {
     database = createDatabase(directory)
     expect(database.prepare("SELECT session_is_recorded AS state FROM planning_history WHERE booking_id = 'booking-chloe'").get())
       .toEqual({ state: 0 })
+    database.close()
+  })
+
+  it('rebuilds room-link false positives while preserving durable 4GMs successes once', () => {
+    directory = mkdtempSync(path.join(tmpdir(), '4gms-stats-room-link-rebuild-'))
+    let database = createDatabase(directory)
+    const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+    database.prepare(`
+      INSERT INTO planning_history (
+        location_id, cache_key, event_id, start_at, room_id, room_name,
+        gm_external_ids_json, is_booked, booking_id, session_is_recorded,
+        icon_urls_json, synced_at
+      ) VALUES
+        (?, 'chloe', 'chloe', '2026-09-02 19:00:00', NULL, 'Chloe', '["gm"]', 1, 'booking-chloe', 1, '[]', '2026-09-03T01:00:00.000Z'),
+        (?, 'strict-false', 'strict-false', '2026-09-02 18:00:00', NULL, 'Strict false', '["gm"]', 1, 'booking-strict-false', 0, '[]', '2026-09-03T01:00:00.000Z'),
+        (?, 'local', 'local', '2026-09-02 17:00:00', NULL, 'Local', '["gm"]', 1, 'booking-local', 1, '[]', '2026-09-03T01:00:00.000Z')
+    `).run(locationId, locationId, locationId)
+    database.prepare(`
+      INSERT INTO recorded_booking_sessions (location_id, booking_id, recorded_at)
+      VALUES (?, 'booking-local', '2026-09-03T00:30:00.000Z')
+    `).run(locationId)
+    setPlanningStatsSyncAt(database, locationId, '2026-09', '2026-09-03T01:00:00.000Z')
+    database.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('other_sync_last_run:stats:1', '2026-09-03T01:00:00.000Z', '2026-09-03T01:00:00.000Z')").run()
+    database.prepare("DELETE FROM app_settings WHERE key = 'migration_stats_sync_v14'").run()
+    database.close()
+
+    database = createDatabase(directory)
+    expect(getPlanningStatsSyncAt(database, locationId, '2026-09')).toBeNull()
+    expect(database.prepare('SELECT booking_id AS bookingId, session_is_recorded AS state FROM planning_history ORDER BY booking_id').all())
+      .toEqual([
+        { bookingId: 'booking-chloe', state: null },
+        { bookingId: 'booking-local', state: 1 },
+        { bookingId: 'booking-strict-false', state: null }
+      ])
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'other_sync_last_run:stats:1'").get()).toBeUndefined()
+    expect(database.prepare("SELECT value FROM app_settings WHERE key = 'migration_stats_sync_v14'").get()).toEqual({ value: 'done' })
     database.close()
   })
 

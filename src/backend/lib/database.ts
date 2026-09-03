@@ -207,6 +207,8 @@ export const createDatabase = (dataDir: string) => {
       booking_reference TEXT,
       booking_source TEXT,
       available_on_call INTEGER NOT NULL DEFAULT 0,
+      session_is_recorded INTEGER,
+      session_status TEXT,
       synced_at TEXT NOT NULL,
       PRIMARY KEY (location_id, cache_key),
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
@@ -553,7 +555,9 @@ export const createDatabase = (dataDir: string) => {
     ['order_comments_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['observations', 'TEXT'],
     ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"],
-    ['available_on_call', 'INTEGER NOT NULL DEFAULT 0']
+    ['available_on_call', 'INTEGER NOT NULL DEFAULT 0'],
+    ['session_is_recorded', 'INTEGER'],
+    ['session_status', 'TEXT']
   ] as const
   const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
     !planningCacheColumns.some(existing => existing.name === column)
@@ -907,6 +911,84 @@ export const createDatabase = (dataDir: string) => {
       `).run(statsSyncV13MigrationKey, 'done', new Date().toISOString())
     })
     rebuildExactRecordedSessionSignals()
+  }
+
+  const statsSyncV14MigrationKey = 'migration_stats_sync_v14'
+  const statsSyncV14Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV14MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV14Migration) {
+    const rebuildSessionSignalsWithoutRoomLinks = database.transaction(() => {
+      // customer.room_links is populated automatically by 4escape and can falsely mark an
+      // untouched booking as recorded. Discard every replaceable classification and rebuild
+      // Stats while preserving only sessions durably confirmed after a successful 4GMs write.
+      database.prepare(`
+        UPDATE planning_history
+        SET session_is_recorded = NULL
+        WHERE booking_id IS NULL
+          OR NOT EXISTS (
+            SELECT 1
+            FROM recorded_booking_sessions recorded
+            WHERE recorded.location_id = planning_history.location_id
+              AND recorded.booking_id = planning_history.booking_id
+          )
+      `).run()
+      database.prepare('DELETE FROM stats_sync_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(statsSyncV14MigrationKey, 'done', new Date().toISOString())
+    })
+    rebuildSessionSignalsWithoutRoomLinks()
+  }
+
+  const statsSyncV15MigrationKey = 'migration_stats_sync_v15'
+  const statsSyncV15Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV15MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV15Migration) {
+    const migrateReliableRecordedSessionRegistry = database.transaction(() => {
+      const legacyBoundary = database.prepare(`
+        SELECT updated_at AS updatedAt
+        FROM app_settings
+        WHERE key = 'migration_stats_sync_v11'
+      `).get() as { updatedAt: string } | undefined
+
+      if (legacyBoundary?.updatedAt) {
+        // v11 seeded this durable table from the then-unreliable remote classification.
+        // Entries written at or before the migration boundary cannot be user actions because
+        // the migration completes before the server starts accepting recording requests.
+        database.prepare(`
+          DELETE FROM recorded_booking_sessions
+          WHERE recorded_at <= ?
+        `).run(legacyBoundary.updatedAt)
+      }
+
+      // v14 deliberately invalidated the old boolean while waiting for Stats to refresh.
+      // Reconstruct an immediately usable queue from the session status already stored in the
+      // historical row: 4escape keeps status=finished only after session information was saved.
+      database.prepare(`
+        UPDATE planning_history
+        SET session_is_recorded = CASE
+          WHEN lower(trim(COALESCE(session_status, ''))) = 'finished' THEN 1
+          ELSE 0
+        END
+        WHERE is_booked = 1
+          AND booking_id IS NOT NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM recorded_booking_sessions recorded
+            WHERE recorded.location_id = planning_history.location_id
+              AND recorded.booking_id = planning_history.booking_id
+          )
+      `).run()
+      database.prepare('DELETE FROM stats_sync_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(statsSyncV15MigrationKey, 'done', new Date().toISOString())
+    })
+    migrateReliableRecordedSessionRegistry()
   }
 
   const feedbackStatusV2MigrationKey = 'migration_feedback_status_v2'
@@ -1778,6 +1860,8 @@ interface PlanningCacheRow {
   booking_reference: string | null
   booking_source: string | null
   available_on_call: number
+  session_is_recorded: number | null
+  session_status: string | null
 }
 
 // Convert one persisted planning cache row into the shared application model.
@@ -1846,7 +1930,9 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     bookingId: row.booking_id,
     bookingReference: row.booking_reference,
     bookingSource: row.booking_source,
-    availableOnCall: row.available_on_call === 1
+    availableOnCall: row.available_on_call === 1,
+    isSessionRecorded: row.session_is_recorded === null ? null : row.session_is_recorded === 1,
+    sessionStatus: row.session_status
   }
 }
 
@@ -1880,7 +1966,9 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       booking_id,
       booking_reference,
       booking_source,
-      available_on_call
+      available_on_call,
+      session_is_recorded,
+      session_status
     FROM planning_cache
     WHERE location_id = ?
     ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
@@ -1928,8 +2016,10 @@ export const replacePlanningCache = (
         booking_reference,
         booking_source,
         available_on_call,
+        session_is_recorded,
+        session_status,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -1962,6 +2052,8 @@ export const replacePlanningCache = (
         item.bookingReference,
         item.bookingSource,
         item.availableOnCall ? 1 : 0,
+        item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
+        item.sessionStatus ?? null,
         syncedAt
       )
     }
@@ -2037,8 +2129,10 @@ export const replacePlanningCacheRange = (
         booking_reference,
         booking_source,
         available_on_call,
+        session_is_recorded,
+        session_status,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -2071,6 +2165,8 @@ export const replacePlanningCacheRange = (
         item.bookingReference,
         item.bookingSource,
         item.availableOnCall ? 1 : 0,
+        item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
+        item.sessionStatus ?? null,
         syncedAt
       )
     }
@@ -3146,6 +3242,30 @@ export const listPlanningHistory = (database: AppDatabase, locationId: number, m
       syncedAt: item.syncedAt
     }
   })
+
+// Read recent booked Stats rows before source-level recording-state reconciliation.
+export const listPlanningHistorySessionCandidates = (
+  database: AppDatabase,
+  locationId: number,
+  start: string,
+  end: string
+) => (database.prepare(`
+  SELECT ${planningHistorySelect}
+  FROM planning_history
+  WHERE location_id = ?
+    AND is_booked = 1
+    AND booking_id IS NOT NULL
+    AND replace(start_at, ' ', 'T') >= ?
+    AND replace(start_at, ' ', 'T') < ?
+  ORDER BY start_at DESC, room_name COLLATE NOCASE ASC
+`).all(locationId, start, end) as PlanningHistoryRow[]).map(mapPlanningHistoryRow)
+
+// Read the durable booking identities already confirmed by a successful 4GMs session write.
+export const listRecordedBookingSessionIds = (database: AppDatabase, locationId: number) => (database.prepare(`
+  SELECT booking_id AS bookingId
+  FROM recorded_booking_sessions
+  WHERE location_id = ?
+`).all(locationId) as Array<{ bookingId: string }>).map(row => row.bookingId)
 
 // Read only recent booked sessions that are not remotely or locally confirmed as recorded.
 export const listUnrecordedPlanningHistory = (
