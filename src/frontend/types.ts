@@ -59,6 +59,13 @@ export interface AdminPushDevice {
   updatedAt: string
 }
 
+export type SessionReminderTarget = 'on_call' | 'booked'
+
+export interface SessionReminderPreference {
+  target: SessionReminderTarget
+  leadMinutes: number
+}
+
 export interface AdminUserNotificationPreference {
   locationId: number
   reservationEnabled: boolean
@@ -68,6 +75,7 @@ export interface AdminUserNotificationPreference {
   reservationUnfinalizedEnabled: boolean
   sessionReminderEnabled: boolean
   sessionReminderLeadMinutes: number
+  sessionReminders: SessionReminderPreference[]
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -259,6 +267,7 @@ export interface SettingsLocation {
   reservationUnfinalizedEnabled: boolean
   sessionReminderEnabled: boolean
   sessionReminderLeadMinutes: number
+  sessionReminders: SessionReminderPreference[]
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]
@@ -267,20 +276,12 @@ export interface SettingsLocation {
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'
-export type NotificationActionTarget = 'app' | 'arrive' | 'booking'
-
-export interface NotificationActionTemplate {
-  label: string
-  target: NotificationActionTarget
-}
-
 export interface NotificationTemplate {
   source: string
   title: string
   body: string
   requireInteraction: boolean
-  clickTarget: NotificationActionTarget
-  actions: NotificationActionTemplate[]
+  clickPath: string
 }
 
 export interface NotificationTemplates {

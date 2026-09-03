@@ -203,29 +203,30 @@ describe('v1.0 UX regressions', () => {
     expect(planning).toContain('const formatLastSync = () => lastSyncAt.value ? `Mis à jour le ${formatLastSyncDetails()}`')
   })
 
-  it('supports editable notification content, recipient diagnostics and safe actions', () => {
+  it('supports editable notification content, recipient diagnostics and safe internal click paths', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const serviceWorker = read('public/sw.js')
     const notificationService = read('src/backend/services/notificationService.ts')
 
     expect(admin).toContain('Provenance optionnelle')
-    expect(admin).toContain('Boutons d’action')
-    expect(admin).toContain('<option :value="2">2 boutons</option>')
+    expect(admin).not.toContain('Boutons d’action')
+    expect(admin).not.toContain('setNotificationActionCount')
     expect(admin).toContain('Garder la notification affichée')
     expect(serviceWorker).toContain('const actions = Array.isArray(payload.actions)')
     expect(serviceWorker).toContain('event.notification.data?.actionHandlers?.[explicitAction]')
     expect(serviceWorker).toContain('event.notification.data?.clickHandler')
     expect(admin).toContain('Action au clic sur la notification')
-    expect(admin).toContain('Ouvrir 4GMs')
+    expect(admin).toContain('Valeur par défaut :')
+    expect(admin).toContain('notificationTemplates[meta.key].clickPath')
     expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
     expect(serviceWorker).toContain("credentials: 'include'")
     expect(notificationService).toContain("buildTemplatePayload('planningReservation'")
     expect(admin).not.toContain("label: 'Fermer la notification'")
-    expect(admin).toContain("label: \"Envoyer « J'arrive » à ceux sur place\"")
     expect(admin).toContain("key: 'sessionReminder' as const")
     expect(admin).toContain('v-model.number="notificationTestRecipientId"')
     expect(admin).toContain('notificationTestResult.confirmationLimit')
-    expect(admin).toContain("key: 'gmArrival' as const")
+    expect(admin).not.toContain("key: 'gmArrival' as const")
+    expect(notificationService).not.toContain("buildTemplatePayload('gmArrival'")
   })
 
   it('keeps mandatory planning identity fields hidden from toggles and supports shared escape ordering', () => {

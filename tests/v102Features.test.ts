@@ -58,7 +58,7 @@ describe('v1.0.2 planning and notification refinements', () => {
     expect(feedbackRoute).toContain("realtimeService.publish({ type: 'feedback-updated'")
   })
 
-  it('exposes date and previous status placeholders plus the booking-focused notification action', () => {
+  it('exposes date and previous status placeholders plus the booking-focused notification path', () => {
     const admin = read('src/frontend/views/AdminView.vue')
     const notificationSettings = read('src/backend/services/notificationSettings.ts')
     const notificationService = read('src/backend/services/notificationService.ts')
@@ -66,10 +66,10 @@ describe('v1.0.2 planning and notification refinements', () => {
 
     expect(admin).toContain("'{date}'")
     expect(admin).toContain("'{statut_precedent}'")
-    expect(admin).toContain("label: 'Ouvrir réservation'")
+    expect(admin).toContain("'{cache_key}'")
     expect(notificationSettings).toContain("'statut_precedent'")
-    expect(notificationSettings).toContain("'booking'")
-    expect(notificationService).toContain('bookingUrl')
+    expect(notificationSettings).toContain('DEFAULT_NOTIFICATION_CLICK_PATHS')
+    expect(notificationService).toContain('renderNotificationPath')
     expect(serviceWorker).toContain('const navigated = await existing.navigate(targetUrl)')
     expect(serviceWorker).toContain('const opened = await self.clients.openWindow(targetUrl)')
   })

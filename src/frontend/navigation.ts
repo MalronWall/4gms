@@ -1,5 +1,5 @@
 export type AppTab = 'planning' | 'stats' | 'settings' | 'feedback' | 'admin'
-export type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences'
+export type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences' | 'features'
 export type AdminTab = 'locations' | 'accounts' | 'personalization' | 'feedback' | 'history' | 'logs'
 export type RouteModal =
   | 'alerts'
@@ -30,7 +30,7 @@ export interface AppRoute {
 }
 
 export const APP_ROUTE_CHANGED_EVENT = '4gms-route-changed'
-export const SETTINGS_TABS = new Set<SettingsTab>(['locations', 'notifications', 'planning', 'preferences'])
+export const SETTINGS_TABS = new Set<SettingsTab>(['locations', 'notifications', 'planning', 'preferences', 'features'])
 export const ADMIN_TABS = new Set<AdminTab>(['locations', 'accounts', 'personalization', 'feedback', 'history', 'logs'])
 export const ROUTE_MODALS = new Set<RouteModal>([
   'alerts',

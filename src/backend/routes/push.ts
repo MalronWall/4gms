@@ -35,7 +35,13 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     salle: 'Salle démo',
     client: 'Camille MARTIN',
     reference: 'DEMO-123',
-    nb_joueurs: '4'
+    nb_joueurs: '4',
+    location_id: '1',
+    cache_key: 'demo-session',
+    booking_id: 'demo-booking',
+    start: '2026-08-24 18:30:00',
+    end: '2026-08-24 19:30:00',
+    room_id: 'demo-room'
   },
   sessionReminder: {
     etablissement: 'Escape démo',
@@ -46,26 +52,39 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     client: 'Camille MARTIN',
     reference: 'DEMO-123',
     nb_joueurs: '4',
-    delai: '02:00'
+    delai: '02:00',
+    type_rappel: 'Astreinte',
+    statut: 'Non réservé',
+    location_id: '1',
+    cache_key: 'demo-session',
+    booking_id: 'demo-booking',
+    start: '2026-08-25 18:30:00',
+    end: '2026-08-25 19:30:00',
+    room_id: 'demo-room'
   },
   gmAlert: {
     etablissement: 'Escape démo',
     type: 'Joueurs compliqués',
     salle: 'Salle démo',
     gm: 'Camille GM',
-    message: 'Ceci est une notification de test.'
+    message: 'Ceci est une notification de test.',
+    location_id: '1',
+    room_id: 'demo-room'
   },
   gmArrival: {
     etablissement: 'Escape démo',
     type: 'Joueurs compliqués',
     salle: 'Salle démo',
     gm: 'Camille GM',
-    message: "J'arrive"
+    message: "J'arrive",
+    location_id: '1',
+    room_id: 'demo-room'
   },
   feedback: {
     email: 'utilisateur@example.com',
     date: '24/08/26 18:30',
-    message: 'Ceci est un retour utilisateur de démonstration.'
+    message: 'Ceci est un retour utilisateur de démonstration.',
+    feedback_id: '1'
   }
 }
 
@@ -271,10 +290,7 @@ export const registerPushRoutes = (
         kind,
         NOTIFICATION_TEMPLATE_TEST_VARIABLES[kind],
         {
-          tag: `4gms-template-test-${kind}-${now}`,
-          appUrl: '/settings/notifications',
-          bookingUrl: '/planning',
-          previewActions: true
+          tag: `4gms-template-test-${kind}-${now}`
         },
         template
       )

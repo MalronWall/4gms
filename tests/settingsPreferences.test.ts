@@ -48,6 +48,7 @@ describe('user planning preferences', () => {
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: false,
         sessionReminderLeadMinutes: 120,
+        sessionReminders: [],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -84,6 +85,7 @@ describe('user planning preferences', () => {
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: false,
         sessionReminderLeadMinutes: 120,
+        sessionReminders: [],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
@@ -97,6 +99,7 @@ describe('user planning preferences', () => {
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: true,
         sessionReminderLeadMinutes: 90,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 90 }],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
@@ -109,6 +112,7 @@ describe('user planning preferences', () => {
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: true,
         sessionReminderLeadMinutes: 90,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 90 }],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: true,
         supportDays: ['wed', 'sun']
@@ -128,6 +132,7 @@ describe('user planning preferences', () => {
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: true,
         sessionReminderLeadMinutes: 90,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 90 }],
         alertsOnShiftEnabled: true,
         supportAlertEnabled: false,
         supportDays: []
@@ -184,6 +189,50 @@ describe('user planning preferences', () => {
       database.close()
       database = createDatabase(dataDir)
       expect(getUserPlanningPreferences(database, 77).fields).toEqual(['date', 'start', 'room', 'comments', 'onCall'])
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('migrates the legacy reminder once and never re-enables it after an opt-out', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-settings-reminder-migration-'))
+    const databaseDir = path.join(dataDir, 'database')
+    mkdirSync(databaseDir)
+    const legacy = new Database(path.join(databaseDir, '4gms.sqlite'))
+
+    legacy.exec(`
+      CREATE TABLE user_notification_preferences (
+        user_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        session_reminder_enabled INTEGER NOT NULL DEFAULT 0,
+        session_reminder_lead_minutes INTEGER NOT NULL DEFAULT 120,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, location_id)
+      );
+      INSERT INTO user_notification_preferences (
+        user_id, location_id, enabled, session_reminder_enabled, session_reminder_lead_minutes, updated_at
+      ) VALUES (77, 9, 0, 1, 95, '2026-08-30T12:00:00.000Z');
+    `)
+    legacy.close()
+
+    let database = createDatabase(dataDir)
+
+    try {
+      expect(getUserNotificationPreference(database, 77, 9).sessionReminders)
+        .toEqual([{ target: 'on_call', leadMinutes: 95 }])
+      setUserNotificationOptions(database, 77, 9, {
+        enabled: false,
+        sessionReminders: [],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      database.close()
+      database = createDatabase(dataDir)
+      expect(getUserNotificationPreference(database, 77, 9).sessionReminders).toEqual([])
+      expect(getUserNotificationPreference(database, 77, 9).sessionReminderEnabled).toBe(false)
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

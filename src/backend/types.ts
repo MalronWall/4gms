@@ -50,6 +50,13 @@ export interface AdminPushDevice {
   updatedAt: string
 }
 
+export type SessionReminderTarget = 'on_call' | 'booked'
+
+export interface SessionReminderPreference {
+  target: SessionReminderTarget
+  leadMinutes: number
+}
+
 export interface AdminUserNotificationPreference {
   locationId: number
   reservationEnabled: boolean
@@ -59,6 +66,7 @@ export interface AdminUserNotificationPreference {
   reservationUnfinalizedEnabled: boolean
   sessionReminderEnabled: boolean
   sessionReminderLeadMinutes: number
+  sessionReminders: SessionReminderPreference[]
   alertsOnShiftEnabled: boolean
   supportAlertEnabled: boolean
   supportDays: string[]

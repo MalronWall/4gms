@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ArrowDown, ArrowUp, BellRing, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Save, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, BellRing, BookOpen, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Plus, Save, Search, Trash2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import PasswordField from '../components/PasswordField.vue'
+import { filterFeatureCatalog, getFeatureHighlightSegments } from '../featureCatalog'
 import {
   APP_ROUTE_CHANGED_EVENT,
   closeRouteModal,
@@ -22,6 +23,8 @@ import type {
   AppSettingsResponse,
   PlanningField,
   PlanningViewMode,
+  SessionReminderPreference,
+  SessionReminderTarget,
   SettingsLocation,
   ThemeBackground,
   ThemePrimaryColor
@@ -61,6 +64,7 @@ const notificationGuide = ref<NotificationDeliveryGuide | null>(null)
 const notificationGuideDevice = ref<NotificationGuideDevice>('other')
 const notificationGuideShownThisSession = ref(false)
 const pwaInstalled = ref(isPwaInstalled())
+const featureSearch = ref('')
 const pushSecureContext = typeof window === 'undefined'
   || window.isSecureContext
   || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -68,8 +72,10 @@ const pushSecureContext = typeof window === 'undefined'
 const selectedFieldSet = computed(() => new Set(selectedFields.value))
 const availablePlanningViews = computed(() => PLANNING_VIEW_OPTIONS.filter(view => view.value !== 'table' || tableViewAvailable.value))
 const anyNotificationEnabled = computed(() => settings.value?.locations.some(location =>
-  location.notificationsEnabled || location.sessionReminderEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled
+  location.notificationsEnabled || location.sessionReminders.length > 0 || location.alertsOnShiftEnabled || location.supportAlertEnabled
 ) ?? false)
+const featureSearchActive = computed(() => featureSearch.value.trim().length > 0)
+const featureSearchResult = computed(() => filterFeatureCatalog(featureSearch.value))
 const supportWeekdays = [
   { value: 'mon', label: 'Lundi' },
   { value: 'tue', label: 'Mardi' },
@@ -78,6 +84,18 @@ const supportWeekdays = [
   { value: 'fri', label: 'Vendredi' },
   { value: 'sat', label: 'Samedi' },
   { value: 'sun', label: 'Dimanche' }
+]
+const sessionReminderSections: Array<{ target: SessionReminderTarget; title: string; description: string }> = [
+  {
+    target: 'on_call',
+    title: 'Astreintes',
+    description: 'Prochaine astreinte qui t’est attribuée, qu’elle soit réservée ou non.'
+  },
+  {
+    target: 'booked',
+    title: 'Parties tombées',
+    description: 'Prochaine partie réservée ou en paiement incomplet qui t’est attribuée.'
+  }
 ]
 
 // Create one local credential draft without ever receiving a saved password from the backend.
@@ -398,6 +416,12 @@ const selectSettingsTab = (tab: SettingsTab) => {
   navigateTo(getSettingsTabPath(tab))
 }
 
+// Keep every matching parent expanded while a search is active so no result is hidden in the cascade.
+const keepFeatureSearchDetailsOpen = (event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (featureSearchActive.value && !details.open) details.open = true
+}
+
 // Let administrators preview the instructions displayed for another supported device family.
 const changeNotificationGuideDevice = async (deviceType: NotificationGuideDevice) => {
   if (!props.isAdmin) return
@@ -424,7 +448,7 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
   message.value = ''
 
   try {
-    if (enablePush && (location.notificationsEnabled || location.sessionReminderEnabled || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
+    if (enablePush && (location.notificationsEnabled || location.sessionReminders.length > 0 || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
       await enablePushOnCurrentDevice()
 
       if (pwaInstalled.value && !notificationGuideShownThisSession.value) {
@@ -433,7 +457,7 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
       }
     }
 
-    await apiRequest(`/api/settings/locations/${location.id}/notifications`, {
+    const saved = await apiRequest<{ sessionReminders: SessionReminderPreference[] }>(`/api/settings/locations/${location.id}/notifications`, {
       method: 'PUT',
       body: JSON.stringify({
         enabled: location.notificationsEnabled,
@@ -441,19 +465,21 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
         reservationCancellationEnabled: location.reservationCancellationEnabled,
         reservationAnonymousEnabled: location.reservationAnonymousEnabled,
         reservationUnfinalizedEnabled: location.reservationUnfinalizedEnabled,
-        sessionReminderEnabled: location.sessionReminderEnabled,
-        sessionReminderLeadMinutes: location.sessionReminderLeadMinutes,
+        sessionReminders: location.sessionReminders,
         alertsOnShiftEnabled: location.alertsOnShiftEnabled,
         supportAlertEnabled: location.supportAlertEnabled,
         supportDays: location.supportDays
       })
     })
+    location.sessionReminders = saved.sessionReminders.map(reminder => ({ ...reminder }))
     message.value = `Préférences de notifications enregistrées pour ${location.label}.`
     window.dispatchEvent(new CustomEvent('4gms-notification-preferences-changed', {
       detail: { locationId: location.id, enabled: location.notificationsEnabled }
     }))
+    return true
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de modifier les notifications')
+    return false
   } finally {
     busyLocationId.value = null
   }
@@ -489,26 +515,75 @@ const formatSessionReminderLeadTime = (minutes: number) => {
   return `${hours}:${remainingMinutes}`
 }
 
-// Enable the opt-in session reminder and request Push permission only on activation.
-const updateSessionReminder = (location: SettingsLocation, enabled: boolean) => {
-  location.sessionReminderEnabled = enabled
-  void saveNotificationOptions(location, enabled)
+const getSessionReminders = (location: SettingsLocation, target: SessionReminderTarget) => location.sessionReminders
+  .map((reminder, index) => ({ reminder, index }))
+  .filter(entry => entry.reminder.target === target)
+
+const cloneSessionReminders = (location: SettingsLocation) => location.sessionReminders
+  .map(reminder => ({ ...reminder }))
+
+const restoreSessionRemindersAfterFailure = async (
+  location: SettingsLocation,
+  previous: SessionReminderPreference[],
+  enablePush = false
+) => {
+  const saved = await saveNotificationOptions(location, enablePush)
+  if (!saved) {
+    location.sessionReminders = previous
+  }
+  return saved
+}
+
+// Add one default reminder while enforcing the three-rule limit in each section before persistence.
+const addSessionReminder = (location: SettingsLocation, target: SessionReminderTarget) => {
+  const reminders = getSessionReminders(location, target)
+  if (reminders.length >= 3) return
+  const previous = cloneSessionReminders(location)
+  const usedLeadTimes = new Set(reminders.map(entry => entry.reminder.leadMinutes))
+  const leadMinutes = [120, 60, 30].find(value => !usedLeadTimes.has(value)) ?? 15
+  location.sessionReminders.push({ target, leadMinutes })
+  void restoreSessionRemindersAfterFailure(location, previous, true)
+}
+
+// Remove only the selected rule and keep reminders from the other section untouched.
+const removeSessionReminder = (location: SettingsLocation, reminderIndex: number) => {
+  const previous = cloneSessionReminders(location)
+  location.sessionReminders.splice(reminderIndex, 1)
+  void restoreSessionRemindersAfterFailure(location, previous)
 }
 
 // Convert one HH:mm duration into minutes and persist only values supported by the reminder scheduler.
-const updateSessionReminderLead = (location: SettingsLocation, event: Event) => {
+const updateSessionReminderLead = (
+  location: SettingsLocation,
+  reminder: SessionReminderPreference,
+  event: Event
+) => {
   const input = event.target as HTMLInputElement
   const match = /^(\d{2}):(\d{2})$/.exec(input.value)
   const minutes = match ? Number.parseInt(match[1]!, 10) * 60 + Number.parseInt(match[2]!, 10) : 0
 
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1439) {
-    input.value = formatSessionReminderLeadTime(location.sessionReminderLeadMinutes)
+    input.value = formatSessionReminderLeadTime(reminder.leadMinutes)
     error.value = getValidationErrorMessage('Choisis un délai compris entre 00:01 et 23:59.')
     return
   }
 
-  location.sessionReminderLeadMinutes = minutes
-  void saveNotificationOptions(location)
+  const duplicate = location.sessionReminders.some(candidate => (
+    candidate !== reminder && candidate.target === reminder.target && candidate.leadMinutes === minutes
+  ))
+
+  if (duplicate) {
+    input.value = formatSessionReminderLeadTime(reminder.leadMinutes)
+    error.value = getValidationErrorMessage('Ce délai est déjà configuré dans cette section.')
+    return
+  }
+
+  const previous = cloneSessionReminders(location)
+  const previousLeadMinutes = reminder.leadMinutes
+  reminder.leadMinutes = minutes
+  void restoreSessionRemindersAfterFailure(location, previous).then(saved => {
+    input.value = formatSessionReminderLeadTime(saved ? minutes : previousLeadMinutes)
+  })
 }
 
 // Enable or disable alerts received while the GM is scheduled during the same 06:00 operational day.
@@ -695,6 +770,7 @@ onUnmounted(() => {
       <button type="button" :class="{ active: activeTab === 'notifications' }" @click="selectSettingsTab('notifications')">🔔 Notifications</button>
       <button type="button" :class="{ active: activeTab === 'planning' }" @click="selectSettingsTab('planning')">📅 Vue du planning</button>
       <button type="button" :class="{ active: activeTab === 'preferences' }" @click="selectSettingsTab('preferences')">🎨 Préférences</button>
+      <button type="button" :class="{ active: activeTab === 'features' }" @click="selectSettingsTab('features')">📖 Fonctionnalités</button>
     </div>
 
     <div v-if="activeTab === 'notifications'" class="notification-help-row">
@@ -885,37 +961,59 @@ onUnmounted(() => {
                 </label>
               </div>
 
-              <label class="toggle-row notification-detail-row">
-                <span>
-                  <strong>Rappel de session</strong>
-                  <small>Si tu l’actives, tu recevras une notification {{ formatSessionReminderLeadTime(location.sessionReminderLeadMinutes) }} avant la première game qui t’est attribuée sur chaque journée de Game Master (06:00–06:00), pour ne pas oublier de te préparer et d’arriver à l’heure. Elle précisera le jour, la date et l’heure de cette game.</small>
-                </span>
-                <input
-                  type="checkbox"
-                  :checked="location.sessionReminderEnabled"
-                  :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
-                  @change="updateSessionReminder(location, ($event.target as HTMLInputElement).checked)"
-                >
-              </label>
+              <section class="session-reminders-settings" :aria-labelledby="`session-reminders-title-${location.id}`">
+                <div>
+                  <strong :id="`session-reminders-title-${location.id}`">Rappels de session</strong>
+                  <small>Ajoute jusqu’à trois rappels par catégorie. Chaque rappel vise toujours la prochaine partie correspondant à sa catégorie.</small>
+                </div>
 
-              <div class="reservation-notification-options" :class="{ disabled: !location.sessionReminderEnabled }">
-                <label class="reservation-notification-option field">
-                  <span>
-                    <strong>Délai avant la première game (HH:mm)</strong>
-                    <small>Par défaut : 02:00 avant la première game attribuée de la journée 06:00–06:00.</small>
-                  </span>
-                  <input
-                    type="time"
-                    min="00:01"
-                    max="23:59"
-                    step="60"
-                    :value="formatSessionReminderLeadTime(location.sessionReminderLeadMinutes)"
-                    :disabled="!location.sessionReminderEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
-                    aria-label="Délai du rappel de session au format heures et minutes"
-                    @change="updateSessionReminderLead(location, $event)"
-                  >
-                </label>
-              </div>
+                <div v-for="section in sessionReminderSections" :key="section.target" class="session-reminder-section">
+                  <div class="session-reminder-section-heading">
+                    <span>
+                      <strong>{{ section.title }}</strong>
+                      <small>{{ section.description }}</small>
+                    </span>
+                    <button
+                      class="session-reminder-add-button"
+                      type="button"
+                      :disabled="getSessionReminders(location, section.target).length >= 3 || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                      :aria-label="`Ajouter un rappel ${section.title.toLocaleLowerCase('fr')}`"
+                      :title="getSessionReminders(location, section.target).length >= 3 ? 'Maximum de 3 rappels atteint' : 'Ajouter un rappel'"
+                      @click="addSessionReminder(location, section.target)"
+                    >
+                      <Plus :size="18" />
+                    </button>
+                  </div>
+
+                  <p v-if="getSessionReminders(location, section.target).length === 0" class="muted compact session-reminder-empty">Aucun rappel configuré.</p>
+                  <div v-else class="session-reminder-list">
+                    <div v-for="entry in getSessionReminders(location, section.target)" :key="`${entry.reminder.target}-${entry.index}`" class="session-reminder-row">
+                      <label :for="`session-reminder-${location.id}-${section.target}-${entry.index}`">Me prévenir avant (HH:mm)</label>
+                      <input
+                        :id="`session-reminder-${location.id}-${section.target}-${entry.index}`"
+                        type="time"
+                        min="00:01"
+                        max="23:59"
+                        step="60"
+                        :value="formatSessionReminderLeadTime(entry.reminder.leadMinutes)"
+                        :disabled="busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                        :aria-label="`Délai du rappel ${section.title.toLocaleLowerCase('fr')} au format heures et minutes`"
+                        @change="updateSessionReminderLead(location, entry.reminder, $event)"
+                      >
+                      <button
+                        class="session-reminder-remove-button"
+                        type="button"
+                        :disabled="busyLocationId === location.id"
+                        :aria-label="`Supprimer ce rappel ${section.title.toLocaleLowerCase('fr')}`"
+                        title="Supprimer ce rappel"
+                        @click.prevent="removeSessionReminder(location, entry.index)"
+                      >
+                        <Trash2 :size="17" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
 
               <label class="toggle-row notification-detail-row">
                 <span>
@@ -1076,6 +1174,96 @@ onUnmounted(() => {
         </div>
 
         <p v-if="savingPlanning" class="planning-autosave-status muted">Enregistrement…</p>
+      </article>
+
+      <article v-show="activeTab === 'features'" class="panel settings-panel feature-reference-panel">
+        <div class="feature-reference-heading">
+          <div>
+            <p class="eyebrow">Guide intégré</p>
+            <h2><BookOpen :size="22" /> Fonctionnalités de 4GMs</h2>
+            <p class="muted compact">Retrouve rapidement ce que fait l’application et où agir.</p>
+          </div>
+          <label class="feature-search-field">
+            <span class="sr-only">Rechercher une fonctionnalité</span>
+            <Search :size="18" aria-hidden="true" />
+            <input v-model="featureSearch" type="search" placeholder="Rechercher une fonctionnalité…" autocomplete="off">
+          </label>
+        </div>
+
+        <p v-if="featureSearchActive" class="feature-search-count" role="status">
+          {{ featureSearchResult.count }} résultat{{ featureSearchResult.count > 1 ? 's' : '' }}
+        </p>
+
+        <p v-if="featureSearchActive && featureSearchResult.count === 0" class="empty-state feature-search-empty">
+          Aucune fonctionnalité ne correspond à cette recherche.
+        </p>
+
+        <div v-else class="feature-category-list">
+          <details
+            v-for="category in featureSearchResult.categories"
+            :key="category.id"
+            class="feature-category"
+            :open="featureSearchActive"
+            @toggle="keepFeatureSearchDetailsOpen"
+          >
+            <summary>
+              <span>
+                <strong>
+                  <template v-for="(segment, index) in getFeatureHighlightSegments(category.title, featureSearch)" :key="index">
+                    <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                  </template>
+                </strong>
+                <small>
+                  <template v-for="(segment, index) in getFeatureHighlightSegments(category.description, featureSearch)" :key="index">
+                    <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                  </template>
+                </small>
+              </span>
+              <ChevronDown :size="19" aria-hidden="true" />
+            </summary>
+
+            <div class="feature-section-list">
+              <details
+                v-for="featureSection in category.sections"
+                :key="featureSection.id"
+                class="feature-section"
+                :open="featureSearchActive"
+                @toggle="keepFeatureSearchDetailsOpen"
+              >
+                <summary>
+                  <span>
+                    <strong>
+                      <template v-for="(segment, index) in getFeatureHighlightSegments(featureSection.title, featureSearch)" :key="index">
+                        <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                      </template>
+                    </strong>
+                    <small>
+                      <template v-for="(segment, index) in getFeatureHighlightSegments(featureSection.description, featureSearch)" :key="index">
+                        <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                      </template>
+                    </small>
+                  </span>
+                  <ChevronDown :size="17" aria-hidden="true" />
+                </summary>
+
+                <ul class="feature-item-list">
+                  <li v-for="item in featureSection.items" :key="item.title">
+                    <strong>
+                      <template v-for="(segment, index) in getFeatureHighlightSegments(item.title, featureSearch)" :key="index">
+                        <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                      </template>
+                    </strong>
+                    <span>
+                      <template v-for="(segment, index) in getFeatureHighlightSegments(item.description, featureSearch)" :key="index">
+                        <strong v-if="segment.match" class="feature-search-match">{{ segment.text }}</strong><template v-else>{{ segment.text }}</template>
+                      </template>
+                    </span>
+                  </li>
+                </ul>
+              </details>
+            </div>
+          </details>
+        </div>
       </article>
     </template>
 

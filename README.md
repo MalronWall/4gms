@@ -80,6 +80,8 @@ PUT    /api/planning/locations/:id/profile
 GET    /api/planning/locations/:id/schedule
 GET    /api/planning/locations/:id/items/:cacheKey
 GET    /api/planning/locations/:id/bookings/:bookingId
+GET    /api/planning/locations/:id/unrecorded-sessions
+POST   /api/planning/locations/:id/bookings/:bookingId/session
 GET    /api/planning/locations/:id/availability?date=YYYY-MM-DD
 PUT    /api/planning/locations/:id/availability
 DELETE /api/planning/locations/:id/availability
@@ -88,8 +90,10 @@ GET    /api/stats/locations/:id
 
 GET    /api/settings
 PUT    /api/settings/planning
+PUT    /api/settings/theme
 POST   /api/settings/affiliations
 PUT    /api/settings/locations/:id/notifications
+PUT    /api/settings/location-order
 
 GET    /api/alerts/context
 POST   /api/alerts
@@ -408,7 +412,7 @@ La date, l'heure de début et la salle sont toujours affichées. Les cases confi
 - icônes associées — activé par défaut
 - commentaire — activé par défaut
 - en appel — activé par défaut ; affiche uniquement `availableOnCall === true` avec un téléphone sous l’horaire en Timeline, à droite du statut en Cartes et après son libellé en Tableau, sauf lorsque la game est déjà `Paiement incomplet` ou `Réservé`
-- lancement dans — activé par défaut ; sous les commentaires, affiche côté client le temps avant le début de la prochaine game d’astreinte, quel que soit son statut
+- lancement dans — activé par défaut ; sous les commentaires, affiche côté client le temps avant le début de chaque game d’astreinte prévue dans les deux prochaines heures, borne de deux heures incluse, quel que soit son statut
 - temps restant — activé par défaut ; remplace globalement `Lancement dans` pendant une game au statut `Paiement incomplet` ou `Réservé` et décompte jusqu’à sa fin
 - adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - heure de fin — désactivée par défaut
@@ -423,7 +427,7 @@ L'ouverture du planning 4escape n'est plus une option d'affichage : le lien est 
 
 Sous les vues et les filtres, la ligne `Actions` regroupe les opérations avancées exécutées avec le **compte 4escape personnel de l'utilisateur connecté**. Un bouton nécessitant ces accès reste grisé tant que les identifiants n'ont pas été enregistrés dans `Paramètres > Établissements > Accès personnel 4escape` ; sur ordinateur une aide apparaît au survol et sur mobile au toucher.
 
-L'action `A enregistrer` affiche une chip avec le nombre de sessions concernées puis ouvre une grande modale dans la vue Planning active (`Timeline`, `Cartes` ou `Tableau`). La file lit exclusivement l'historique Stats local des deux dernières semaines. Le champ `booking.session.is_record` de `/admin/planning/json` restant parfois à `false` après sauvegarde, la détection recoupe les valeurs de session, la référence persistée `booking.order.session`, la matérialisation des joueurs d'une session explicitement terminée et la mise à jour du booking postérieure à l'ajout de la photo ; une classe CSS, un tableau de joueurs sans session terminée ou `booking.is_played` ne suffisent jamais seuls. Toute sauvegarde réussie depuis 4GMs est également conservée dans un registre SQLite séparé du cache Stats afin qu'une synchronisation ne puisse pas la faire réapparaître. Les sessions sont filtrées selon le GM connecté et ses alias, puis retirées immédiatement de la file après un enregistrement réussi.
+L'action `A enregistrer` affiche une chip avec le nombre de sessions concernées puis ouvre une grande modale dans la vue Planning active (`Timeline`, `Cartes` ou `Tableau`). La file lit exclusivement l'historique Stats local des deux dernières semaines. Le champ `booking.session.is_record` de `/admin/planning/json` restant parfois à `false` après sauvegarde, la détection exige un signal réellement lié à l’enregistrement : un `booking.customer.room_links[].booking` correspondant exactement à `booking._id`, un `is_record === true`, une valeur de session non neutre ou le registre local d’un succès 4GMs. `booking.order.session`, `booking.is_played`, les classes CSS, les joueurs et les pièces jointes ne prouvent jamais seuls qu’une session est enregistrée. Une migration invalide les anciennes classifications ambiguës et relance la fenêtre Stats de quatorze jours. Toute sauvegarde réussie depuis 4GMs est conservée dans un registre SQLite séparé du cache Stats afin qu'une synchronisation ne puisse pas la faire réapparaître. Les sessions sont filtrées selon le GM connecté et ses alias, puis retirées immédiatement de la file après un enregistrement réussi.
 
 La coche verte d'une session, légèrement animée dans son cercle pour signaler qu'elle est cliquable tout en respectant la préférence système de réduction des animations, ouvre un formulaire permettant de prendre une photo ou d'en choisir une dans la galerie, d'indiquer la réussite de la mission, les points, le temps, la satisfaction GM et une URL vidéo. Tous ces champs sont facultatifs. Le backend se connecte exclusivement avec les identifiants personnels du compte effectif, envoie la photo en binaire uniquement lorsqu'elle existe, enregistre les informations de session avec des valeurs neutres pour les champs laissés vides puis, uniquement avec le second bouton, déclenche les emails de remerciement. Ces étapes sont ordonnées et ne sont jamais rejouées automatiquement après une mutation réussie. Si seul l'envoi des emails échoue, la session reste considérée comme enregistrée et disparaît de la file, tandis qu'une alerte précise l'échec partiel. Lorsqu'un fichier est fourni, il est limité à 12 Mo et validé comme JPEG, PNG ou WebP avant tout appel distant.
 
@@ -457,7 +461,7 @@ L'onglet `Paramètres` permet à chaque utilisateur de :
 - choisir son identité GM pour chaque établissement
 - activer ou désactiver les notifications pour chaque établissement
 - choisir séparément les notifications `Réservée`, `Annulation`, `Anonymous` et `Non finalisée` sous `Réservations de mes créneaux` ; elles sont toutes précochées mais restent désactivées tant que l'interrupteur principal est coupé
-- activer indépendamment un `Rappel de session` et régler son avance au format `HH:mm` (`02:00` par défaut)
+- ajouter ou retirer jusqu’à trois rappels `Astreintes` et trois rappels `Parties tombées`, chacun avec son avance au format `HH:mm`
 - choisir si les alertes d’autres GMs sont reçues pendant sa journée de travail opérationnelle
 - activer un rôle responsable/soutien sur des jours choisis ; aucune catégorie ni aucun jour n’est coché par défaut
 - tester les notifications Push avec réparation automatique de la subscription courante si elle est devenue invalide
@@ -470,6 +474,8 @@ Les préférences d’affichage sont enregistrées dès le clic et diffusées im
 Les établissements sont repliés par défaut lorsqu’il y en a plusieurs. Leur résumé affiche uniquement le nom de l’établissement. Avant vérification de l’affiliation, un avertissement explique qu’une connexion 4escape est nécessaire pour charger l’identité GM. Le même panneau permet ensuite de vérifier l’accès personnel et, uniquement sur opt-in, de conserver des identifiants chiffrés pour les actions avancées.
 
 Dans `Paramètres > Notifications`, les préférences sont également regroupées par établissement dans des volets `details/summary` lorsqu’il y a plusieurs escapes. L’ouverture d’un établissement referme automatiquement le précédent.
+
+`Paramètres > Fonctionnalités` fournit un guide intégré concis de l’application. Sa recherche est insensible aux accents, affiche le nombre de fonctionnalités correspondantes, masque les branches sans résultat, ouvre automatiquement les cascades utiles et met les correspondances en rouge et en gras. Ce catalogue est mis à jour dans le même changement que toute évolution visible de 4GMs.
 
 La section `Préférences` permet aussi de choisir la couleur principale sombre : rouge par défaut, violet, orange, vert ou bleu.
 
@@ -486,7 +492,7 @@ Sous l'interrupteur principal `Réservations de mes créneaux`, quatre sous-cat�
 
 Les quatre sous-catégories valent `ON` par défaut mais sont grisées et sans effet tant que l'interrupteur principal, lui-même `OFF` par défaut, n'est pas activé.
 
-`Rappel de session` est désactivé par défaut et indépendant des changements de réservation. Lorsqu'il est activé, un champ durée compris entre `00:01` et `23:59` permet de choisir combien de temps avant la première game attribuée de la journée GM `06:00 → 06:00` le rappel doit partir ; le wording reprend immédiatement la durée choisie. L'évaluation a lieu chaque minute à partir de vrais instants `APP_TIMEZONE`, y compris lors des changements d'heure, utilise toutes les sessions attribuées, réservées ou non, et ne notifie plus après le début de la première game. Au démarrage, elle attend le rattrapage Planning ; ses états SQLite sont liés à la session revendiquée, sérialisent les envois concurrents, reprennent atomiquement après 10 minutes un bail abandonné par un processus interrompu et sont purgés après 90 jours. Le message annonce la date civile et l'heure réelles de la game et peut ouvrir directement la réservation dans Planning.
+Les rappels de session sont désactivés par défaut et indépendants des changements de réservation. Pour chaque établissement, le bouton `+` permet de créer jusqu’à trois délais distincts dans `Astreintes` et trois dans `Parties tombées`, chacun compris entre `00:01` et `23:59` (`02:00` est proposé en premier). Une règle `Astreintes` vise la prochaine game attribuée portant `availableOnCall === true`, réservée ou non ; une règle `Parties tombées` vise la prochaine game attribuée au statut `Paiement incomplet` ou `Réservé`. L'évaluation a lieu chaque minute à partir de vrais instants `APP_TIMEZONE`, y compris lors des changements d'heure, et ne notifie plus après le début de la cible. Au démarrage, elle attend le rattrapage Planning ; ses états SQLite distinguent catégorie, délai, journée et session, sérialisent les remplacements concurrents, reprennent atomiquement après 10 minutes un bail abandonné et sont purgés après 90 jours. Le message expose notamment le type de rappel et le statut, puis ouvre la réservation ciblée dans Planning.
 
 Pour recevoir une notification :
 
@@ -600,20 +606,17 @@ Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supp
 
 Chaque actualisation utilise le même éditeur flexible : tous les X mois/semaines/jours/heures/minutes, ou une expression CRON. Les trois portées chiffrées sont éditables dans leur ligne et toutes les lignes proposent un forçage immédiat. Les planifications sont évaluées chaque minute côté backend. Les anciennes fréquences exprimées uniquement en minutes restent migrées automatiquement lorsque nécessaire.
 
-Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, le rappel de session, les alertes GM, la réponse `J'arrive` et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
+Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, les rappels de session, les alertes GM et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
 
 - une provenance optionnelle ajoutée au début du titre
 - le titre et le contenu avec variables dynamiques ; les retours à la ligne saisis dans le contenu sont conservés dans la notification envoyée
 - le maintien visible de la notification lorsque le navigateur le permet
-- zéro, un ou deux boutons d'action
-- l'action `4GMs`, qui ouvre l'application
-- sur un changement de statut ou un rappel de session, l'action `Ouvrir réservation`, qui ouvre Plannings sur la bonne réservation, replie les autres journées, centre l'élément et le fait clignoter trois fois
-- uniquement sur une alerte GM, l'action `J'arrive`, qui appelle le backend en arrière-plan sans ouvrir 4GMs puis envoie la notification `J'arrive` à la même audience filtrée que les alertes GM, à l'exception du GM qui vient de répondre
+- le chemin interne unique ouvert au clic, avec paramètres d’URL et variables propres au modèle ; sa valeur par défaut est préremplie puis rappelée sous le champ lorsqu’elle est modifiée
 - le bouton `Tester`, qui envoie sans l'enregistrer le brouillon affiché au compte GM choisi dans le sélecteur ; le compte administrateur courant est choisi par défaut
 
-Le résultat du test s'affiche dans une modale avec le statut de chaque appareil, les abonnements expirés ou refusés et les causes locales possibles. Une acceptation signifie que le fournisseur Push a pris le message en charge ; elle ne peut pas garantir à elle seule que le système iOS/Android l'a réellement affiché. Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}`, `{statut_precedent}` et `{nb_joueurs}`. Le rappel dispose notamment de `{jour}`, `{date}`, `{heure}`, `{salle}` et `{delai}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}`.
+Le résultat du test s'affiche dans une modale avec le statut de chaque appareil, les abonnements expirés ou refusés et les causes locales possibles. Une acceptation signifie que le fournisseur Push a pris le message en charge ; elle ne peut pas garantir à elle seule que le système iOS/Android l'a réellement affiché. Pour les changements de statut, les variables disponibles incluent notamment `{date}`, `{statut}`, `{statut_precedent}` et `{nb_joueurs}`. Les rappels disposent notamment de `{type_rappel}`, `{statut}`, `{jour}`, `{date}`, `{heure}`, `{salle}` et `{delai}`. Les notifications de nouveaux retours disposent de `{email}`, `{date}` et `{message}`. Chaque modèle n’accepte dans son chemin que les variables effectivement fournies au moment de son envoi ; les destinations externes et les routes `/api`, y compris encodées, sont refusées.
 
-Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. L'action éditable `Fermer` a été retirée ; les anciens boutons enregistrés sont supprimés lors de la normalisation sans perdre les autres personnalisations. Le Service Worker conserve néanmoins sa branche de fermeture pour les notifications déjà livrées avant cette migration. La réponse `J'arrive` réutilise les règles d'éligibilité déjà appliquées aux alertes : présence sur le planning dans la fenêtre couverte ou journée de support configurée.
+Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de l'envoi. Les nouveaux Push ne contiennent plus aucun bouton d’action et la carte obsolète `J'arrive` n’est plus affichée dans la personnalisation. Les anciens boutons enregistrés sont supprimés lors de la normalisation sans perdre les autres réglages ; le backend et le Service Worker conservent uniquement leurs branches de compatibilité pour les notifications déjà livrées avant cette migration.
 
 ## Retours utilisateurs
 
@@ -824,7 +827,7 @@ Les tests couvrent notamment :
 - mise à jour live des plannings, Stats, établissements, affiliations et préférences sans rechargement
 - thèmes sombres et couleur principale utilisateur
 - logs, rétention minutes/heures/jours, pagination, recherche et catégories dynamiques
-- Web Push répétable, personnalisation des retours à la ligne, actions `4GMs` / `Fermer` / `J'arrive`, PWA / Service Worker / branding
+- Web Push répétable, personnalisation des retours à la ligne et du chemin interne au clic, compatibilité des anciennes actions, PWA / Service Worker / branding
 - version applicative
 - obligation du `check` avant `npm run dev`
 

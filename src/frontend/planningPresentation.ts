@@ -109,6 +109,30 @@ export interface PlanningCountdownDisplay {
   value: string
 }
 
+const LAUNCH_COUNTDOWN_WINDOW_MS = 2 * 60 * 60 * 1_000
+
+// Select every future on-call session starting within the visible two-hour launch window.
+export const resolveUpcomingOnCallPlanningItems = (
+  items: PlanningItem[],
+  currentInstant: PlanningInstant,
+  windowMs = LAUNCH_COUNTDOWN_WINDOW_MS
+) => {
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
+
+  if (normalizedCurrent === null || !Number.isFinite(windowMs) || windowMs < 0) return []
+
+  return items
+    .filter(item => {
+      if (item.isNotificationTombstone || item.availableOnCall !== true) return false
+      const itemStart = normalizePlanningInstant(item.startInstant)
+      return itemStart !== null && itemStart > normalizedCurrent && itemStart - normalizedCurrent <= windowMs
+    })
+    .sort((left, right) => (
+      (normalizePlanningInstant(left.startInstant) ?? Number.POSITIVE_INFINITY)
+      - (normalizePlanningInstant(right.startInstant) ?? Number.POSITIVE_INFINITY)
+    ))
+}
+
 // Match the shared Anonymous/En cours classification used by Planning and notifications.
 export const isAnonymousPlanningReservation = (item: PlanningItem) => item.isBooked && (
   item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
@@ -121,7 +145,7 @@ export const hasConfirmedPlanningReservationStatus = (item: PlanningItem) => (
   item.isBooked && !isAnonymousPlanningReservation(item)
 )
 
-// Give active confirmed games priority over the next on-call launch countdown.
+// Give active confirmed games priority over all on-call games launching within two hours.
 export const resolvePlanningCountdownDisplays = (
   items: PlanningItem[],
   currentInstant: PlanningInstant,
@@ -146,11 +170,11 @@ export const resolvePlanningCountdownDisplays = (
     return countdowns
   }
 
-  const nextItem = showLaunchCountdown ? resolveNextOnCallPlanningItem(items, currentInstant) : null
+  const upcomingItems = showLaunchCountdown ? resolveUpcomingOnCallPlanningItems(items, currentInstant) : []
 
-  if (nextItem) {
-    const value = formatPlanningCountdown(nextItem.startInstant, currentInstant)
-    if (value) countdowns.set(nextItem.cacheKey, { label: 'Lancement dans :', value })
+  for (const item of upcomingItems) {
+    const value = formatPlanningCountdown(item.startInstant, currentInstant)
+    if (value) countdowns.set(item.cacheKey, { label: 'Lancement dans :', value })
   }
 
   return countdowns

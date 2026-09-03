@@ -1,20 +1,13 @@
 import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 
-export type NotificationActionTarget = 'app' | 'arrive' | 'booking'
 export type NotificationTemplateKind = 'planningReservation' | 'sessionReminder' | 'gmAlert' | 'gmArrival' | 'feedback'
-
-export interface NotificationActionTemplate {
-  label: string
-  target: NotificationActionTarget
-}
 
 export interface NotificationTemplate {
   source: string
   title: string
   body: string
   requireInteraction: boolean
-  clickTarget: NotificationActionTarget
-  actions: NotificationActionTemplate[]
+  clickPath: string
 }
 
 export interface NotificationTemplates {
@@ -26,15 +19,29 @@ export interface NotificationTemplates {
 }
 
 const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
-const ACTION_TARGETS = new Set<NotificationActionTarget>(['app', 'arrive', 'booking'])
-const LEGACY_NAVIGATION_TARGETS = new Set(['planning', 'stats', 'settings'])
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
-  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai']),
+  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   feedback: new Set(['email', 'date', 'message'])
+}
+
+const CLICK_PATH_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
+  planningReservation: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
+  sessionReminder: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
+  gmAlert: new Set(['location_id', 'room_id']),
+  gmArrival: new Set(['location_id', 'room_id']),
+  feedback: new Set(['feedback_id'])
+}
+
+export const DEFAULT_NOTIFICATION_CLICK_PATHS: Record<NotificationTemplateKind, string> = {
+  planningReservation: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
+  sessionReminder: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
+  gmAlert: '/planning?locationId={location_id}',
+  gmArrival: '/planning?locationId={location_id}',
+  feedback: '/admin/feedback?modal=feedback&feedbackId={feedback_id}'
 }
 
 export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
@@ -43,40 +50,35 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
     title: '{etablissement} · {statut}',
     body: '{date} à {heure} · {salle} · {client}',
     requireInteraction: false,
-    clickTarget: 'booking',
-    actions: []
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningReservation
   },
   sessionReminder: {
     source: '',
-    title: 'Rappel de session',
-    body: 'Prépare-toi pour être à l’heure : ta prochaine game est le {jour} {date} à {heure}.',
+    title: 'Rappel · {type_rappel}',
+    body: 'Prépare-toi : ta prochaine game ({statut}) est le {jour} {date} à {heure}.',
     requireInteraction: false,
-    clickTarget: 'booking',
-    actions: [{ label: 'Ouvrir réservation', target: 'booking' }]
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.sessionReminder
   },
   gmAlert: {
     source: '',
     title: '{etablissement} · {type}',
     body: '{salle} · {gm} : {message}',
     requireInteraction: false,
-    clickTarget: 'app',
-    actions: []
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.gmAlert
   },
   gmArrival: {
     source: '{gm}',
     title: "J'arrive",
     body: '{etablissement} · {salle} · {type}',
     requireInteraction: false,
-    clickTarget: 'app',
-    actions: []
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.gmArrival
   },
   feedback: {
     source: '{email}',
     title: 'Nouveau retour utilisateur',
     body: '{date} · {message}',
     requireInteraction: false,
-    clickTarget: 'app',
-    actions: []
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.feedback
   }
 }
 
@@ -88,54 +90,55 @@ const getTemplateVariables = (value: string) => [...value.matchAll(/\{([a-zA-Z0-
   .map(match => match[1])
   .filter((variable): variable is string => Boolean(variable))
 
-// Normalize previous navigation actions to the single 4GMs entry point without discarding saved templates.
-const normalizeActionTarget = (value: unknown): NotificationActionTarget | null => {
-  if (typeof value !== 'string') {
-    return null
-  }
-
-  if (LEGACY_NAVIGATION_TARGETS.has(value)) {
-    return 'app'
-  }
-
-  // Previously saved close targets are retired from customization and safely become the app entry point.
-  if (value === 'close') {
-    return 'app'
-  }
-
-  return ACTION_TARGETS.has(value as NotificationActionTarget)
-    ? value as NotificationActionTarget
-    : null
+// Convert the retired click-target selector to the closest internal path during a transparent migration.
+const resolveLegacyClickPath = (kind: NotificationTemplateKind, target: unknown) => {
+  if (target === 'booking') return DEFAULT_NOTIFICATION_CLICK_PATHS[kind]
+  if (kind === 'feedback') return '/admin/feedback'
+  return '/planning'
 }
 
-// Return whether an action target has the runtime context required by one notification kind.
-const actionTargetAllowedForKind = (kind: NotificationTemplateKind, target: NotificationActionTarget) => {
-  if (target === 'arrive') {
-    return kind === 'gmAlert'
+// Decode path segments defensively because Fastify decodes percent escapes before route matching.
+const getFullyDecodedPathname = (pathname: string) => {
+  let decoded = pathname
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    const next = decodeURIComponent(decoded)
+    if (next === decoded) break
+    decoded = next
   }
 
-  if (target === 'booking') {
-    return kind === 'planningReservation' || kind === 'sessionReminder'
-  }
-
-  return true
+  return decoded
 }
 
-// Validate one editable notification action for the template that will execute it.
-const parseAction = (kind: NotificationTemplateKind, value: unknown): NotificationActionTemplate => {
-  if (!value || typeof value !== 'object') {
-    throw new Error('Action de notification invalide')
+const isSafeNotificationUrl = (parsed: URL) => {
+  if (parsed.origin !== 'https://4gms.local') return false
+
+  try {
+    const pathname = getFullyDecodedPathname(parsed.pathname)
+    const lowerPathname = pathname.toLowerCase()
+    return pathname.startsWith('/')
+      && !pathname.startsWith('//')
+      && lowerPathname !== '/api'
+      && !lowerPathname.startsWith('/api/')
+  } catch {
+    return false
+  }
+}
+
+// Accept only internal application paths; notification clicks must never become an open redirect or API request.
+const parseNotificationClickPath = (value: unknown, fallback: string) => {
+  const clickPath = typeof value === 'string' ? value.trim() : fallback
+
+  if (!clickPath || clickPath.length > 500 || !clickPath.startsWith('/') || clickPath.startsWith('//') || /[\r\n]/.test(clickPath)) {
+    throw new Error('Le chemin au clic doit être un chemin interne valide commençant par /')
   }
 
-  const record = value as Record<string, unknown>
-  const label = typeof record.label === 'string' ? record.label.trim() : ''
-  const target = normalizeActionTarget(record.target)
-
-  if (!label || label.length > 32 || !target || !actionTargetAllowedForKind(kind, target)) {
-    throw new Error('Action de notification invalide')
+  const parsed = new URL(clickPath.replace(/\{[a-zA-Z0-9_]+\}/g, 'variable'), 'https://4gms.local')
+  if (!isSafeNotificationUrl(parsed)) {
+    throw new Error('Le chemin au clic doit mener vers une page de 4GMs')
   }
 
-  return { label, target }
+  return clickPath
 }
 
 // Validate one editable notification template and its allowed placeholders.
@@ -149,16 +152,12 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
   const title = typeof record.title === 'string' ? record.title.trim() : ''
   const body = typeof record.body === 'string' ? record.body.trim() : ''
   const requireInteraction = record.requireInteraction === true
-  const normalizedClickTarget = normalizeActionTarget(record.clickTarget) ?? 'app'
-  const clickTarget = actionTargetAllowedForKind(kind, normalizedClickTarget) ? normalizedClickTarget : 'app'
-  // Drop retired close buttons from persisted legacy templates without invalidating the remaining customization.
-  const actions = Array.isArray(record.actions)
-    ? record.actions
-        .filter(action => !action || typeof action !== 'object' || (action as Record<string, unknown>).target !== 'close')
-        .map(action => parseAction(kind, action))
-    : []
+  const clickPath = parseNotificationClickPath(
+    record.clickPath,
+    resolveLegacyClickPath(kind, record.clickTarget)
+  )
 
-  if (!title || title.length > 140 || !body || body.length > 300 || source.length > 80 || actions.length > 2) {
+  if (!title || title.length > 140 || !body || body.length > 300 || source.length > 80) {
     throw new Error('Contenu de notification invalide')
   }
 
@@ -172,7 +171,14 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
     }
   }
 
-  return { source, title, body, requireInteraction, clickTarget, actions }
+  const allowedPathVariables = new Set([...allowedVariables, ...CLICK_PATH_VARIABLES[kind]])
+  for (const variable of getTemplateVariables(clickPath)) {
+    if (!allowedPathVariables.has(variable)) {
+      throw new Error(`Variable de notification inconnue dans le chemin : {${variable}}`)
+    }
+  }
+
+  return { source, title, body, requireInteraction, clickPath }
 }
 
 // Validate one unsaved template independently for administrator test notifications.
@@ -244,3 +250,18 @@ const cleanRenderedText = (value: string) => value
 export const renderNotificationText = (template: string, variables: Record<string, string>) => cleanRenderedText(
   template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => variables[variable] ?? '')
 )
+
+// Render placeholders as URL components while preserving the administrator-authored internal route.
+export const renderNotificationPath = (template: string, variables: Record<string, string>) => {
+  const rendered = template.replace(
+    /\{([a-zA-Z0-9_]+)\}/g,
+    (_, variable: string) => encodeURIComponent(variables[variable] ?? '')
+  )
+  const parsed = new URL(rendered, 'https://4gms.local')
+
+  if (!isSafeNotificationUrl(parsed)) {
+    return '/'
+  }
+
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`
+}

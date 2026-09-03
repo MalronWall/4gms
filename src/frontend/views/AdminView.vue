@@ -20,7 +20,6 @@ import type {
   AppLogLevel,
   AppSettingsResponse,
   LogRetentionUnit,
-  NotificationActionTarget,
   NotificationHistoryDirection,
   NotificationHistoryStatus,
   NotificationTemplate,
@@ -184,41 +183,38 @@ const openPersonalizationPanel = ref<'synchronization' | 'notifications' | null>
 const openOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const openNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTemplates = ref<NotificationTemplates | null>(null)
-const notificationActionTargets: Array<{ value: NotificationActionTarget; label: string }> = [
-  { value: 'app', label: 'Ouvrir 4GMs' }
-]
-const gmAlertArrivalAction: { value: NotificationActionTarget; label: string } = { value: 'arrive', label: "Envoyer « J'arrive » à ceux sur place" }
-const planningBookingAction: { value: NotificationActionTarget; label: string } = { value: 'booking', label: 'Ouvrir réservation' }
 const notificationTemplateMeta = [
   {
     key: 'planningReservation' as const,
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
-    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}']
+    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}'],
+    pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
+    defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
   {
     key: 'sessionReminder' as const,
     title: 'Rappel de session',
-    description: 'Notification envoyée avant la première game attribuée au GM sur sa journée opérationnelle 06:00 → 06:00.',
-    variables: ['{etablissement}', '{jour}', '{date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}']
+    description: 'Notification envoyée selon chaque délai configuré pour la prochaine astreinte ou la prochaine partie réservée.',
+    variables: ['{etablissement}', '{type_rappel}', '{statut}', '{jour}', '{date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}'],
+    pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
+    defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
   {
     key: 'gmAlert' as const,
     title: 'Alerte GM',
     description: 'Notification envoyée aux autres GMs éligibles depuis le bouton Alertes.',
-    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}']
-  },
-  {
-    key: 'gmArrival' as const,
-    title: 'Réponse « J’arrive »',
-    description: 'Notification envoyée aux GMs éligibles lorsqu’un GM utilise le bouton « J’arrive » depuis une alerte.',
-    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}']
+    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}'],
+    pathVariables: ['{location_id}', '{room_id}'],
+    defaultClickPath: '/planning?locationId={location_id}'
   },
   {
     key: 'feedback' as const,
     title: 'Nouveau retour utilisateur',
     description: 'Notification envoyée aux administrateurs lorsqu’un utilisateur envoie un nouveau retour.',
-    variables: ['{email}', '{date}', '{message}']
+    variables: ['{email}', '{date}', '{message}'],
+    pathVariables: ['{feedback_id}'],
+    defaultClickPath: '/admin/feedback?modal=feedback&feedbackId={feedback_id}'
   }
 ]
 const notificationTestRecipients = computed(() => users.value.filter(candidate => candidate.isCurrent || candidate.profiles.length > 0))
@@ -512,10 +508,16 @@ const getAdminLocationLabel = (locationId: number) =>
   userLocations.value.find(location => location.id === locationId)?.label || `Escape #${locationId}`
 
 
-// Format a persisted session reminder delay compactly for the account summary.
-const formatSessionReminderLeadTime = (minutes: number) => {
-  const safeMinutes = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1439 ? minutes : 120
-  return `${Math.floor(safeMinutes / 60).toString().padStart(2, '0')}:${(safeMinutes % 60).toString().padStart(2, '0')}`
+const formatReminderCount = (count: number, singular: string, plural: string) => count === 1 ? `1 ${singular}` : `${count} ${plural}`
+
+// Summarize the two independent reminder categories without hiding multiple configured delays.
+const formatSessionReminderSummary = (preference: AdminUser['notificationPreferences'][number]) => {
+  const onCallCount = preference.sessionReminders.filter(reminder => reminder.target === 'on_call').length
+  const bookedCount = preference.sessionReminders.filter(reminder => reminder.target === 'booked').length
+  return [
+    onCallCount ? formatReminderCount(onCallCount, 'rappel astreinte', 'rappels astreinte') : '',
+    bookedCount ? formatReminderCount(bookedCount, 'rappel partie', 'rappels partie') : ''
+  ].filter(Boolean).join(' + ')
 }
 
 // Build a compact notification summary including reservation, session-reminder, shift-alert and support-alert choices.
@@ -525,11 +527,11 @@ const getUserNotificationSummary = (user: AdminUser) => {
   }
 
   return user.notificationPreferences
-    .filter(preference => preference.reservationEnabled || preference.sessionReminderEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled)
+    .filter(preference => preference.reservationEnabled || preference.sessionReminders.length > 0 || preference.alertsOnShiftEnabled || preference.supportAlertEnabled)
     .map(preference => {
       const categories = [
         preference.reservationEnabled ? 'réservations' : '',
-        preference.sessionReminderEnabled ? `rappel (${formatSessionReminderLeadTime(preference.sessionReminderLeadMinutes)})` : '',
+        formatSessionReminderSummary(preference),
         preference.alertsOnShiftEnabled ? 'alertes planning' : '',
         preference.supportAlertEnabled ? `soutien (${preference.supportDays.join(', ') || 'aucun jour'})` : ''
       ].filter(Boolean)
@@ -546,7 +548,7 @@ const filteredUsers = computed(() => {
     if (accountRoleFilter.value === 'user' && user.isAdmin) return false
 
     const hasNotifications = user.notificationPreferences.some(preference =>
-      preference.reservationEnabled || preference.sessionReminderEnabled || preference.alertsOnShiftEnabled || preference.supportAlertEnabled
+      preference.reservationEnabled || preference.sessionReminders.length > 0 || preference.alertsOnShiftEnabled || preference.supportAlertEnabled
     )
     if (accountNotificationFilter.value === 'enabled' && !hasNotifications) return false
     if (accountNotificationFilter.value === 'disabled' && hasNotifications) return false
@@ -1279,32 +1281,6 @@ const formatOtherSyncDefaultScope = (setting: AdminOtherSyncSetting) => {
 // Clone notification templates before editing so a cancelled API request never mutates a shared response object.
 const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
 
-// Return one editable notification template after administrator settings have loaded.
-const getNotificationTemplate = (key: keyof NotificationTemplates) => notificationTemplates.value?.[key] ?? null
-
-// Return the actions supported by one notification kind without allowing recursive arrival replies.
-const getNotificationActionTargets = (key: keyof NotificationTemplates) => {
-  if (key === 'gmAlert') return [...notificationActionTargets, gmAlertArrivalAction]
-  if (key === 'planningReservation' || key === 'sessionReminder') return [...notificationActionTargets, planningBookingAction]
-  return notificationActionTargets
-}
-
-// Resize one template action list while preserving existing button configuration.
-const setNotificationActionCount = (key: keyof NotificationTemplates, rawCount: string | number) => {
-  const template = getNotificationTemplate(key)
-  const count = Math.max(0, Math.min(2, Number(rawCount) || 0))
-
-  if (!template) return
-
-  while (template.actions.length < count) {
-    template.actions.push({ label: '4GMs', target: 'app' })
-  }
-
-  if (template.actions.length > count) {
-    template.actions.splice(count)
-  }
-}
-
 // Render a compact browser-like preview from the editable placeholders.
 const renderNotificationPreview = (template: NotificationTemplate, field: 'source' | 'title' | 'body') => {
   const sampleValues: Record<string, string> = {
@@ -1319,6 +1295,7 @@ const renderNotificationPreview = (template: NotificationTemplate, field: 'sourc
     reference: 'TH-12345',
     nb_joueurs: '5',
     delai: '02:00',
+    type_rappel: 'Astreinte',
     type: 'Joueurs compliqués',
     gm: 'Alice GM',
     message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
@@ -2440,8 +2417,13 @@ onUnmounted(() => {
               </div>
 
             <div class="notification-variable-list" aria-label="Variables disponibles">
-              <span class="muted compact">Variables :</span>
+              <span class="muted compact">Variables du contenu :</span>
               <code v-for="variable in meta.variables" :key="variable">{{ variable }}</code>
+            </div>
+
+            <div class="notification-variable-list" aria-label="Variables disponibles pour le chemin au clic">
+              <span class="muted compact">Variables du chemin :</span>
+              <code v-for="variable in meta.pathVariables" :key="variable">{{ variable }}</code>
             </div>
 
             <div class="admin-notification-fields">
@@ -2472,36 +2454,14 @@ onUnmounted(() => {
 
             <label class="field admin-notification-click-action">
               <span>Action au clic sur la notification</span>
-              <select v-model="notificationTemplates[meta.key].clickTarget">
-                <option v-for="target in getNotificationActionTargets(meta.key)" :key="target.value" :value="target.value">{{ target.label }}</option>
-              </select>
+              <input v-model="notificationTemplates[meta.key].clickPath" type="text" maxlength="500" placeholder="/planning?locationId={location_id}" required>
+              <small>
+                Saisis un chemin interne 4GMs commençant par / ; tu peux ajouter des paramètres après ?.
+                <template v-if="notificationTemplates[meta.key].clickPath !== meta.defaultClickPath">
+                  Valeur par défaut : <code>{{ meta.defaultClickPath }}</code>
+                </template>
+              </small>
             </label>
-
-            <div class="admin-notification-actions-editor">
-              <label class="field admin-notification-action-count">
-                <span>Boutons d’action</span>
-                <select :value="notificationTemplates[meta.key].actions.length" @change="setNotificationActionCount(meta.key, ($event.target as HTMLSelectElement).value)">
-                  <option :value="0">Aucun</option>
-                  <option :value="1">1 bouton</option>
-                  <option :value="2">2 boutons</option>
-                </select>
-              </label>
-
-              <div v-if="notificationTemplates[meta.key].actions.length" class="admin-notification-action-list">
-                <div v-for="(action, actionIndex) in notificationTemplates[meta.key].actions" :key="actionIndex" class="admin-notification-action-row">
-                  <label class="field">
-                    <span>Texte du bouton {{ actionIndex + 1 }}</span>
-                    <input v-model="action.label" type="text" maxlength="32" required>
-                  </label>
-                  <label class="field">
-                    <span>Action</span>
-                    <select v-model="action.target">
-                      <option v-for="target in getNotificationActionTargets(meta.key)" :key="target.value" :value="target.value">{{ target.label }}</option>
-                    </select>
-                  </label>
-                </div>
-              </div>
-            </div>
 
             <div class="admin-notification-preview" aria-label="Aperçu de la notification">
               <span class="eyebrow compact">Aperçu</span>
@@ -2512,9 +2472,6 @@ onUnmounted(() => {
                 {{ renderNotificationPreview(notificationTemplates[meta.key], 'title') }}
               </strong>
               <p>{{ renderNotificationPreview(notificationTemplates[meta.key], 'body') }}</p>
-              <div v-if="notificationTemplates[meta.key].actions.length" class="admin-notification-preview-actions">
-                <span v-for="action in notificationTemplates[meta.key].actions" :key="`${action.label}-${action.target}`">{{ action.label }}</span>
-              </div>
             </div>
             </div>
           </details>

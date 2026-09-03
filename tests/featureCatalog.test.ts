@@ -1,0 +1,106 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  FEATURE_CATALOG,
+  filterFeatureCatalog,
+  getFeatureHighlightSegments,
+  type FeatureCatalogCategory
+} from '../src/frontend/featureCatalog.js'
+import { getSettingsTabPath, parseAppRoute } from '../src/frontend/navigation.js'
+
+const read = (relativePath: string) => readFileSync(path.resolve(process.cwd(), relativePath), 'utf8')
+
+const catalog: FeatureCatalogCategory[] = [{
+  id: 'notifications',
+  title: 'Notifications',
+  description: 'Préférences Push',
+  sections: [
+    {
+      id: 'reminders',
+      title: 'Rappels de session',
+      description: 'Choisir un délai',
+      items: [
+        { title: 'Astreintes', description: 'Rappel réservé ou non' },
+        { title: 'Parties tombées', description: 'Réservé ou paiement incomplet' }
+      ]
+    },
+    {
+      id: 'devices',
+      title: 'Appareils',
+      description: 'Tester la réception',
+      items: [{ title: 'Test Push', description: 'Vérifier le téléphone' }]
+    }
+  ]
+}]
+
+describe('settings feature reference', () => {
+  it('gives the new settings tab a canonical route that survives direct loading', () => {
+    expect(getSettingsTabPath('features')).toBe('/settings/features')
+    expect(parseAppRoute('/settings/features')).toMatchObject({ appTab: 'settings', settingsTab: 'features' })
+  })
+
+  it('filters only matching category cascades and counts concrete results', () => {
+    expect(filterFeatureCatalog('paiement', catalog)).toEqual({
+      count: 1,
+      categories: [{
+        ...catalog[0],
+        sections: [{
+          ...catalog[0]!.sections[0],
+          items: [catalog[0]!.sections[0]!.items[1]]
+        }]
+      }]
+    })
+    expect(filterFeatureCatalog('telephone', catalog)).toMatchObject({ count: 1 })
+    expect(filterFeatureCatalog('introuvable', catalog)).toEqual({ count: 0, categories: [] })
+  })
+
+  it('searches without accents and marks the matching original text without HTML injection', () => {
+    expect(filterFeatureCatalog('reserve', catalog)).toMatchObject({ count: 2 })
+    expect(getFeatureHighlightSegments('Partie réservée', 'reserve')).toEqual([
+      { text: 'Partie ', match: false },
+      { text: 'réservé', match: true },
+      { text: 'e', match: false }
+    ])
+    expect(getFeatureHighlightSegments('<script>alerte</script>', '<script>')).toEqual([
+      { text: '<script>', match: true },
+      { text: 'alerte</script>', match: false }
+    ])
+  })
+
+  it('renders nested details, opens matching cascades and exposes the result count', () => {
+    const settings = read('src/frontend/views/SettingsView.vue')
+    const prompt = read('AI_PROJECT_PROMPT.txt')
+    const styles = read('src/frontend/styles.css')
+
+    expect(settings).toContain("selectSettingsTab('features')")
+    expect(settings).toContain('featureSearchResult.count')
+    expect(settings).toContain('class="feature-category"')
+    expect(settings).toContain('class="feature-section"')
+    expect(settings).toContain(':open="featureSearchActive"')
+    expect(settings).toContain('class="feature-search-match"')
+    expect(settings).not.toContain('v-html')
+    expect(styles).toMatch(/\.feature-search-match\s*\{[^}]*color:\s*#ef4444;[^}]*font-weight:\s*900;/s)
+    expect(prompt).toContain('catalogue des fonctionnalités')
+  })
+
+  it('documents every feature introduced in this release without inventing feedback states', () => {
+    const searchableCatalog = FEATURE_CATALOG.flatMap(category => [
+      category.title,
+      category.description,
+      ...category.sections.flatMap(section => [
+        section.title,
+        section.description,
+        ...section.items.flatMap(item => [item.title, item.description])
+      ])
+    ]).join(' ')
+
+    expect(searchableCatalog).toContain('deux prochaines heures')
+    expect(searchableCatalog).toContain('trois délais avant la prochaine astreinte')
+    expect(searchableCatalog).toContain('trois délais avant la prochaine partie')
+    expect(searchableCatalog).toContain('chemin interne ouvert au clic')
+    expect(searchableCatalog).toContain('Parties à enregistrer')
+    expect(searchableCatalog).toContain('Routes partageables')
+    expect(searchableCatalog.toLocaleLowerCase('fr')).not.toContain('refusé')
+  })
+})

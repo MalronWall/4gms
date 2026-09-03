@@ -4,10 +4,13 @@ import {
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
+import type { SessionReminderTarget } from '../types.js'
 import { getAlertOperationalDayKey } from './alertService.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import { NotificationService } from './notificationService.js'
+import { getReservationStatusKey, getReservationStatusLabel } from './reservationStatus.js'
+import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, readSessionReminderPreferences } from './sessionReminderPreferences.js'
 import { parseZonedLocalDateTime } from './zonedDateTime.js'
 
 const MAX_SESSION_REMINDER_ATTEMPTS = 3
@@ -19,6 +22,7 @@ interface SessionReminderPreferenceRow {
   locationId: number
   locationLabel: string
   gmExternalId: string
+  target: SessionReminderTarget
   leadMinutes: number
 }
 
@@ -38,48 +42,40 @@ interface SessionReminderCandidate {
 
 export const parseSessionReminderInstant = parseZonedLocalDateTime
 
-// Pick only the first assigned session of each fixed 06:00-to-06:00 operational day.
-export const getFirstSessionByOperationalDay = (items: PlanningItem[]) => {
-  const firstSessions = new Map<string, PlanningItem>()
-
-  for (const item of [...items].sort((left, right) => left.start.localeCompare(right.start))) {
-    const operationalDayKey = getAlertOperationalDayKey(item.start)
-
-    if (!firstSessions.has(operationalDayKey)) {
-      firstSessions.set(operationalDayKey, item)
-    }
-  }
-
-  return firstSessions
+const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminderTarget) => {
+  if (target === 'on_call') return item.availableOnCall === true
+  const status = getReservationStatusKey(item)
+  return status === 'unpaid' || status === 'booked'
 }
 
-// Return reminders whose configured lead time has elapsed while the first session is still in the future.
+// Return the next matching session once its configured lead time has elapsed and before it starts.
 export const getDueSessionReminderCandidates = (
   items: PlanningItem[],
   now: Date,
   leadMinutes: number,
-  timezone: string
+  timezone: string,
+  target: SessionReminderTarget
 ): SessionReminderCandidate[] => {
   const nowValue = now.getTime()
 
   if (!Number.isFinite(nowValue)) return []
 
-  return [...getFirstSessionByOperationalDay(items).entries()]
-    .map(([operationalDayKey, item]) => {
+  const nextCandidate = items
+    .filter(item => sessionMatchesReminderTarget(item, target))
+    .map(item => {
       const startsAt = parseSessionReminderInstant(item.start, timezone)?.getTime() ?? Number.NaN
       return {
-        operationalDayKey,
+        operationalDayKey: getAlertOperationalDayKey(item.start),
         item,
         startsAt,
         reminderAt: startsAt - leadMinutes * 60 * 1000
       }
     })
-    .filter(candidate =>
-      Number.isFinite(candidate.startsAt)
-      && nowValue >= candidate.reminderAt
-      && nowValue < candidate.startsAt
-    )
+    .filter(candidate => Number.isFinite(candidate.startsAt) && nowValue < candidate.startsAt)
     .sort((left, right) => left.startsAt - right.startsAt)
+    .at(0)
+
+  return nextCandidate && nowValue >= nextCandidate.reminderAt ? [nextCandidate] : []
 }
 
 // Render the administrator placeholder that explains the configured lead duration.
@@ -109,24 +105,57 @@ const formatSessionReminderGameDate = (value: string) => {
   }
 }
 
-// Read every enabled reminder together with the verified GM identity required to filter the cache.
-const listSessionReminderPreferences = (database: AppDatabase) => database.prepare(`
+// Read every configured rule together with the verified GM identity required to filter the cache.
+const listSessionReminderPreferences = (database: AppDatabase) => {
+  const rows = database.prepare(`
   SELECT
     preferences.user_id AS userId,
     preferences.location_id AS locationId,
     locations.label AS locationLabel,
     profiles.gm_external_id AS gmExternalId,
-    preferences.session_reminder_lead_minutes AS leadMinutes
+    preferences.session_reminder_enabled AS legacyEnabled,
+    preferences.session_reminder_lead_minutes AS legacyLeadMinutes,
+    preferences.session_reminders_json AS remindersJson
   FROM user_notification_preferences AS preferences
   INNER JOIN user_escape_profiles AS profiles
     ON profiles.user_id = preferences.user_id
     AND profiles.location_id = preferences.location_id
   INNER JOIN escape_locations AS locations
     ON locations.id = preferences.location_id
-  WHERE preferences.session_reminder_enabled = 1
-    AND profiles.verified_at IS NOT NULL
+  WHERE profiles.verified_at IS NOT NULL
+    AND (preferences.session_reminders_json <> '[]' OR preferences.session_reminder_enabled = 1)
   ORDER BY preferences.location_id ASC, preferences.user_id ASC
-`).all() as SessionReminderPreferenceRow[]
+  `).all() as Array<{
+    userId: number
+    locationId: number
+    locationLabel: string
+    gmExternalId: string
+    legacyEnabled: number
+    legacyLeadMinutes: number
+    remindersJson: string
+  }>
+
+  return rows.flatMap(row => {
+    const stored = readSessionReminderPreferences(row.remindersJson)
+    const reminders = stored.length > 0
+      ? stored
+      : row.legacyEnabled === 1
+        ? [{
+            target: 'on_call' as const,
+            leadMinutes: Number.isInteger(row.legacyLeadMinutes) && row.legacyLeadMinutes >= 1 && row.legacyLeadMinutes <= 1439
+              ? row.legacyLeadMinutes
+              : DEFAULT_SESSION_REMINDER_LEAD_MINUTES
+          }]
+        : []
+    return reminders.map(reminder => ({
+      userId: row.userId,
+      locationId: row.locationId,
+      locationLabel: row.locationLabel,
+      gmExternalId: row.gmExternalId,
+      ...reminder
+    }))
+  }) satisfies SessionReminderPreferenceRow[]
+}
 
 // Atomically reserve one delivery attempt so concurrent jobs and restarts cannot send the same reminder twice.
 const claimSessionReminderAttempt = (
@@ -134,50 +163,52 @@ const claimSessionReminderAttempt = (
   input: {
     userId: number
     locationId: number
+    target: SessionReminderTarget
+    leadMinutes: number
     operationalDayKey: string
     cacheKey: string
     attemptedAt: string
     retryCutoff: string
   }
-) => database.prepare(`
-  INSERT INTO session_reminder_deliveries (
-    user_id, location_id, operational_day_key, session_cache_key,
+  ) => database.prepare(`
+  INSERT INTO session_reminder_deliveries_v2 (
+    user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key,
     attempts, last_attempt_at, delivered_at, last_error
-  ) VALUES (?, ?, ?, ?, 1, ?, NULL, NULL)
-  ON CONFLICT(user_id, location_id, operational_day_key) DO UPDATE SET
+  ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL, NULL)
+  ON CONFLICT(user_id, location_id, target, lead_minutes, operational_day_key) DO UPDATE SET
     session_cache_key = excluded.session_cache_key,
     attempts = CASE
-      WHEN session_reminder_deliveries.session_cache_key <> excluded.session_cache_key THEN 1
-      ELSE session_reminder_deliveries.attempts + 1
+      WHEN session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key THEN 1
+      ELSE session_reminder_deliveries_v2.attempts + 1
     END,
     last_attempt_at = excluded.last_attempt_at,
     delivered_at = CASE
-      WHEN session_reminder_deliveries.session_cache_key <> excluded.session_cache_key THEN NULL
-      ELSE session_reminder_deliveries.delivered_at
+      WHEN session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key THEN NULL
+      ELSE session_reminder_deliveries_v2.delivered_at
     END,
     last_error = NULL
   WHERE (
-      session_reminder_deliveries.session_cache_key <> excluded.session_cache_key
+      session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key
       AND (
-        session_reminder_deliveries.delivered_at IS NOT NULL
-        OR session_reminder_deliveries.last_error IS NOT NULL
-        OR session_reminder_deliveries.last_attempt_at <= ?
+        session_reminder_deliveries_v2.delivered_at IS NOT NULL
+        OR session_reminder_deliveries_v2.last_error IS NOT NULL
+        OR session_reminder_deliveries_v2.last_attempt_at <= ?
       )
     )
     OR (
-      session_reminder_deliveries.session_cache_key = excluded.session_cache_key
-      AND session_reminder_deliveries.delivered_at IS NULL
+      session_reminder_deliveries_v2.session_cache_key = excluded.session_cache_key
+      AND session_reminder_deliveries_v2.delivered_at IS NULL
+      AND session_reminder_deliveries_v2.attempts < ?
       AND (
-        session_reminder_deliveries.attempts < ?
-        AND (
-          session_reminder_deliveries.last_attempt_at IS NULL
-          OR session_reminder_deliveries.last_attempt_at <= ?
-        )
+        session_reminder_deliveries_v2.last_attempt_at IS NULL
+        OR session_reminder_deliveries_v2.last_attempt_at <= ?
       )
     )
 `).run(
   input.userId,
   input.locationId,
+  input.target,
+  input.leadMinutes,
   input.operationalDayKey,
   input.cacheKey,
   input.attemptedAt,
@@ -191,16 +222,20 @@ const completeSessionReminderAttempt = (
   database: AppDatabase,
   userId: number,
   locationId: number,
+  target: SessionReminderTarget,
+  leadMinutes: number,
   operationalDayKey: string,
   cacheKey: string,
   attemptedAt: string,
   deliveredAt: string | null,
   error: string | null
 ) => database.prepare(`
-  UPDATE session_reminder_deliveries
+  UPDATE session_reminder_deliveries_v2
   SET delivered_at = ?, last_error = ?
   WHERE user_id = ?
     AND location_id = ?
+    AND target = ?
+    AND lead_minutes = ?
     AND operational_day_key = ?
     AND session_cache_key = ?
     AND last_attempt_at = ?
@@ -209,6 +244,8 @@ const completeSessionReminderAttempt = (
   error?.slice(0, 500) ?? null,
   userId,
   locationId,
+  target,
+  leadMinutes,
   operationalDayKey,
   cacheKey,
   attemptedAt
@@ -221,7 +258,7 @@ export const purgeSessionReminderDeliveries = (
 ) => {
   const cutoff = new Date(now.getTime() - SESSION_REMINDER_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
   return database.prepare(`
-    DELETE FROM session_reminder_deliveries
+    DELETE FROM session_reminder_deliveries_v2
     WHERE COALESCE(delivered_at, last_attempt_at) < ?
   `).run(cutoff).changes
 }
@@ -231,18 +268,23 @@ export const getSessionReminderDelivery = (
   database: AppDatabase,
   userId: number,
   locationId: number,
-  operationalDayKey: string
+  operationalDayKey: string,
+  target: SessionReminderTarget = 'on_call',
+  leadMinutes?: number
 ) => database.prepare(`
   SELECT
     session_cache_key AS sessionCacheKey,
     attempts,
     last_attempt_at AS lastAttemptAt,
     delivered_at AS deliveredAt
-  FROM session_reminder_deliveries
-  WHERE user_id = ? AND location_id = ? AND operational_day_key = ?
-`).get(userId, locationId, operationalDayKey) as SessionReminderDeliveryRow | undefined
+  FROM session_reminder_deliveries_v2
+  WHERE user_id = ? AND location_id = ? AND operational_day_key = ? AND target = ?
+    AND (? IS NULL OR lead_minutes = ?)
+  ORDER BY lead_minutes DESC, last_attempt_at DESC
+  LIMIT 1
+`).get(userId, locationId, operationalDayKey, target, leadMinutes ?? null, leadMinutes ?? null) as SessionReminderDeliveryRow | undefined
 
-// Evaluate all enabled reminders from the local planning cache and send each operational day at most once.
+// Evaluate all reminder rules from the local planning cache and deduplicate every rule/session pair durably.
 export const sendDueSessionReminders = async (
   database: AppDatabase,
   timezone: string,
@@ -262,12 +304,20 @@ export const sendDueSessionReminders = async (
     const aliases = new Set(resolveGmExternalIds(members, preference.gmExternalId))
     const assignedItems = listPlanningCache(database, preference.locationId)
       .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
-    const candidates = getDueSessionReminderCandidates(assignedItems, now, preference.leadMinutes, timezone)
+    const candidates = getDueSessionReminderCandidates(
+      assignedItems,
+      now,
+      preference.leadMinutes,
+      timezone,
+      preference.target
+    )
 
     for (const candidate of candidates) {
       const claimed = claimSessionReminderAttempt(database, {
         userId: preference.userId,
         locationId: preference.locationId,
+        target: preference.target,
+        leadMinutes: preference.leadMinutes,
         operationalDayKey: candidate.operationalDayKey,
         cacheKey: candidate.item.cacheKey,
         attemptedAt,
@@ -278,17 +328,6 @@ export const sendDueSessionReminders = async (
       attempted += 1
 
       const formatted = formatSessionReminderGameDate(candidate.item.start)
-      const bookingSearch = new URLSearchParams({
-        tab: 'planning',
-        locationId: String(preference.locationId),
-        focus: candidate.item.cacheKey,
-        focusBookingId: candidate.item.bookingId || '',
-        focusStart: candidate.item.start,
-        focusEnd: candidate.item.end || '',
-        focusRoomId: candidate.item.roomId || '',
-        focusRoomName: candidate.item.roomName
-      })
-      const bookingUrl = `/?${bookingSearch.toString()}`
       const payload = notificationService.buildTemplatePayload('sessionReminder', {
         etablissement: preference.locationLabel,
         jour: formatted.weekday,
@@ -298,11 +337,17 @@ export const sendDueSessionReminders = async (
         client: candidate.item.customerName || '',
         reference: candidate.item.bookingReference || '',
         nb_joueurs: candidate.item.playerCount === null ? '' : String(candidate.item.playerCount),
-        delai: formatSessionReminderLead(preference.leadMinutes)
+        delai: formatSessionReminderLead(preference.leadMinutes),
+        type_rappel: preference.target === 'on_call' ? 'Astreinte' : 'Partie réservée',
+        statut: getReservationStatusLabel(getReservationStatusKey(candidate.item)),
+        location_id: String(preference.locationId),
+        cache_key: candidate.item.cacheKey,
+        booking_id: candidate.item.bookingId || '',
+        start: candidate.item.start,
+        end: candidate.item.end || '',
+        room_id: candidate.item.roomId || ''
       }, {
-        tag: `session-reminder-${preference.userId}-${preference.locationId}-${candidate.operationalDayKey}`,
-        appUrl: `/planning?locationId=${encodeURIComponent(String(preference.locationId))}`,
-        bookingUrl
+        tag: `session-reminder-${preference.userId}-${preference.locationId}-${preference.target}-${preference.leadMinutes}-${candidate.item.cacheKey}`
       })
       const sent = await notificationService.sendToUser(preference.userId, payload)
       const wasDelivered = sent > 0
@@ -311,6 +356,8 @@ export const sendDueSessionReminders = async (
         database,
         preference.userId,
         preference.locationId,
+        preference.target,
+        preference.leadMinutes,
         candidate.operationalDayKey,
         candidate.item.cacheKey,
         attemptedAt,
@@ -325,6 +372,8 @@ export const sendDueSessionReminders = async (
         : 'Rappel de session non accepté par le service Push', {
         userId: preference.userId,
         locationId: preference.locationId,
+        target: preference.target,
+        leadMinutes: preference.leadMinutes,
         operationalDayKey: candidate.operationalDayKey,
         acceptedDeviceCount: sent
       })

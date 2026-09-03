@@ -43,8 +43,7 @@ describe('reservation notification category preferences', () => {
         headers: { cookie },
         payload: {
           enabled: false,
-          sessionReminderEnabled: true,
-          sessionReminderLeadMinutes: 120,
+          sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
           alertsOnShiftEnabled: false,
           supportAlertEnabled: false,
           supportDays: []
@@ -64,8 +63,11 @@ describe('reservation notification category preferences', () => {
           reservationCancellationEnabled: true,
           reservationAnonymousEnabled: false,
           reservationUnfinalizedEnabled: true,
-          sessionReminderEnabled: true,
-          sessionReminderLeadMinutes: 90,
+          sessionReminders: [
+            { target: 'on_call', leadMinutes: 90 },
+            { target: 'booked', leadMinutes: 60 },
+            { target: 'booked', leadMinutes: 30 }
+          ],
           alertsOnShiftEnabled: false,
           supportAlertEnabled: false,
           supportDays: []
@@ -78,7 +80,12 @@ describe('reservation notification category preferences', () => {
         reservationAnonymousEnabled: false,
         reservationUnfinalizedEnabled: true,
         sessionReminderEnabled: true,
-        sessionReminderLeadMinutes: 90
+        sessionReminderLeadMinutes: 90,
+        sessionReminders: [
+          { target: 'on_call', leadMinutes: 90 },
+          { target: 'booked', leadMinutes: 60 },
+          { target: 'booked', leadMinutes: 30 }
+        ]
       })
 
       const legacy = await app.inject({
@@ -87,6 +94,8 @@ describe('reservation notification category preferences', () => {
         headers: { cookie },
         payload: {
           enabled: false,
+          sessionReminderEnabled: false,
+          sessionReminderLeadMinutes: 120,
           alertsOnShiftEnabled: false,
           supportAlertEnabled: false,
           supportDays: []
@@ -95,7 +104,12 @@ describe('reservation notification category preferences', () => {
       expect(legacy.statusCode).toBe(200)
       expect(legacy.json()).toMatchObject({
         sessionReminderEnabled: true,
-        sessionReminderLeadMinutes: 90
+        sessionReminderLeadMinutes: 90,
+        sessionReminders: [
+          { target: 'on_call', leadMinutes: 90 },
+          { target: 'booked', leadMinutes: 60 },
+          { target: 'booked', leadMinutes: 30 }
+        ]
       })
 
       for (const sessionReminderLeadMinutes of [0, 1440, 12.5, '02:00']) {
@@ -105,8 +119,7 @@ describe('reservation notification category preferences', () => {
           headers: { cookie },
           payload: {
             enabled: false,
-            sessionReminderEnabled: true,
-            sessionReminderLeadMinutes,
+            sessionReminders: [{ target: 'on_call', leadMinutes: sessionReminderLeadMinutes }],
             alertsOnShiftEnabled: false,
             supportAlertEnabled: false,
             supportDays: []
@@ -115,6 +128,39 @@ describe('reservation notification category preferences', () => {
         expect(invalid.statusCode).toBe(400)
         expect(invalid.json().message).toContain('00:01')
       }
+
+      const tooManyReminders = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminders: [120, 90, 60, 30].map(leadMinutes => ({ target: 'booked', leadMinutes })),
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(tooManyReminders.statusCode).toBe(400)
+      expect(tooManyReminders.json().message).toContain('maximum 3')
+
+      const duplicateReminders = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminders: [
+            { target: 'on_call', leadMinutes: 60 },
+            { target: 'on_call', leadMinutes: 60 }
+          ],
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(duplicateReminders.statusCode).toBe(400)
+      expect(duplicateReminders.json().message).toContain('identiques')
 
       const settings = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } })
       expect(settings.statusCode).toBe(200)
@@ -126,7 +172,12 @@ describe('reservation notification category preferences', () => {
           reservationAnonymousEnabled: false,
           reservationUnfinalizedEnabled: true,
           sessionReminderEnabled: true,
-          sessionReminderLeadMinutes: 90
+          sessionReminderLeadMinutes: 90,
+          sessionReminders: [
+            { target: 'on_call', leadMinutes: 90 },
+            { target: 'booked', leadMinutes: 60 },
+            { target: 'booked', leadMinutes: 30 }
+          ]
         })
       ]))
 
@@ -153,6 +204,52 @@ describe('reservation notification category preferences', () => {
       const refreshedSettings = await app.inject({ method: 'GET', url: '/api/settings', headers: { cookie } })
       expect(refreshedSettings.statusCode).toBe(200)
       expect(refreshedSettings.json().planning).toMatchObject({ reservedOnly: true, hidePast: true })
+
+      const singleRule = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminders: [{ target: 'on_call', leadMinutes: 95 }],
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(singleRule.statusCode).toBe(200)
+
+      const changedByOldPwa = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminderEnabled: true,
+          sessionReminderLeadMinutes: 45,
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(changedByOldPwa.statusCode).toBe(200)
+      expect(changedByOldPwa.json().sessionReminders).toEqual([{ target: 'on_call', leadMinutes: 45 }])
+
+      const disabledByOldPwa = await app.inject({
+        method: 'PUT',
+        url: `/api/settings/locations/${locationId}/notifications`,
+        headers: { cookie },
+        payload: {
+          enabled: false,
+          sessionReminderEnabled: false,
+          sessionReminderLeadMinutes: 45,
+          alertsOnShiftEnabled: false,
+          supportAlertEnabled: false,
+          supportDays: []
+        }
+      })
+      expect(disabledByOldPwa.statusCode).toBe(200)
+      expect(disabledByOldPwa.json().sessionReminders).toEqual([])
     } finally {
       await app.close()
       rmSync(dataDir, { recursive: true, force: true })
@@ -174,19 +271,24 @@ describe('reservation notification category preferences', () => {
     expect(sync).toContain('unfinalized: preference.reservationUnfinalizedEnabled')
   })
 
-  it('shows the opt-in 06:00 session reminder between reservations and GM alerts with a bounded HH:mm duration', () => {
+  it('shows two addable reminder sections between reservations and GM alerts with bounded HH:mm durations', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
-    const reminderIndex = settings.indexOf('<strong>Rappel de session</strong>')
+    const reminderIndex = settings.indexOf('<strong :id="`session-reminders-title-${location.id}`">Rappels de session</strong>')
 
     expect(reminderIndex).toBeGreaterThan(settings.indexOf('<strong>Réservations de mes créneaux</strong>'))
     expect(reminderIndex).toBeLessThan(settings.indexOf('<strong>Notification des alertes de la part d’autres GMs</strong>'))
-    expect(settings).toContain('première game qui t’est attribuée sur chaque journée de Game Master (06:00–06:00)')
-    expect(settings).toContain('sessionReminderEnabled')
-    expect(settings).toContain('sessionReminderLeadMinutes')
+    expect(settings).toContain("target: 'on_call'")
+    expect(settings).toContain("target: 'booked'")
+    expect(settings).toContain('getSessionReminders(location, section.target).length >= 3')
+    expect(settings).toContain('Ajouter un rappel')
     expect(settings).toContain('type="time"')
     expect(settings).toContain('min="00:01"')
     expect(settings).toContain('max="23:59"')
-    expect(settings).toContain(':disabled="!location.sessionReminderEnabled ||')
-    expect(settings).toContain('minutes <= 1439 ? minutes : 120')
+    expect(settings).toContain('formatSessionReminderLeadTime(entry.reminder.leadMinutes)')
+    expect(settings).toContain(':aria-labelledby="`session-reminders-title-${location.id}`"')
+    expect(settings).toContain(':for="`session-reminder-${location.id}-${section.target}-${entry.index}`"')
+    expect(settings).toContain(':id="`session-reminder-${location.id}-${section.target}-${entry.index}`"')
+    expect(settings).not.toContain('<label v-for="entry in getSessionReminders(location, section.target)"')
+    expect(settings).toContain('Ce délai est déjà configuré dans cette section.')
   })
 })

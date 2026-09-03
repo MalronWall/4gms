@@ -11,8 +11,8 @@ import type { PlanningItem } from '../types.js'
 import { LogService } from './logService.js'
 import {
   getNotificationTemplates,
+  renderNotificationPath,
   renderNotificationText,
-  type NotificationActionTarget,
   type NotificationTemplate,
   type NotificationTemplateKind
 } from './notificationSettings.js'
@@ -23,40 +23,20 @@ interface VapidKeys {
   privateKey: string
 }
 
-interface AlertActionContext {
-  locationId: number
-  roomId: string
-  alertType: string
-}
-
-interface PushAction {
-  action: string
-  title: string
-  behavior: 'navigate' | 'close' | 'arrive'
-  url?: string
-  request?: {
-    url: string
-    body: AlertActionContext
-  }
-}
-
 interface PushPayload {
   title: string
   body: string
   url?: string
   tag?: string
   requireInteraction?: boolean
-  actions?: PushAction[]
-  clickHandler?: Omit<PushAction, 'action' | 'title'>
+  clickHandler?: {
+    behavior: 'navigate'
+    url: string
+  }
 }
 
 interface TemplatePayloadOptions {
   tag: string
-  url?: string
-  appUrl?: string
-  bookingUrl?: string
-  alertContext?: AlertActionContext
-  previewActions?: boolean
 }
 
 interface NotificationSendOptions {
@@ -123,43 +103,6 @@ const formatPlanningDate = (value: string) => {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : value.slice(0, 10)
 }
 
-// Convert one administrator action into a service-worker behavior and omit context-dependent actions when unavailable.
-const buildPushAction = (
-  kind: NotificationTemplateKind,
-  index: number,
-  label: string,
-  target: NotificationActionTarget,
-  options: TemplatePayloadOptions
-): PushAction | null => {
-  const action = `${target}:${kind}:${index}`
-
-  if (target === 'arrive') {
-    if (!options.alertContext) {
-      return options.previewActions ? { action, title: label, behavior: 'close' } : null
-    }
-
-    return {
-      action,
-      title: label,
-      behavior: 'arrive',
-      request: {
-        url: '/api/alerts/arriving',
-        body: options.alertContext
-      }
-    }
-  }
-
-  if (target === 'booking') {
-    if (!options.bookingUrl) {
-      return null
-    }
-
-    return { action, title: label, behavior: 'navigate', url: options.bookingUrl }
-  }
-
-  return { action, title: label, behavior: 'navigate', url: options.appUrl || options.url || '/' }
-}
-
 // Send Web Push notifications and automatically remove expired browser subscriptions.
 export class NotificationService {
   private readonly keys: VapidKeys
@@ -190,23 +133,15 @@ export class NotificationService {
     const source = renderNotificationText(template.source, variables)
     const title = renderNotificationText(template.title, variables)
     const body = renderNotificationText(template.body, variables)
-    const actions = template.actions
-      .map((action, index) => buildPushAction(kind, index, action.label, action.target, options))
-      .filter((action): action is PushAction => action !== null)
-    const clickAction = buildPushAction(kind, -1, '', template.clickTarget, options)
-    const fallbackUrl = options.bookingUrl || options.appUrl || options.url || '/'
-    const clickHandler = clickAction
-      ? { behavior: clickAction.behavior, url: clickAction.url, request: clickAction.request }
-      : { behavior: 'navigate' as const, url: fallbackUrl }
+    const clickPath = renderNotificationPath(template.clickPath, variables)
 
     return {
       title: source ? `${source} · ${title}` : title,
       body,
-      url: fallbackUrl,
+      url: clickPath,
       tag: options.tag,
       requireInteraction: template.requireInteraction,
-      actions,
-      clickHandler
+      clickHandler: { behavior: 'navigate', url: clickPath }
     }
   }
 
@@ -321,16 +256,6 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
-    const focusParameters = new URLSearchParams({
-      locationId: String(locationId),
-      focus: item.cacheKey,
-      focusBookingId: item.bookingId || '',
-      focusStart: item.start,
-      focusEnd: item.end || '',
-      focusRoomId: item.roomId || '',
-      focusRoomName: item.roomName
-    })
-    const bookingUrl = `/planning?${focusParameters.toString()}`
     const payload = this.buildTemplatePayload('planningReservation', {
       etablissement: locationLabel,
       date: formatPlanningDate(item.start),
@@ -340,11 +265,15 @@ export class NotificationService {
       salle: item.roomName,
       client: item.customerName || '',
       reference: item.bookingReference || '',
-      nb_joueurs: item.playerCount === null ? '' : String(item.playerCount)
+      nb_joueurs: item.playerCount === null ? '' : String(item.playerCount),
+      location_id: String(locationId),
+      cache_key: item.cacheKey,
+      booking_id: item.bookingId || '',
+      start: item.start,
+      end: item.end || '',
+      room_id: item.roomId || ''
     }, {
-      tag: `planning-${item.cacheKey}-${Date.now()}`,
-      appUrl: '/planning',
-      bookingUrl
+      tag: `planning-${item.cacheKey}-${Date.now()}`
     })
 
     return this.sendToUser(userId, payload)

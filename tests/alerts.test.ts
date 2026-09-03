@@ -167,12 +167,11 @@ describe('GM alert operational windows', () => {
         buildTemplatePayload: vi.fn((
           _kind: 'gmAlert' | 'gmArrival',
           variables: Record<string, string>,
-          options: { tag: string; url?: string; alertContext?: { locationId: number; roomId: string; alertType: string } }
+          options: { tag: string }
         ) => ({
           title: variables.type,
           body: variables.message,
-          tag: options.tag,
-          url: options.url
+          tag: options.tag
         })),
         sendToUser: async (userId: number) => {
           deliveredTo.push(userId)
@@ -201,15 +200,12 @@ describe('GM alert operational windows', () => {
           etablissement: 'The Hostel',
           type: 'Joueurs compliqués',
           salle: 'Salle test',
-          gm: 'GM Sender'
+          gm: 'GM Sender',
+          location_id: String(locationId),
+          room_id: 'room-1'
         }),
         expect.objectContaining({
-          url: '/',
-          alertContext: {
-            locationId,
-            roomId: 'room-1',
-            alertType: 'difficult_players'
-          }
+          tag: expect.stringContaining('gm-alert-')
         })
       )
 
@@ -236,9 +232,11 @@ describe('GM alert operational windows', () => {
           type: 'Joueurs compliqués',
           salle: 'Salle test',
           gm: 'GM Sender',
-          message: "J'arrive"
+          message: "J'arrive",
+          location_id: String(locationId),
+          room_id: 'room-1'
         }),
-        expect.objectContaining({ url: '/' })
+        expect.objectContaining({ tag: expect.stringContaining('gm-arrival-') })
       )
     } finally {
       database.close()

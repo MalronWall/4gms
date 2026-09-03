@@ -76,24 +76,20 @@ const getNumber = (record: UnknownRecord, key: string) => typeof record[key] ===
 // Safely read a boolean property from an unknown record.
 const getBoolean = (record: UnknownRecord, key: string) => typeof record[key] === 'boolean' ? record[key] as boolean : null
 
-// Parse only valid absolute timestamps used by 4escape's persisted booking metadata.
-const getTimestamp = (value: unknown) => {
-  if (typeof value !== 'string' || !value.trim()) {
-    return null
-  }
-
-  const timestamp = Date.parse(value)
-  return Number.isFinite(timestamp) ? timestamp : null
-}
-
 // Detect a completed session-information save even though planning/json keeps session.is_record false.
 const extractSessionRecordedState = (booking: UnknownRecord | null, session: UnknownRecord | null) => {
-  const order = booking ? getRecord(booking, 'order') : null
-  const persistedOrderSession = order ? getString(order, 'session')?.trim() : null
+  const bookingId = booking ? getString(booking, '_id')?.trim() : null
+  const customer = booking ? getRecord(booking, 'customer') : null
+  const customerRoomLinks = customer && Array.isArray(customer.room_links) ? customer.room_links : []
+  const hasPersistedCustomerRoomLink = Boolean(
+    bookingId
+    && customerRoomLinks.some(link => isRecord(link) && getString(link, 'booking')?.trim() === bookingId)
+  )
 
-  // Some 4escape payloads keep is_record false after saving but add the persisted session
-  // reference to the order. A non-empty string is required to avoid trusting loose values.
-  if (persistedOrderSession) {
+  // A session saved by 4escape is materialized in the customer's room history. Conversely,
+  // order.session is commonly present as soon as the booking is created and is not proof of
+  // a recorded session (including when it happens to equal order.uuid).
+  if (hasPersistedCustomerRoomLink) {
     return true
   }
 
@@ -122,41 +118,6 @@ const extractSessionRecordedState = (booking: UnknownRecord | null, session: Unk
     || Boolean(getString(session, 'video_url')?.trim())
 
   if (hasChangedSessionValues) {
-    return true
-  }
-
-  const hasMaterializedPlayers = Boolean(
-    booking
-    && Array.isArray(booking.players)
-    && booking.players.some(player => isRecord(player))
-  )
-  const isFinishedSession = getString(session, 'status')?.trim().toLowerCase() === 'finished'
-
-  // Another recorded shape has no order session reference but materializes the session's
-  // participants once it is finished. Requiring both signals avoids classifying check-ins
-  // or players attached to an active booking as a completed recording.
-  if (isFinishedSession && hasMaterializedPlayers) {
-    return true
-  }
-
-  const attachments = booking && Array.isArray(booking.attachments) ? booking.attachments : []
-  const latestAttachmentTimestamp = attachments.reduce<number | null>((latest, attachment) => {
-    if (!isRecord(attachment)) {
-      return latest
-    }
-
-    const timestamp = getTimestamp(attachment.updated_on) ?? getTimestamp(attachment.created_on)
-    return timestamp === null ? latest : Math.max(latest ?? timestamp, timestamp)
-  }, null)
-  const bookingUpdatedTimestamp = booking ? getTimestamp(booking.updated_on) : null
-
-  // Photo upload and session edit are separate requests. A later booking update is the only
-  // persisted signal for a saved all-default form in the planning payload returned by 4escape.
-  if (
-    latestAttachmentTimestamp !== null
-    && bookingUpdatedTimestamp !== null
-    && bookingUpdatedTimestamp - latestAttachmentTimestamp >= 1_000
-  ) {
     return true
   }
 

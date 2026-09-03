@@ -71,6 +71,7 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 - Respecte le thème clair déjà prévu dans le projet.
 - Chaque page, vue, tab et modale possède obligatoirement une route canonique restaurable au rechargement et avec précédent/suivant. Toute future évolution qui ajoute un de ces écrans doit mettre à jour le routeur History API et ses tests dans le même changement ; ne jamais laisser un écran important piloté uniquement par un `ref` Vue.
 - Routes canoniques actuelles : `/setup`, `/planning`, `/stats`, `/settings/:tab`, `/feedback`, `/admin/:tab`, `/login`, `/register` et `/invite/:code`. Les workflows modaux utilisent `?modal=...` avec leurs identifiants de contexte ; conserver la lecture des anciens `/?tab=...` uniquement pour compatibilité.
+- Le catalogue des fonctionnalités affiché dans `Paramètres > Fonctionnalités` est la référence utilisateur intégrée. Toute évolution qui ajoute, modifie ou supprime un comportement visible doit mettre à jour `src/frontend/featureCatalog.ts` et ses tests dans le même changement, avec des textes concis et exacts.
 
 À chaque modification significative :
 - adapte ou ajoute les tests concernés ;
@@ -171,8 +172,8 @@ Ordre général des contrôles du planning :
 Si une disposition desktop devient trop serrée ou visuellement mauvaise à un breakpoint intermédiaire, basculer sur l'organisation mobile plutôt que d'écraser les éléments.
 
 Paramètres :
-- les quatre boutons de `.settings-tabs` sont sur une seule ligne quand l'espace le permet ;
-- dès que quatre boutons ne tiennent plus proprement, afficher directement deux boutons par ligne, jamais une disposition 3 + 1.
+- les cinq boutons de `.settings-tabs` sont sur une seule ligne quand l'espace le permet ;
+- dès qu'ils ne tiennent plus proprement, afficher directement deux boutons par ligne, jamais une disposition 3 + 1, quitte à laisser le cinquième sur la dernière ligne.
 
 Champs du planning :
 - date, heure de début et salle sont toujours affichées ;
@@ -206,14 +207,14 @@ En appel :
 Chronomètres Planning :
 - `Lancement dans :` et `Temps restant :` sont deux préférences activées par défaut une seule fois pour les comptes existants, puis librement désactivables ;
 - afficher les chronomètres sous la ligne de commentaire dans Cartes, Tableau et Timeline, même si le commentaire est vide, au format `xhYYmZZs` ;
-- `Lancement dans :` vise uniquement la prochaine game future portant strictement `availableOnCall === true`, quel que soit son statut ;
+- `Lancement dans :` s’affiche sur chaque game future portant strictement `availableOnCall === true` dont le début est à deux heures ou moins, borne de deux heures incluse, quel que soit son statut ;
 - lorsqu'une game `Paiement incomplet` ou `Réservé` est dans son créneau inclusif, `Temps restant :` jusqu'à sa fin remplace globalement `Lancement dans :` ; une game `En cours` ne déclenche pas ce remplacement ;
 - calculer chaque seconde uniquement côté client depuis `startInstant`, `endInstant` et l'horloge Planning ancrée sur le serveur, sans nouvel appel backend ou 4escape.
 
 Action « A enregistrer » :
 - ajouter ce bouton dans la ligne `Actions` du Planning sans exiger d’identifiants 4escape pour consulter la liste ;
 - afficher une chip identique à celle des Retours et ouvrir une grande modale dans la vue Planning active (`Timeline`, `Cartes` ou `Tableau`) ; la coche verte remplace l’emplacement du téléphone en Timeline/Cartes et possède sa propre colonne avant `Début` en Tableau ; animer légèrement l’icône à l’intérieur du cercle pour rendre l’action explicite, tout en respectant `prefers-reduced-motion` ;
-- alimenter cette file uniquement depuis `planning_history`, sur les deux dernières semaines exactes, pour le GM effectif et ses alias ; ne jamais utiliser seul `booking.is_played`, une classe CSS ou la présence de joueurs et ne pas considérer seul `booking.session.is_record === false` comme une preuve, car 4escape peut le conserver après sauvegarde : reconnaître une référence chaîne non vide dans `booking.order.session`, recouper les valeurs de session, accepter la matérialisation directe de `booking.players` uniquement pour une session explicitement `finished`, et conserver le signal de mise à jour du booking postérieure à la photo ;
+- alimenter cette file uniquement depuis `planning_history`, sur les deux dernières semaines exactes, pour le GM effectif et ses alias ; `booking.is_played`, les classes CSS, les joueurs, les pièces jointes et `booking.order.session` ne prouvent jamais seuls l’enregistrement ; une session est confirmée enregistrée par un `booking.customer.room_links[].booking` correspondant exactement à `booking._id`, par `booking.session.is_record === true`, par une valeur de session réellement non neutre ou par le registre local des succès 4GMs ; le booléen strict `is_record === false` reste sinon le signal d’une session à enregistrer ;
 - conserver toute session enregistrée avec succès depuis 4GMs dans un registre SQLite distinct du cache Stats remplaçable, et exclure ce registre de la file afin qu'aucune resynchronisation ne puisse faire réapparaître une session confirmée ;
 - conserver dans l’historique Stats les champs de présentation nécessaires sans réinjecter ces parties passées dans `planning_cache` ; garantir une portée Stats minimale de 14 jours et invalider une fois les checkpoints lors d’une évolution de ce parsing ;
 - tous les champs de la modale d’édition sont facultatifs : Photo (caméra ou galerie, aperçu remplaçable/supprimable), Mission réussie, Points, Temps `mm:ss`, Satisfaction selon GM activée par défaut et URL vidéo ; une absence de photo supprime entièrement l’étape d’upload et les valeurs textuelles ou temporelles vides sont transmises sous leur forme neutre ;
@@ -368,10 +369,11 @@ Les planifications de Planning de la journée, Plannings en cache et Stats doive
 - Pour arrêter les notifications, l'utilisateur doit simplement décocher les cases dans 4GMs ; ne l'oriente pas vers une désactivation complexe de la PWA.
 - `Réservations de mes créneaux` possède quatre filtres persistés par établissement : `Réservée` (Non réservé → Paiement incomplet/Réservé ou En cours → Réservé), `Annulation` (retour à Non réservé, désattribution du GM ou disparition du planning), `Anonymous` (Non réservé → En cours) et `Non finalisée` (Anonymous → Non réservé).
 - La détection compare des snapshots complets en rapprochant clé de cache, identifiant de réservation stable puis créneau physique ; elle doit aussi notifier l'ancien GM lors d'une désattribution et détecter une réservation supprimée du planning.
-- `Rappel de session` est un opt-in indépendant par établissement, désactivé par défaut, avec un délai `HH:mm` compris entre `00:01` et `23:59` et égal à `02:00` par défaut ; il vise la première session attribuée au GM, réservée ou non, de chaque journée fixe 06:00→06:00.
-- Le rappel est évalué chaque minute à partir de vrais instants convertis dans `APP_TIMEZONE`, y compris lors des changements d'heure été/hiver ; il peut donc partir la veille civile pour une première game tôt le matin et n'est plus envoyé après le début de la session.
-- Au démarrage, attendre le rattrapage Planning avant d'évaluer les rappels afin de ne jamais notifier une ancienne première game. La déduplication SQLite est liée à l'utilisateur, l'établissement, la journée opérationnelle et la session effectivement revendiquée ; sérialiser un remplacement tant que l'envoi précédent est vivant, autoriser la reprise atomique de son bail après 10 minutes en cas de crash, vérifier la session lors de la finalisation et purger les états vieux de plus de 90 jours.
-- Le modèle de rappel est personnalisable avec notamment `{etablissement}`, `{jour}`, `{date}`, `{heure}`, `{salle}` et `{delai}`, et son action Réservation utilise le même deep-link robuste que les changements de statut.
+- Les rappels de session sont des opt-ins indépendants par établissement, désactivés par défaut : l’utilisateur peut ajouter ou supprimer jusqu’à trois délais `HH:mm` entre `00:01` et `23:59` dans chacune des sections `Astreintes` et `Parties tombées` ; un nouveau rappel propose `02:00`, puis une autre valeur libre et unique dans sa section.
+- `Astreintes` vise la prochaine session future attribuée portant strictement `availableOnCall === true`, réservée ou non. `Parties tombées` vise la prochaine session future attribuée au statut `Paiement incomplet` ou `Réservé`.
+- Chaque règle est évaluée chaque minute à partir de vrais instants convertis dans `APP_TIMEZONE`, y compris lors des changements d'heure été/hiver, et n'est plus envoyée après le début de sa session cible.
+- Au démarrage, attendre le rattrapage Planning avant d'évaluer les rappels. La déduplication SQLite est liée à l'utilisateur, l'établissement, la catégorie, le délai, la journée opérationnelle et la session revendiquée ; sérialiser un remplacement tant que l'envoi précédent est vivant, autoriser la reprise atomique de son bail après 10 minutes en cas de crash, vérifier la session lors de la finalisation et purger les états vieux de plus de 90 jours.
+- Le modèle de rappel est personnalisable avec notamment `{etablissement}`, `{type_rappel}`, `{statut}`, `{jour}`, `{date}`, `{heure}`, `{salle}` et `{delai}` ; son chemin au clic utilise le même deep-link robuste que les changements de statut.
 
 Personnalisation Admin des notifications :
 - les grandes sections et chaque carte de synchronisation/modèle sont des `details/summary` compacts ; un seul élément d’un même niveau peut être ouvert à la fois ;
@@ -379,12 +381,10 @@ Personnalisation Admin des notifications :
 - chaque modèle possède un bouton permettant d'envoyer le brouillon courant, sans devoir l'enregistrer, à un compte GM choisi parmi les comptes 4GMs ; l'administrateur courant est sélectionné par défaut ;
 - le résultat de test détaille par appareil si le fournisseur Push a accepté, refusé ou déclaré expiré l'abonnement et liste les causes probables ; préciser honnêtement qu'une acceptation fournisseur ne prouve pas l'affichage final par iOS/Android ;
 - retours à la ligne préservés ;
-- actions personnalisables ;
-- action « Ouvrir 4GMs » ;
-- action « Envoyer \"J'arrive\" à ceux sur place » ;
-- action « Ouvrir réservation » pour les changements de réservation ;
+- aucun bouton d’action n’est ajouté aux nouvelles notifications ; chaque modèle expose un unique chemin interne au clic commençant par `/`, avec paramètres et variables autorisés propres au modèle, encodés au rendu ; les chemins externes et `/api` même encodés sont interdits ;
+- le chemin par défaut est prérempli et rappelé sous le champ uniquement lorsqu’il a été modifié ;
 - changement de statut : variables `{date}`, `{statut_precedent}`, `{nb_joueurs}` en plus des variables déjà existantes.
-- l'action éditable « Fermer la notification » n'existe plus ; le parseur supprime silencieusement les anciens boutons enregistrés et convertit un ancien clic `close` en ouverture de 4GMs, tandis que le Service Worker conserve seulement la compatibilité nécessaire aux notifications déjà livrées.
+- le parseur supprime silencieusement les anciens boutons enregistrés ; le backend et le Service Worker conservent seulement la compatibilité nécessaire aux notifications `Fermer` ou `J'arrive` déjà livrées, sans exposer leur modèle obsolète dans l’interface Admin.
 - `Admin > Comptes` commence par un panneau de notification personnalisée : choisir n'importe quel utilisateur, saisir titre et contenu, puis envoyer à tous ses appareils Push via `sendToUserDetailed`; enregistrer l'administrateur comme expéditeur dans l'historique et afficher honnêtement les résultats complet, partiel ou sans appareil actif.
 
 Retours utilisateur :

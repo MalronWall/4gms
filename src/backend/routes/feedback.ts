@@ -53,10 +53,10 @@ export const registerFeedbackRoutes = (
     const notificationPayload = notificationService.buildTemplatePayload('feedback', {
       email: user.email,
       date: formatFeedbackDate(createdAt, timezone),
-      message: message.length > 180 ? `${message.slice(0, 177)}…` : message
+      message: message.length > 180 ? `${message.slice(0, 177)}…` : message,
+      feedback_id: String(id)
     }, {
-      tag: `feedback-${id}`,
-      appUrl: '/admin/feedback'
+      tag: `feedback-${id}`
     })
     let notificationsSent = 0
     const historyBatchId = `feedback-${id}`

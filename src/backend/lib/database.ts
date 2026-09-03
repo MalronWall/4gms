@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningOrderComment, PlanningViewMode, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningOrderComment, PlanningViewMode, SessionReminderPreference, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, parseSessionReminderPreferences, readSessionReminderPreferences } from '../services/sessionReminderPreferences.js'
 
 export type AppDatabase = Database.Database
 
@@ -336,6 +337,7 @@ export const createDatabase = (dataDir: string) => {
       reservation_unfinalized_enabled INTEGER NOT NULL DEFAULT 1,
       session_reminder_enabled INTEGER NOT NULL DEFAULT 0,
       session_reminder_lead_minutes INTEGER NOT NULL DEFAULT 120,
+      session_reminders_json TEXT NOT NULL DEFAULT '[]',
       alerts_on_shift_enabled INTEGER NOT NULL DEFAULT 0,
       support_alert_enabled INTEGER NOT NULL DEFAULT 0,
       support_days_json TEXT NOT NULL DEFAULT '[]',
@@ -361,6 +363,25 @@ export const createDatabase = (dataDir: string) => {
 
     CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_cleanup
       ON session_reminder_deliveries(operational_day_key);
+
+    CREATE TABLE IF NOT EXISTS session_reminder_deliveries_v2 (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      target TEXT NOT NULL,
+      lead_minutes INTEGER NOT NULL,
+      operational_day_key TEXT NOT NULL,
+      session_cache_key TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_attempt_at TEXT,
+      delivered_at TEXT,
+      last_error TEXT,
+      PRIMARY KEY (user_id, location_id, target, lead_minutes, operational_day_key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_v2_cleanup
+      ON session_reminder_deliveries_v2(COALESCE(delivered_at, last_attempt_at));
 
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -579,6 +600,7 @@ export const createDatabase = (dataDir: string) => {
   }
 
   const notificationColumns = database.prepare('PRAGMA table_info(user_notification_preferences)').all() as Array<{ name: string }>
+  const sessionRemindersColumnMissing = !notificationColumns.some(existing => existing.name === 'session_reminders_json')
   const notificationMigrations = [
     ['reservation_booked_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['reservation_cancellation_enabled', 'INTEGER NOT NULL DEFAULT 1'],
@@ -586,6 +608,7 @@ export const createDatabase = (dataDir: string) => {
     ['reservation_unfinalized_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['session_reminder_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['session_reminder_lead_minutes', 'INTEGER NOT NULL DEFAULT 120'],
+    ['session_reminders_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['alerts_on_shift_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_alert_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['support_days_json', "TEXT NOT NULL DEFAULT '[]'"]
@@ -745,6 +768,57 @@ export const createDatabase = (dataDir: string) => {
     `).run(statsSyncV9MigrationKey, 'done', new Date().toISOString())
   }
 
+  if (sessionRemindersColumnMissing) {
+    const legacyReminders = database.prepare(`
+      SELECT user_id AS userId, location_id AS locationId,
+             session_reminder_lead_minutes AS leadMinutes
+      FROM user_notification_preferences
+      WHERE session_reminder_enabled = 1
+    `).all() as Array<{ userId: number; locationId: number; leadMinutes: number }>
+    const migrateReminder = database.prepare(`
+      UPDATE user_notification_preferences
+      SET session_reminders_json = ?
+      WHERE user_id = ? AND location_id = ?
+    `)
+
+    for (const reminder of legacyReminders) {
+      const leadMinutes = Number.isInteger(reminder.leadMinutes) && reminder.leadMinutes >= 1 && reminder.leadMinutes <= 1439
+        ? reminder.leadMinutes
+        : DEFAULT_SESSION_REMINDER_LEAD_MINUTES
+      migrateReminder.run(JSON.stringify([{ target: 'on_call', leadMinutes }]), reminder.userId, reminder.locationId)
+    }
+  }
+
+  const sessionReminderDeliveriesV2MigrationKey = 'migration_session_reminder_deliveries_v2'
+  const sessionReminderDeliveriesV2Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?')
+    .get(sessionReminderDeliveriesV2MigrationKey) as { value: string } | undefined
+
+  if (!sessionReminderDeliveriesV2Migration) {
+    const migrateSessionReminderDeliveries = database.transaction(() => {
+      // Preserve deduplication for reminders sent before multi-rule preferences exactly once.
+      // Replaying this copy after a lead-time change would incorrectly mark the new rule sent.
+      database.prepare(`
+        INSERT OR IGNORE INTO session_reminder_deliveries_v2 (
+          user_id, location_id, target, lead_minutes, operational_day_key,
+          session_cache_key, attempts, last_attempt_at, delivered_at, last_error
+        )
+        SELECT deliveries.user_id, deliveries.location_id, 'on_call',
+               COALESCE(preferences.session_reminder_lead_minutes, 120),
+               deliveries.operational_day_key, deliveries.session_cache_key,
+               deliveries.attempts, deliveries.last_attempt_at, deliveries.delivered_at, deliveries.last_error
+        FROM session_reminder_deliveries AS deliveries
+        LEFT JOIN user_notification_preferences AS preferences
+          ON preferences.user_id = deliveries.user_id
+          AND preferences.location_id = deliveries.location_id
+      `).run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(sessionReminderDeliveriesV2MigrationKey, 'done', new Date().toISOString())
+    })
+    migrateSessionReminderDeliveries()
+  }
+
   const statsSyncV10MigrationKey = 'migration_stats_sync_v10'
   const statsSyncV10Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV10MigrationKey) as { value: string } | undefined
 
@@ -804,6 +878,35 @@ export const createDatabase = (dataDir: string) => {
       `).run(statsSyncV12MigrationKey, 'done', new Date().toISOString())
     })
     migratePersistedSessionSignals()
+  }
+
+  const statsSyncV13MigrationKey = 'migration_stats_sync_v13'
+  const statsSyncV13Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV13MigrationKey) as { value: string } | undefined
+
+  if (!statsSyncV13Migration) {
+    const rebuildExactRecordedSessionSignals = database.transaction(() => {
+      // order.session, CSS state, players and attachment timestamps are not reliable proof
+      // that the form was saved. Rebuild every replaceable classification while preserving
+      // only bookings explicitly confirmed through 4GMs' durable success registry.
+      database.prepare(`
+        UPDATE planning_history
+        SET session_is_recorded = NULL
+        WHERE booking_id IS NULL
+          OR NOT EXISTS (
+            SELECT 1
+            FROM recorded_booking_sessions recorded
+            WHERE recorded.location_id = planning_history.location_id
+              AND recorded.booking_id = planning_history.booking_id
+          )
+      `).run()
+      database.prepare('DELETE FROM stats_sync_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key LIKE 'other_sync_last_run:stats:%' OR key LIKE 'other_sync_last_attempt:stats:%'").run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(statsSyncV13MigrationKey, 'done', new Date().toISOString())
+    })
+    rebuildExactRecordedSessionSignals()
   }
 
   const feedbackStatusV2MigrationKey = 'migration_feedback_status_v2'
@@ -1501,6 +1604,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
       session_reminder_enabled AS sessionReminderEnabled,
       session_reminder_lead_minutes AS sessionReminderLeadMinutes,
+      session_reminders_json AS sessionRemindersJson,
       alerts_on_shift_enabled AS alertsOnShiftEnabled,
       support_alert_enabled AS supportAlertEnabled,
       support_days_json AS supportDaysJson
@@ -1525,6 +1629,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservationUnfinalizedEnabled: number
       sessionReminderEnabled: number
       sessionReminderLeadMinutes: number
+      sessionRemindersJson: string
       alertsOnShiftEnabled: number
       supportAlertEnabled: number
       supportDaysJson: string
@@ -1540,6 +1645,17 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
         supportDays = []
       }
 
+      const sessionReminders = readSessionReminderPreferences(row.sessionRemindersJson)
+
+      if (sessionReminders.length === 0 && row.sessionReminderEnabled === 1) {
+        sessionReminders.push({
+          target: 'on_call',
+          leadMinutes: Number.isInteger(row.sessionReminderLeadMinutes)
+            ? row.sessionReminderLeadMinutes
+            : DEFAULT_SESSION_REMINDER_LEAD_MINUTES
+        })
+      }
+
       return {
         locationId: row.locationId,
         reservationEnabled: row.enabled === 1,
@@ -1549,6 +1665,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
         reservationUnfinalizedEnabled: row.reservationUnfinalizedEnabled === 1,
         sessionReminderEnabled: row.sessionReminderEnabled === 1,
         sessionReminderLeadMinutes: row.sessionReminderLeadMinutes,
+        sessionReminders,
         alertsOnShiftEnabled: row.alertsOnShiftEnabled === 1,
         supportAlertEnabled: row.supportAlertEnabled === 1,
         supportDays
@@ -2061,6 +2178,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
            reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
            session_reminder_enabled AS sessionReminderEnabled,
            session_reminder_lead_minutes AS sessionReminderLeadMinutes,
+           session_reminders_json AS sessionRemindersJson,
            alerts_on_shift_enabled AS alertsOnShiftEnabled,
            support_alert_enabled AS supportAlertEnabled, support_days_json AS supportDaysJson
     FROM user_notification_preferences
@@ -2073,6 +2191,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationUnfinalizedEnabled: number
     sessionReminderEnabled: number
     sessionReminderLeadMinutes: number
+    sessionRemindersJson: string
     alertsOnShiftEnabled: number
     supportAlertEnabled: number
     supportDaysJson: string
@@ -2091,6 +2210,17 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     }
   }
 
+  const sessionReminders = readSessionReminderPreferences(row?.sessionRemindersJson)
+
+  if (sessionReminders.length === 0 && row?.sessionReminderEnabled === 1) {
+    sessionReminders.push({
+      target: 'on_call',
+      leadMinutes: Number.isInteger(row.sessionReminderLeadMinutes)
+        ? row.sessionReminderLeadMinutes
+        : DEFAULT_SESSION_REMINDER_LEAD_MINUTES
+    })
+  }
+
   return {
     enabled: row?.enabled === 1,
     reservationBookedEnabled: row ? row.reservationBookedEnabled === 1 : true,
@@ -2098,7 +2228,8 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationAnonymousEnabled: row ? row.reservationAnonymousEnabled === 1 : true,
     reservationUnfinalizedEnabled: row ? row.reservationUnfinalizedEnabled === 1 : true,
     sessionReminderEnabled: row?.sessionReminderEnabled === 1,
-    sessionReminderLeadMinutes: row?.sessionReminderLeadMinutes ?? 120,
+    sessionReminderLeadMinutes: row?.sessionReminderLeadMinutes ?? DEFAULT_SESSION_REMINDER_LEAD_MINUTES,
+    sessionReminders,
     alertsOnShiftEnabled: row?.alertsOnShiftEnabled === 1,
     supportAlertEnabled: row?.supportAlertEnabled === 1,
     supportDays
@@ -2129,6 +2260,7 @@ export const setUserNotificationOptions = (
     reservationUnfinalizedEnabled?: boolean
     sessionReminderEnabled?: boolean
     sessionReminderLeadMinutes?: number
+    sessionReminders?: SessionReminderPreference[]
     alertsOnShiftEnabled: boolean
     supportAlertEnabled: boolean
     supportDays: string[]
@@ -2139,12 +2271,16 @@ export const setUserNotificationOptions = (
   const reservationCancellationEnabled = options.reservationCancellationEnabled ?? current.reservationCancellationEnabled
   const reservationAnonymousEnabled = options.reservationAnonymousEnabled ?? current.reservationAnonymousEnabled
   const reservationUnfinalizedEnabled = options.reservationUnfinalizedEnabled ?? current.reservationUnfinalizedEnabled
-  const sessionReminderEnabled = options.sessionReminderEnabled ?? current.sessionReminderEnabled
-  const sessionReminderLeadMinutes = options.sessionReminderLeadMinutes ?? current.sessionReminderLeadMinutes
-
-  if (!Number.isInteger(sessionReminderLeadMinutes) || sessionReminderLeadMinutes < 1 || sessionReminderLeadMinutes > 1439) {
-    throw new Error('Le délai du rappel de session doit être compris entre 00:01 et 23:59')
-  }
+  const requestedLegacyLead = options.sessionReminderLeadMinutes ?? current.sessionReminderLeadMinutes
+  const sessionReminders = options.sessionReminders !== undefined
+    ? parseSessionReminderPreferences(options.sessionReminders)
+    : options.sessionReminderEnabled !== undefined || options.sessionReminderLeadMinutes !== undefined
+      ? options.sessionReminderEnabled === false
+        ? []
+        : parseSessionReminderPreferences([{ target: 'on_call', leadMinutes: requestedLegacyLead }])
+      : current.sessionReminders
+  const sessionReminderEnabled = sessionReminders.length > 0
+  const sessionReminderLeadMinutes = sessionReminders[0]?.leadMinutes ?? DEFAULT_SESSION_REMINDER_LEAD_MINUTES
 
   database.prepare(`
     INSERT INTO user_notification_preferences (
@@ -2152,8 +2288,8 @@ export const setUserNotificationOptions = (
       reservation_booked_enabled, reservation_cancellation_enabled,
       reservation_anonymous_enabled, reservation_unfinalized_enabled,
       session_reminder_enabled, session_reminder_lead_minutes,
-      alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      session_reminders_json, alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, location_id) DO UPDATE SET
       enabled = excluded.enabled,
       reservation_booked_enabled = excluded.reservation_booked_enabled,
@@ -2162,6 +2298,7 @@ export const setUserNotificationOptions = (
       reservation_unfinalized_enabled = excluded.reservation_unfinalized_enabled,
       session_reminder_enabled = excluded.session_reminder_enabled,
       session_reminder_lead_minutes = excluded.session_reminder_lead_minutes,
+      session_reminders_json = excluded.session_reminders_json,
       alerts_on_shift_enabled = excluded.alerts_on_shift_enabled,
       support_alert_enabled = excluded.support_alert_enabled,
       support_days_json = excluded.support_days_json,
@@ -2176,6 +2313,7 @@ export const setUserNotificationOptions = (
     reservationUnfinalizedEnabled ? 1 : 0,
     sessionReminderEnabled ? 1 : 0,
     sessionReminderLeadMinutes,
+    JSON.stringify(sessionReminders),
     options.alertsOnShiftEnabled ? 1 : 0,
     options.supportAlertEnabled ? 1 : 0,
     JSON.stringify(options.supportDays),

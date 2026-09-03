@@ -258,11 +258,11 @@ export const sendGmAlert = async (
       type: alert.label,
       salle: room.name,
       gm: senderName,
-      message: alert.description
+      message: alert.description,
+      location_id: String(locationId),
+      room_id: roomId
     }, {
-      tag: `gm-alert-${locationId}-${alertType}-${Date.now()}`,
-      url: '/',
-      alertContext: { locationId, roomId, alertType }
+      tag: `gm-alert-${locationId}-${alertType}-${Date.now()}`
     }), { senderUserId, historyBatchId })
   }
 
@@ -301,10 +301,11 @@ export const sendGmArrivalAlert = async (
       type: alert.label,
       salle: room.name,
       gm: senderName,
-      message: "J'arrive"
+      message: "J'arrive",
+      location_id: String(locationId),
+      room_id: roomId
     }, {
-      tag: `gm-arrival-${locationId}-${alertType}-${Date.now()}`,
-      url: '/'
+      tag: `gm-arrival-${locationId}-${alertType}-${Date.now()}`
     }), { senderUserId, historyBatchId })
   }
 

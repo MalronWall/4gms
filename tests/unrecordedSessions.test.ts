@@ -14,6 +14,7 @@ import {
   upsertPlanningHistory
 } from '../src/backend/lib/database.js'
 import { getUnrecordedSessionRange, listUserUnrecordedSessions } from '../src/backend/services/bookingSessionService.js'
+import { normalizePlanningSnapshotItems } from '../src/backend/services/fourEscapeClient.js'
 import type { PlanningItem } from '../src/backend/types.js'
 
 let directory: string | null = null
@@ -55,6 +56,47 @@ const createItem = (id: string, overrides: Partial<PlanningItem> = {}): Planning
 })
 
 describe('unrecorded session history', () => {
+  it('keeps Chloe in the queue despite order.session until her exact customer room link exists', () => {
+    directory = mkdtempSync(path.join(tmpdir(), '4gms-unrecorded-chloe-'))
+    const database = createDatabase(directory)
+    try {
+      const locationId = insertLocation(database, { label: 'Escape', baseUrl: 'https://escape.4escape.io' })
+      const event = {
+        id: 'slot-chloe',
+        roomId: '628b835fb02d25cfedfc9728',
+        start: '2026-09-02 19:00:00',
+        end: '2026-09-02 20:10:00',
+        className: 'booked-event order-status-completed-event',
+        game_master: ['666c47cd43dddd4276756c61'],
+        booking: {
+          _id: '6a97e446cad3ee704838e013',
+          is_played: false,
+          order: {
+            uuid: '7c9de533-e135-4bfb-9596-4f870b99c703',
+            session: '7c9de533-e135-4bfb-9596-4f870b99c703'
+          },
+          customer: { room_links: [] as Array<{ booking: string }> },
+          session: { is_record: false, rating_game_master: true }
+        }
+      }
+
+      const [unrecorded] = normalizePlanningSnapshotItems({ eventsData: [event] }, new Map())
+      expect(unrecorded?.isSessionRecorded).toBe(false)
+      upsertPlanningHistory(database, locationId, [unrecorded as PlanningItem])
+      expect(listUnrecordedPlanningHistory(database, locationId, '2026-08-20T00:00:00', '2026-09-03T00:00:00'))
+        .toHaveLength(1)
+
+      event.booking.customer.room_links = [{ booking: event.booking._id }]
+      const [recorded] = normalizePlanningSnapshotItems({ eventsData: [event] }, new Map())
+      expect(recorded?.isSessionRecorded).toBe(true)
+      upsertPlanningHistory(database, locationId, [recorded as PlanningItem])
+      expect(listUnrecordedPlanningHistory(database, locationId, '2026-08-20T00:00:00', '2026-09-03T00:00:00'))
+        .toEqual([])
+    } finally {
+      database.close()
+    }
+  })
+
   it('persists the complete Planning presentation and keeps only strict false values', () => {
     directory = mkdtempSync(path.join(tmpdir(), '4gms-unrecorded-history-'))
     const database = createDatabase(directory)

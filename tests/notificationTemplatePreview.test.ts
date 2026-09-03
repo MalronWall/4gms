@@ -97,7 +97,7 @@ describe('administrator notification template previews', () => {
         expect(buildTemplatePayload).toHaveBeenLastCalledWith(
           kind,
           expect.any(Object),
-          expect.objectContaining({ previewActions: true }),
+          expect.objectContaining({ tag: expect.stringContaining(`4gms-template-test-${kind}`) }),
           expect.objectContaining({ title: `Brouillon ${kind}` })
         )
         expect(sendToUserDetailed).toHaveBeenLastCalledWith(

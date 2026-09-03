@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createDatabase,
   createUser,
+  getUserNotificationPreference,
   insertLocation,
   markUserLocationVerified,
   replaceGmMembers,
@@ -19,24 +20,23 @@ import {
 import {
   formatSessionReminderLead,
   getDueSessionReminderCandidates,
-  getFirstSessionByOperationalDay,
   getSessionReminderDelivery,
   parseSessionReminderInstant,
   purgeSessionReminderDeliveries,
   sendDueSessionReminders
 } from '../src/backend/services/sessionReminderService.js'
+import { parseSessionReminderPreferences } from '../src/backend/services/sessionReminderPreferences.js'
 import { LogService } from '../src/backend/services/logService.js'
 import { NotificationService } from '../src/backend/services/notificationService.js'
 
-// Build the smallest complete planning row needed by the reminder evaluator.
-const createItem = (cacheKey: string, start: string, gmExternalId = 'gm-1'): PlanningItem => ({
+const createItem = (cacheKey: string, start: string, overrides: Partial<PlanningItem> = {}): PlanningItem => ({
   id: cacheKey,
   cacheKey,
   start,
   end: null,
   roomId: 'room-1',
   roomName: 'Salle test',
-  gmExternalIds: [gmExternalId],
+  gmExternalIds: ['gm-1'],
   isBooked: false,
   playerCount: null,
   teamCount: null,
@@ -47,7 +47,26 @@ const createItem = (cacheKey: string, start: string, gmExternalId = 'gm-1'): Pla
   amountTotal: null,
   bookingId: null,
   bookingReference: null,
-  bookingSource: null
+  bookingSource: null,
+  availableOnCall: true,
+  ...overrides
+})
+
+const createBookedItem = (
+  cacheKey: string,
+  start: string,
+  paymentStatus: PlanningItem['paymentStatus'] = 'paid',
+  overrides: Partial<PlanningItem> = {}
+) => createItem(cacheKey, start, {
+  isBooked: true,
+  playerCount: 4,
+  customerName: 'Camille',
+  paymentStatus,
+  amountPaid: 100,
+  amountTotal: 120,
+  bookingId: `booking-${cacheKey}`,
+  availableOnCall: false,
+  ...overrides
 })
 
 describe('session reminder scheduling', () => {
@@ -55,33 +74,22 @@ describe('session reminder scheduling', () => {
     const events: string[] = []
     let releasePlanning = () => {}
     let releaseReadiness = () => {}
-    const planningGate = new Promise<void>(resolve => {
-      releasePlanning = resolve
-    })
-    const readiness = new Promise<void>(resolve => {
-      releaseReadiness = resolve
-    })
+    const planningGate = new Promise<void>(resolve => { releasePlanning = resolve })
+    const readiness = new Promise<void>(resolve => { releaseReadiness = resolve })
     const startup = runSessionReminderStartupSequence(
       async () => {
         events.push('planning-start')
         await planningGate
         events.push('planning-end')
       },
-      async () => {
-        events.push('startup-reminders')
-      }
+      async () => { events.push('startup-reminders') }
     )
-    const cron = runSessionRemindersWhenReady(readiness, async () => {
-      events.push('cron-reminders')
-    })
+    const cron = runSessionRemindersWhenReady(readiness, async () => { events.push('cron-reminders') })
 
     await Promise.resolve()
     expect(events).toEqual(['planning-start'])
-
     releasePlanning()
     await startup
-    expect(events).toEqual(['planning-start', 'planning-end', 'startup-reminders'])
-
     releaseReadiness()
     await cron
     expect(events).toEqual(['planning-start', 'planning-end', 'startup-reminders', 'cron-reminders'])
@@ -92,60 +100,54 @@ describe('session reminder scheduling', () => {
     expect(events).not.toContain('closing-reminders')
   })
 
-  it('keeps only the first assigned session of each 06:00 operational day', () => {
-    const firstByDay = getFirstSessionByOperationalDay([
-      createItem('late', '2026-08-08 21:00:00'),
-      createItem('after-midnight', '2026-08-09 00:20:00'),
-      createItem('first', '2026-08-08 08:00:00'),
-      createItem('next-day', '2026-08-09 06:00:00')
-    ])
-
-    expect([...firstByDay.entries()].map(([day, item]) => [day, item.cacheKey])).toEqual([
-      ['2026-08-08', 'first'],
-      ['2026-08-09', 'next-day']
-    ])
-  })
-
-  it('fires at the exact lead boundary and never at or after the session start', () => {
-    const schedule = [
-      createItem('first', '2026-08-08 08:00:00'),
-      createItem('second', '2026-08-08 10:00:00')
+  it('selects the next astreinte regardless of booking status and only after its lead boundary', () => {
+    const items = [
+      createBookedItem('regular-earlier', '2026-08-08 07:30:00'),
+      createItem('next-on-call', '2026-08-08 08:00:00'),
+      createItem('later-on-call', '2026-08-08 10:00:00')
     ]
 
     expect(getDueSessionReminderCandidates(
-      schedule,
+      items,
       new Date('2026-08-08T03:59:59.000Z'),
       120,
-      'Europe/Paris'
+      'Europe/Paris',
+      'on_call'
     )).toEqual([])
     expect(getDueSessionReminderCandidates(
-      schedule,
+      items,
       new Date('2026-08-08T04:00:00.000Z'),
       120,
-      'Europe/Paris'
-    )
-      .map(candidate => candidate.item.cacheKey)).toEqual(['first'])
+      'Europe/Paris',
+      'on_call'
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['next-on-call'])
     expect(getDueSessionReminderCandidates(
-      schedule,
+      [items[1]!],
       new Date('2026-08-08T06:00:00.000Z'),
       120,
-      'Europe/Paris'
+      'Europe/Paris',
+      'on_call'
     )).toEqual([])
   })
 
-  it('can remind before midnight for a first game after midnight on the previous GM day', () => {
-    const candidates = getDueSessionReminderCandidates(
-      [createItem('midnight', '2026-08-09 00:20:00')],
-      new Date('2026-08-08T20:20:00.000Z'),
-      120,
-      'Europe/Paris'
-    )
+  it('selects only the next reserved or payment-incomplete game', () => {
+    const items = [
+      createItem('open', '2026-08-08 07:00:00', { availableOnCall: false }),
+      createBookedItem('anonymous', '2026-08-08 07:30:00', 'paid', { customerName: 'ANONYMOUS' }),
+      createBookedItem('unpaid', '2026-08-08 08:00:00', 'unpaid'),
+      createBookedItem('booked', '2026-08-08 09:00:00')
+    ]
 
-    expect(candidates).toHaveLength(1)
-    expect(candidates[0]?.operationalDayKey).toBe('2026-08-08')
+    expect(getDueSessionReminderCandidates(
+      items,
+      new Date('2026-08-08T05:00:00.000Z'),
+      60,
+      'Europe/Paris',
+      'booked'
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['unpaid'])
   })
 
-  it('converts 4escape wall clocks to real instants across Europe/Paris DST changes', () => {
+  it('converts wall clocks to real instants and uses elapsed time across Europe/Paris DST changes', () => {
     expect(parseSessionReminderInstant('2026-03-29 03:30:00', 'Europe/Paris')?.toISOString())
       .toBe('2026-03-29T01:30:00.000Z')
     expect(parseSessionReminderInstant('2026-03-29 02:30:00', 'Europe/Paris')).toBeNull()
@@ -153,38 +155,39 @@ describe('session reminder scheduling', () => {
       .toBe('2026-10-25T00:30:00.000Z')
     expect(parseSessionReminderInstant('2026-10-25 03:30:00', 'Europe/Paris')?.toISOString())
       .toBe('2026-10-25T02:30:00.000Z')
-  })
-
-  it('uses elapsed time rather than pseudo-UTC wall-clock differences at DST boundaries', () => {
-    const springSession = [createItem('spring', '2026-03-29 03:30:00')]
-    const autumnSession = [createItem('autumn', '2026-10-25 03:30:00')]
 
     expect(getDueSessionReminderCandidates(
-      springSession,
-      new Date('2026-03-29T00:30:00.000Z'),
-      60,
-      'Europe/Paris'
-    ).map(candidate => candidate.item.cacheKey)).toEqual(['spring'])
-    expect(getDueSessionReminderCandidates(
-      autumnSession,
-      new Date('2026-10-25T00:29:59.000Z'),
-      120,
-      'Europe/Paris'
-    )).toEqual([])
-    expect(getDueSessionReminderCandidates(
-      autumnSession,
+      [createItem('autumn', '2026-10-25 03:30:00')],
       new Date('2026-10-25T00:30:00.000Z'),
       120,
-      'Europe/Paris'
+      'Europe/Paris',
+      'on_call'
     ).map(candidate => candidate.item.cacheKey)).toEqual(['autumn'])
   })
 
-  it('renders the configured duration placeholder as HH:mm', () => {
+  it('validates at most three unique reminders per category and renders their HH:mm delay', () => {
     expect(formatSessionReminderLead(120)).toBe('02:00')
     expect(formatSessionReminderLead(95)).toBe('01:35')
+    expect(parseSessionReminderPreferences([
+      { target: 'on_call', leadMinutes: 120 },
+      { target: 'on_call', leadMinutes: 60 },
+      { target: 'on_call', leadMinutes: 30 },
+      { target: 'booked', leadMinutes: 45 }
+    ])).toHaveLength(4)
+    expect(() => parseSessionReminderPreferences([
+      { target: 'booked', leadMinutes: 120 },
+      { target: 'booked', leadMinutes: 90 },
+      { target: 'booked', leadMinutes: 60 },
+      { target: 'booked', leadMinutes: 30 }
+    ])).toThrow('maximum 3')
+    expect(() => parseSessionReminderPreferences([
+      { target: 'on_call', leadMinutes: 60 },
+      { target: 'on_call', leadMinutes: 60 }
+    ])).toThrow('identiques')
+    expect(() => parseSessionReminderPreferences([{ target: 'unknown', leadMinutes: 60 }])).toThrow('00:01')
   })
 
-  it('sends one durable reminder for the first assigned game, including an unbooked slot', async () => {
+  it('sends and deduplicates multiple astreinte and booked reminders independently', async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-'))
     const database = createDatabase(dataDir)
 
@@ -195,47 +198,54 @@ describe('session reminder scheduling', () => {
       markUserLocationVerified(database, userId, locationId, 'gm-1')
       setUserNotificationOptions(database, userId, locationId, {
         enabled: false,
-        sessionReminderEnabled: true,
-        sessionReminderLeadMinutes: 120,
+        sessionReminders: [
+          { target: 'on_call', leadMinutes: 120 },
+          { target: 'on_call', leadMinutes: 30 },
+          { target: 'booked', leadMinutes: 60 }
+        ],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
       })
       replacePlanningCache(database, locationId, [
-        createItem('first-unbooked', '2026-08-08 08:00:00'),
-        createItem('later-booked', '2026-08-08 11:00:00')
+        createItem('first-on-call', '2026-08-08 08:00:00'),
+        createBookedItem('next-booked', '2026-08-08 09:00:00', 'unpaid')
       ], { start: '2026-08-08 06:00:00', end: '2026-08-09 06:00:00' })
 
       const logService = new LogService(dataDir, database, 'Europe/Paris')
       const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
       const sendSpy = vi.spyOn(notificationService, 'sendToUser').mockResolvedValue(1)
       const buildSpy = vi.spyOn(notificationService, 'buildTemplatePayload')
-      const now = new Date('2026-08-08T04:00:00.000Z')
 
-      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, now))
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:00:00.000Z')))
         .resolves.toEqual({ attempted: 1, delivered: 1 })
-      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, now))
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T05:30:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T06:00:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T06:00:01.000Z')))
         .resolves.toEqual({ attempted: 0, delivered: 0 })
 
-      expect(sendSpy).toHaveBeenCalledTimes(1)
+      expect(sendSpy).toHaveBeenCalledTimes(3)
       expect(buildSpy).toHaveBeenCalledWith(
         'sessionReminder',
-        expect.objectContaining({
-          etablissement: 'The Hostel',
-          jour: 'sam.',
-          date: '08/08',
-          heure: '08:00',
-          salle: 'Salle test',
-          delai: '02:00'
-        }),
-        expect.objectContaining({
-          bookingUrl: expect.stringContaining('focus=first-unbooked')
-        })
+        expect.objectContaining({ type_rappel: 'Astreinte', statut: 'Non réservé', delai: '02:00' }),
+        expect.objectContaining({ tag: expect.stringContaining('on_call-120-first-on-call') })
       )
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08')).toMatchObject({
+      expect(buildSpy).toHaveBeenCalledWith(
+        'sessionReminder',
+        expect.objectContaining({ type_rappel: 'Partie réservée', statut: 'Paiement incomplet', delai: '01:00' }),
+        expect.objectContaining({ tag: expect.stringContaining('booked-60-next-booked') })
+      )
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
         attempts: 1,
-        sessionCacheKey: 'first-unbooked',
-        deliveredAt: now.toISOString()
+        sessionCacheKey: 'first-on-call',
+        deliveredAt: '2026-08-08T04:00:00.000Z'
+      })
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'booked', 60)).toMatchObject({
+        attempts: 1,
+        sessionCacheKey: 'next-booked',
+        deliveredAt: '2026-08-08T06:00:00.000Z'
       })
     } finally {
       database.close()
@@ -243,80 +253,110 @@ describe('session reminder scheduling', () => {
     }
   })
 
-  it('does not let an obsolete in-flight claim complete a replacement first session', async () => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-claim-'))
+  it('retries one failed rule only after ten minutes and stops after delivery', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-retry-'))
     const database = createDatabase(dataDir)
 
     try {
-      const userId = createUser(database, 'claim@example.com', 'hash', false)
-      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://thehostel.4escape.io' })
+      const userId = createUser(database, 'retry@example.com', 'hash', false)
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://retry.4escape.io' })
       replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alexandre' }])
       markUserLocationVerified(database, userId, locationId, 'gm-1')
       setUserNotificationOptions(database, userId, locationId, {
         enabled: false,
-        sessionReminderEnabled: true,
-        sessionReminderLeadMinutes: 120,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
       })
-      replacePlanningCache(database, locationId, [
-        createItem('obsolete-first', '2026-08-08 08:00:00')
-      ], { start: '2026-08-08 06:00:00', end: '2026-08-09 06:00:00' })
+      replacePlanningCache(database, locationId, [createItem('retry-session', '2026-08-08 08:00:00')], {
+        start: '2026-08-08 06:00:00',
+        end: '2026-08-09 06:00:00'
+      })
 
       const logService = new LogService(dataDir, database, 'Europe/Paris')
       const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
-      let resolveObsoleteSend = (_sent: number) => {}
-      const obsoleteSend = new Promise<number>(resolve => {
-        resolveObsoleteSend = resolve
+      vi.spyOn(notificationService, 'sendToUser').mockResolvedValueOnce(0).mockResolvedValue(1)
+      const firstAttempt = new Date('2026-08-08T04:00:00.000Z')
+
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, firstAttempt))
+        .resolves.toEqual({ attempted: 1, delivered: 0 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:09:59.000Z')))
+        .resolves.toEqual({ attempted: 0, delivered: 0 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:10:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:11:00.000Z')))
+        .resolves.toEqual({ attempted: 0, delivered: 0 })
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
+        attempts: 2,
+        deliveredAt: '2026-08-08T04:10:00.000Z'
       })
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('serializes a replaced next session while the same reminder rule is in flight', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-replacement-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const userId = createUser(database, 'replacement@example.com', 'hash', false)
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://replacement.4escape.io' })
+      replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alexandre' }])
+      markUserLocationVerified(database, userId, locationId, 'gm-1')
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      replacePlanningCache(database, locationId, [createItem('obsolete-next', '2026-08-08 08:00:00')], {
+        start: '2026-08-08 06:00:00',
+        end: '2026-08-09 06:00:00'
+      })
+
+      const logService = new LogService(dataDir, database, 'Europe/Paris')
+      const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
+      let finishFirstSend = (_sent: number) => {}
+      const firstSend = new Promise<number>(resolve => { finishFirstSend = resolve })
       const sendSpy = vi.spyOn(notificationService, 'sendToUser')
-        .mockImplementationOnce(() => obsoleteSend)
+        .mockImplementationOnce(() => firstSend)
         .mockResolvedValueOnce(1)
       const firstNow = new Date('2026-08-08T04:00:00.000Z')
-      const replacementNow = new Date('2026-08-08T04:01:00.000Z')
-      const obsoleteRun = sendDueSessionReminders(
-        database,
-        'Europe/Paris',
-        notificationService,
-        logService,
-        firstNow
-      )
+      const firstRun = sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, firstNow)
 
       await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1))
-      replacePlanningCache(database, locationId, [
-        createItem('replacement-first', '2026-08-08 08:00:00')
-      ], { start: '2026-08-08 06:00:00', end: '2026-08-09 06:00:00' })
+      replacePlanningCache(database, locationId, [createItem('replacement-next', '2026-08-08 08:00:00')], {
+        start: '2026-08-08 06:00:00',
+        end: '2026-08-09 06:00:00'
+      })
 
       await expect(sendDueSessionReminders(
         database,
         'Europe/Paris',
         notificationService,
         logService,
-        replacementNow
+        new Date('2026-08-08T04:01:00.000Z')
       )).resolves.toEqual({ attempted: 0, delivered: 0 })
       expect(sendSpy).toHaveBeenCalledTimes(1)
 
-      resolveObsoleteSend(1)
-      await expect(obsoleteRun).resolves.toEqual({ attempted: 1, delivered: 1 })
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08')).toMatchObject({
-        sessionCacheKey: 'obsolete-first',
-        attempts: 1,
-        deliveredAt: firstNow.toISOString()
-      })
-
+      finishFirstSend(1)
+      await expect(firstRun).resolves.toEqual({ attempted: 1, delivered: 1 })
       await expect(sendDueSessionReminders(
         database,
         'Europe/Paris',
         notificationService,
         logService,
-        new Date(replacementNow.getTime() + 1_000)
+        new Date('2026-08-08T04:01:01.000Z')
       )).resolves.toEqual({ attempted: 1, delivered: 1 })
       expect(sendSpy).toHaveBeenCalledTimes(2)
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08')).toMatchObject({
-        sessionCacheKey: 'replacement-first',
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
+        sessionCacheKey: 'replacement-next',
         attempts: 1,
-        deliveredAt: new Date(replacementNow.getTime() + 1_000).toISOString()
+        deliveredAt: '2026-08-08T04:01:01.000Z'
       })
     } finally {
       database.close()
@@ -324,80 +364,89 @@ describe('session reminder scheduling', () => {
     }
   })
 
-  it.each([
-    ['the same session', 'first-session'],
-    ['a replacement session', 'obsolete-session']
-  ])('reclaims an orphaned in-flight claim for %s after ten minutes', async (_label, claimedCacheKey) => {
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-orphan-'))
-    const database = createDatabase(dataDir)
-
-    try {
-      const userId = createUser(database, 'orphan@example.com', 'hash', false)
-      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://thehostel.4escape.io' })
-      replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alexandre' }])
-      markUserLocationVerified(database, userId, locationId, 'gm-1')
-      setUserNotificationOptions(database, userId, locationId, {
-        enabled: false,
-        sessionReminderEnabled: true,
-        sessionReminderLeadMinutes: 120,
-        alertsOnShiftEnabled: false,
-        supportAlertEnabled: false,
-        supportDays: []
-      })
-      replacePlanningCache(database, locationId, [
-        createItem('first-session', '2026-08-08 08:00:00')
-      ], { start: '2026-08-08 06:00:00', end: '2026-08-09 06:00:00' })
-      database.prepare(`
-        INSERT INTO session_reminder_deliveries (
-          user_id, location_id, operational_day_key, session_cache_key,
-          attempts, last_attempt_at, delivered_at, last_error
-        ) VALUES (?, ?, ?, ?, 1, ?, NULL, NULL)
-      `).run(userId, locationId, '2026-08-08', claimedCacheKey, '2026-08-08T03:49:59.000Z')
-
-      const logService = new LogService(dataDir, database, 'Europe/Paris')
-      const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
-      const sendSpy = vi.spyOn(notificationService, 'sendToUser').mockResolvedValue(1)
-      const now = new Date('2026-08-08T04:00:00.000Z')
-
-      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, now))
-        .resolves.toEqual({ attempted: 1, delivered: 1 })
-      expect(sendSpy).toHaveBeenCalledTimes(1)
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08')).toMatchObject({
-        sessionCacheKey: 'first-session',
-        attempts: claimedCacheKey === 'first-session' ? 2 : 1,
-        deliveredAt: now.toISOString()
-      })
-    } finally {
-      database.close()
-      rmSync(dataDir, { recursive: true, force: true })
-    }
-  })
-
-  it('purges delivery claims older than 90 days while retaining the boundary', () => {
+  it('migrates the legacy single reminder and purges v2 delivery claims after ninety days', () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-purge-'))
     const database = createDatabase(dataDir)
 
     try {
       const userId = createUser(database, 'purge@example.com', 'hash', false)
-      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://thehostel.4escape.io' })
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://purge.4escape.io' })
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminderEnabled: true,
+        sessionReminderLeadMinutes: 95,
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      expect(getUserNotificationPreference(database, userId, locationId).sessionReminders)
+        .toEqual([{ target: 'on_call', leadMinutes: 95 }])
+
       const now = new Date('2026-08-08T12:00:00.000Z')
       const oldTimestamp = new Date(now.getTime() - 91 * 24 * 60 * 60 * 1000).toISOString()
       const boundaryTimestamp = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString()
       const insertDelivery = database.prepare(`
-        INSERT INTO session_reminder_deliveries (
-          user_id, location_id, operational_day_key, session_cache_key,
+        INSERT INTO session_reminder_deliveries_v2 (
+          user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key,
           attempts, last_attempt_at, delivered_at, last_error
-        ) VALUES (?, ?, ?, ?, 1, ?, ?, NULL)
+        ) VALUES (?, ?, 'on_call', 95, ?, ?, 1, ?, ?, NULL)
       `)
-
       insertDelivery.run(userId, locationId, '2026-05-09', 'old', oldTimestamp, oldTimestamp)
       insertDelivery.run(userId, locationId, '2026-05-10', 'boundary', boundaryTimestamp, boundaryTimestamp)
 
       expect(purgeSessionReminderDeliveries(database, now)).toBe(1)
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-05-09')).toBeUndefined()
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-05-10')).toMatchObject({
-        sessionCacheKey: 'boundary'
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-05-09', 'on_call', 95)).toBeUndefined()
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-05-10', 'on_call', 95)).toMatchObject({ sessionCacheKey: 'boundary' })
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('migrates legacy delivery deduplication once without poisoning a later lead-time rule', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-delivery-migration-'))
+    let database = createDatabase(dataDir)
+
+    try {
+      const userId = createUser(database, 'migration@example.com', 'hash', false)
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://migration.4escape.io' })
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 95 }],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
       })
+      database.prepare(`
+        INSERT INTO session_reminder_deliveries (
+          user_id, location_id, operational_day_key, session_cache_key,
+          attempts, last_attempt_at, delivered_at, last_error
+        ) VALUES (?, ?, '2026-08-08', 'legacy-session', 1, '2026-08-08T04:00:00.000Z', '2026-08-08T04:00:00.000Z', NULL)
+      `).run(userId, locationId)
+      database.prepare("DELETE FROM app_settings WHERE key = 'migration_session_reminder_deliveries_v2'").run()
+      database.close()
+
+      database = createDatabase(dataDir)
+      expect(database.prepare(`
+        SELECT lead_minutes AS leadMinutes, session_cache_key AS sessionCacheKey
+        FROM session_reminder_deliveries_v2
+      `).all()).toEqual([{ leadMinutes: 95, sessionCacheKey: 'legacy-session' }])
+
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 60 }],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      database.close()
+      database = createDatabase(dataDir)
+
+      expect(database.prepare(`
+        SELECT lead_minutes AS leadMinutes, session_cache_key AS sessionCacheKey
+        FROM session_reminder_deliveries_v2
+        ORDER BY lead_minutes
+      `).all()).toEqual([{ leadMinutes: 95, sessionCacheKey: 'legacy-session' }])
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

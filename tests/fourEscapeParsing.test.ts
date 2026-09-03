@@ -178,7 +178,7 @@ describe('4escape parsing', () => {
     expect(items.map(item => item.availableOnCall)).toEqual([true, false, false])
   })
 
-  it('combines strict session data with the later post-photo booking update and ignores booking is_played', () => {
+  it('combines strict session data with the exact customer room history and ignores booking is_played', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [
         {
@@ -217,11 +217,9 @@ describe('4escape parsing', () => {
           booking: {
             _id: 'booking-defaults-saved',
             is_played: true,
-            updated_on: '2026-08-10T13:20:09.645Z',
-            attachments: [{
-              created_on: '2026-08-10T13:20:04.036Z',
-              updated_on: '2026-08-10T13:20:04.036Z'
-            }],
+            customer: {
+              room_links: [{ booking: 'booking-defaults-saved' }]
+            },
             session: {
               is_record: false,
               rating_game_master: true,
@@ -234,14 +232,17 @@ describe('4escape parsing', () => {
           }
         },
         {
-          id: 'slot-photo-only',
+          id: 'slot-foreign-room-history',
           start: '2026-08-10 15:00:00',
           className: 'booked-event',
           game_master: ['gm-a'],
           booking: {
-            _id: 'booking-photo-only',
+            _id: 'booking-foreign-room-history',
             updated_on: '2026-08-10T14:20:04.036Z',
             attachments: [{ created_on: '2026-08-10T14:20:04.036Z' }],
+            customer: {
+              room_links: [{ booking: 'another-booking' }]
+            },
             session: { is_record: false, status: 'finished' }
           }
         },
@@ -270,7 +271,7 @@ describe('4escape parsing', () => {
     ])
   })
 
-  it('recognizes the three persisted recorded-session shapes observed in planning payloads', () => {
+  it('recognizes the exact persisted customer-room history of the recorded payloads', () => {
     const defaultFinishedSession = {
       is_record: false,
       rating_game_master: true,
@@ -294,6 +295,9 @@ describe('4escape parsing', () => {
               uuid: '393e435d-6d83-4a07-ace0-e73893d28ba0',
               session: '393e435d-6d83-4a07-ace0-e73893d28ba0'
             },
+            customer: {
+              room_links: [{ booking: '6a907e464bc89b198f7d862f' }]
+            },
             players: [],
             session: defaultFinishedSession
           }
@@ -310,6 +314,9 @@ describe('4escape parsing', () => {
               uuid: 'f413d77e-785a-4d41-8263-acf1e00aaa71',
               session: 'f413d77e-785a-4d41-8263-acf1e00aaa71'
             },
+            customer: {
+              room_links: [{ booking: '6a902b0d3d74f87627fe5fcf' }]
+            },
             players: [],
             session: { is_record: false, rating_game_master: true }
           }
@@ -323,10 +330,32 @@ describe('4escape parsing', () => {
             _id: '6a8efc04b51ba9bebb301c02',
             is_played: true,
             order: { uuid: '83c67bad-3695-490e-80ef-929be53b6cb1' },
+            customer: {
+              room_links: [{ booking: '6a8efc04b51ba9bebb301c02' }]
+            },
             players: [
               { _id: 'player-a', accountData: { notify: true } },
               { _id: 'player-b', accountData: { notify: true } }
             ],
+            session: defaultFinishedSession
+          }
+        },
+        {
+          id: 'slot-alizee',
+          start: '2026-08-30 23:35:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: '6a8e259da435541f85ccd4e6',
+            is_played: true,
+            order: { uuid: '89d7ecae-df9d-41ef-b12a-eed679fe0656' },
+            customer: {
+              room_links: [
+                { booking: '6a8e25c541c8a552afe09a5d' },
+                { booking: '6a8e259da435541f85ccd4e6' }
+              ]
+            },
+            attachments: [{ name: 'IMG_4018.jpeg' }],
             session: defaultFinishedSession
           }
         }
@@ -336,13 +365,44 @@ describe('4escape parsing', () => {
     expect(Object.fromEntries(items.map(item => [item.bookingId, item.isSessionRecorded]))).toEqual({
       '6a907e464bc89b198f7d862f': true,
       '6a902b0d3d74f87627fe5fcf': true,
-      '6a8efc04b51ba9bebb301c02': true
+      '6a8efc04b51ba9bebb301c02': true,
+      '6a8e259da435541f85ccd4e6': true
     })
   })
 
-  it('does not treat malformed order references or players from an active session as recorded', () => {
+  it('does not treat order.session, a foreign room history or active players as recorded', () => {
     const items = normalizePlanningSnapshotItems({
       eventsData: [
+        {
+          id: 'slot-chloe',
+          start: '2026-09-02 19:00:00',
+          className: 'booked-event order-status-completed-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: '6a97e446cad3ee704838e013',
+            is_played: false,
+            order: {
+              uuid: '7c9de533-e135-4bfb-9596-4f870b99c703',
+              session: '7c9de533-e135-4bfb-9596-4f870b99c703'
+            },
+            customer: { room_links: [] },
+            players: [],
+            attachments: [],
+            session: { is_record: false, rating_game_master: true }
+          }
+        },
+        {
+          id: 'slot-foreign-customer-link',
+          start: '2026-09-02 20:30:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-with-foreign-link',
+            order: { session: 'persisted-session-reference' },
+            customer: { room_links: [{ booking: 'different-booking' }] },
+            session: { is_record: false, status: 'finished' }
+          }
+        },
         {
           id: 'slot-empty-order-session',
           start: '2026-08-28 10:00:00',
@@ -368,11 +428,36 @@ describe('4escape parsing', () => {
             players: [{ _id: 'checked-in-player' }],
             session: { is_record: false, status: 'started' }
           }
+        },
+        {
+          id: 'slot-finished-players-without-history',
+          start: '2026-08-28 12:00:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-finished-players-without-history',
+            players: [{ _id: 'checked-in-player' }],
+            customer: { room_links: [] },
+            session: { is_record: false, status: 'finished' }
+          }
+        },
+        {
+          id: 'slot-later-booking-update-without-history',
+          start: '2026-08-28 13:00:00',
+          className: 'booked-event played-event booking-session-status-finished-event',
+          game_master: ['gm-a'],
+          booking: {
+            _id: 'booking-later-update-without-history',
+            updated_on: '2026-08-28T12:20:09.000Z',
+            attachments: [{ created_on: '2026-08-28T12:20:04.000Z' }],
+            customer: { room_links: [] },
+            session: { is_record: false, status: 'finished' }
+          }
         }
       ]
     }, new Map())
 
-    expect(items.map(item => item.isSessionRecorded)).toEqual([false, false])
+    expect(items.map(item => item.isSessionRecorded)).toEqual([false, false, false, false, false, false])
   })
 
   it('keeps a recorded session recorded when duplicate planning representations disagree', () => {

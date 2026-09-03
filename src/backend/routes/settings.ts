@@ -23,7 +23,7 @@ import {
   setUserThemeBackground,
   type AppDatabase
 } from '../lib/database.js'
-import type { PlanningField, PlanningViewMode, ThemeBackground, ThemePrimaryColor } from '../types.js'
+import type { PlanningField, PlanningViewMode, SessionReminderPreference, ThemeBackground, ThemePrimaryColor } from '../types.js'
 import { validateRegistrationCode } from '../lib/validation.js'
 import { LogService } from '../services/logService.js'
 import {
@@ -45,6 +45,7 @@ import {
 import { realtimeService } from '../services/realtimeService.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { getNotificationTemplates, setNotificationTemplates } from '../services/notificationSettings.js'
+import { parseSessionReminderPreferences } from '../services/sessionReminderPreferences.js'
 
 const ALLOWED_VIEWS = new Set<PlanningViewMode>(['cards', 'table', 'timeline'])
 const ALLOWED_FIELDS = new Set<PlanningField>([
@@ -146,6 +147,7 @@ export const registerSettingsRoutes = (
         reservationUnfinalizedEnabled: notificationPreferences.get(location.id)?.reservationUnfinalizedEnabled ?? true,
         sessionReminderEnabled: notificationPreferences.get(location.id)?.sessionReminderEnabled ?? false,
         sessionReminderLeadMinutes: notificationPreferences.get(location.id)?.sessionReminderLeadMinutes ?? 120,
+        sessionReminders: notificationPreferences.get(location.id)?.sessionReminders ?? [],
         alertsOnShiftEnabled: notificationPreferences.get(location.id)?.alertsOnShiftEnabled ?? false,
         supportAlertEnabled: notificationPreferences.get(location.id)?.supportAlertEnabled ?? false,
         supportDays: notificationPreferences.get(location.id)?.supportDays ?? [],
@@ -304,6 +306,7 @@ export const registerSettingsRoutes = (
         reservationUnfinalizedEnabled?: unknown
         sessionReminderEnabled?: unknown
         sessionReminderLeadMinutes?: unknown
+        sessionReminders?: unknown
         alertsOnShiftEnabled?: unknown
         supportAlertEnabled?: unknown
         supportDays?: unknown
@@ -332,18 +335,27 @@ export const registerSettingsRoutes = (
       const reservationUnfinalizedEnabled = typeof body.reservationUnfinalizedEnabled === 'boolean'
         ? body.reservationUnfinalizedEnabled
         : current.reservationUnfinalizedEnabled
-      const sessionReminderEnabled = typeof body.sessionReminderEnabled === 'boolean'
+      const hasLegacySessionReminderPayload = body.sessionReminderEnabled !== undefined
+        || body.sessionReminderLeadMinutes !== undefined
+      const canApplyLegacySessionReminder = current.sessionReminders.length === 0
+        || current.sessionReminders.length === 1 && current.sessionReminders[0]?.target === 'on_call'
+      const legacySessionReminderEnabled = typeof body.sessionReminderEnabled === 'boolean'
         ? body.sessionReminderEnabled
-        : current.sessionReminderEnabled
-      const sessionReminderLeadMinutes = body.sessionReminderLeadMinutes === undefined
-        ? current.sessionReminderLeadMinutes
+        : current.sessionReminders.length > 0
+      const legacySessionReminderLeadMinutes = body.sessionReminderLeadMinutes === undefined
+        ? current.sessionReminders[0]?.leadMinutes ?? current.sessionReminderLeadMinutes
         : body.sessionReminderLeadMinutes
+      const sessionReminders: SessionReminderPreference[] = body.sessionReminders !== undefined
+        ? parseSessionReminderPreferences(body.sessionReminders)
+        : hasLegacySessionReminderPayload && canApplyLegacySessionReminder
+          ? legacySessionReminderEnabled
+            ? parseSessionReminderPreferences([{ target: 'on_call', leadMinutes: legacySessionReminderLeadMinutes }])
+            : []
+          // Old installed PWAs send single-reminder fields on every save. Once a user owns
+          // multiple rules (or a booked rule), that stale payload must never replace them.
+          : current.sessionReminders
 
-      if (!Number.isInteger(sessionReminderLeadMinutes) || (sessionReminderLeadMinutes as number) < 1 || (sessionReminderLeadMinutes as number) > 1439) {
-        throw new Error('Le délai du rappel de session doit être compris entre 00:01 et 23:59')
-      }
-
-      const anyNotificationEnabled = body.enabled || sessionReminderEnabled || alertsOnShiftEnabled || supportAlertEnabled
+      const anyNotificationEnabled = body.enabled || sessionReminders.length > 0 || alertsOnShiftEnabled || supportAlertEnabled
 
       if (anyNotificationEnabled && (!getUserGmProfile(database, user.id, locationId) || !getUserLocationVerifiedAt(database, user.id, locationId))) {
         return reply.code(409).send({ message: 'Vérifie ton affiliation 4escape et ton identité GM avant d’activer les notifications' })
@@ -355,8 +367,7 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
-        sessionReminderEnabled,
-        sessionReminderLeadMinutes: sessionReminderLeadMinutes as number,
+        sessionReminders,
         alertsOnShiftEnabled,
         supportAlertEnabled,
         supportDays
@@ -374,8 +385,9 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
-        sessionReminderEnabled,
-        sessionReminderLeadMinutes,
+        sessionReminderEnabled: sessionReminders.length > 0,
+        sessionReminderLeadMinutes: sessionReminders[0]?.leadMinutes ?? 120,
+        sessionReminders,
         alertsOnShiftEnabled,
         supportAlertEnabled,
         supportDays
