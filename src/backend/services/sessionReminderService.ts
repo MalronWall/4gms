@@ -9,7 +9,7 @@ import { getAlertOperationalDayKey } from './alertService.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import { NotificationService } from './notificationService.js'
-import { getReservationStatusKey, getReservationStatusLabel } from './reservationStatus.js'
+import { getReservationStatusKey, getReservationStatusLabel, isAnonymousReservation } from './reservationStatus.js'
 import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, readSessionReminderPreferences } from './sessionReminderPreferences.js'
 import { parseZonedLocalDateTime } from './zonedDateTime.js'
 
@@ -44,8 +44,13 @@ export const parseSessionReminderInstant = parseZonedLocalDateTime
 
 const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminderTarget) => {
   if (target === 'on_call') return item.availableOnCall === true
-  const status = getReservationStatusKey(item)
-  return status === 'unpaid' || status === 'booked'
+
+  // Fallen-game reminders must target real customer reservations only. 4escape can expose
+  // technical booking-shaped events (for example FERMETURE) with isBooked=true but no
+  // meaningful payment state; those must never be treated as a reserved game.
+  if (!item.isBooked || isAnonymousReservation(item)) return false
+
+  return item.paymentStatus === 'paid' || item.paymentStatus === 'unpaid'
 }
 
 // Return the next matching session once its configured lead time has elapsed and before it starts.

@@ -133,9 +133,18 @@ describe('session reminder scheduling', () => {
   it('selects only the next reserved or payment-incomplete game', () => {
     const items = [
       createItem('open', '2026-08-08 07:00:00', { availableOnCall: false }),
-      createBookedItem('anonymous', '2026-08-08 07:30:00', 'paid', { customerName: 'ANONYMOUS' }),
+      createBookedItem('anonymous', '2026-08-08 07:15:00', 'paid', { customerName: 'ANONYMOUS' }),
+      createBookedItem('technical-closure', '2026-08-08 07:30:00', 'unknown', {
+        customerName: 'FERMETURE',
+        playerCount: null,
+        amountPaid: null,
+        amountTotal: null,
+        remainingDue: null,
+        bookingReference: null
+      }),
+      createBookedItem('unknown-payment', '2026-08-08 07:45:00', 'unknown'),
       createBookedItem('unpaid', '2026-08-08 08:00:00', 'unpaid'),
-      createBookedItem('booked', '2026-08-08 09:00:00')
+      createBookedItem('booked', '2026-08-08 09:00:00', 'paid')
     ]
 
     expect(getDueSessionReminderCandidates(
@@ -145,6 +154,14 @@ describe('session reminder scheduling', () => {
       'Europe/Paris',
       'booked'
     ).map(candidate => candidate.item.cacheKey)).toEqual(['unpaid'])
+
+    expect(getDueSessionReminderCandidates(
+      items,
+      new Date('2026-08-08T06:00:00.000Z'),
+      60,
+      'Europe/Paris',
+      'booked'
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['booked'])
   })
 
   it('converts wall clocks to real instants and uses elapsed time across Europe/Paris DST changes', () => {
