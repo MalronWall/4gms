@@ -19,7 +19,9 @@ describe('escape affiliations and alerts UI', () => {
 
     expect(app).toContain('topbar-alert-button')
     expect(app).toContain('alertRoomId')
-    expect(app).toContain('-- Choisir --')
+    expect(app).toContain(':model-value="alertRoomId"')
+    expect(app).toContain(':options="alertRooms.map(room => ({ value: room.externalId, label: room.name }))"')
+    expect(app).toContain('placeholder="Choisir une salle"')
     expect(app).toContain('/api/alerts/context')
     expect(app).toContain('Joueurs compliqués')
     expect(app).toContain('Abandon partiel')

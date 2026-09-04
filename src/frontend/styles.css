@@ -7562,3 +7562,337 @@ h3 {
     font-size: 0.92em;
   }
 }
+
+/* Keep the administrator external-API workbench readable from mobile through desktop. */
+.admin-api-key-panel,
+.admin-api-routes-panel,
+.admin-api-route-body {
+  display: grid;
+  gap: 14px;
+}
+
+.admin-api-key-heading {
+  align-items: center;
+}
+
+.admin-api-key-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.admin-api-key-control input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  outline: none;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.admin-api-route-list {
+  display: grid;
+  gap: 10px;
+}
+
+.admin-api-route-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-raised);
+}
+
+.admin-api-route-summary {
+  min-height: 60px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 13px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.admin-api-route-summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-api-route-summary > svg {
+  transition: transform 180ms ease;
+}
+
+.admin-api-route-card[open] > .admin-api-route-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-api-route-card[open] > .admin-api-route-summary > svg {
+  transform: rotate(180deg);
+}
+
+.admin-api-method {
+  min-width: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--success) 42%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--success-bg) 75%, var(--surface));
+  color: var(--success);
+  font-size: 0.72rem;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+}
+
+.admin-api-route-title {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.admin-api-route-title code,
+.admin-api-auth-hint code {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.admin-api-route-body {
+  padding: 14px;
+}
+
+.admin-api-auth-hint {
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.admin-api-parameter-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-api-request-preview,
+.admin-api-response {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.admin-api-request-heading,
+.admin-api-response-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-api-response-heading span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.admin-api-request-preview pre,
+.admin-api-response pre {
+  max-height: 460px;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--background);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 760px) {
+  .admin-api-parameter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+@media (max-width: 520px) {
+  .admin-api-key-control {
+    grid-template-columns: minmax(0, 1fr) repeat(3, 42px);
+  }
+
+  .admin-api-request-heading,
+  .admin-api-response-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .admin-api-request-heading .button-row {
+    width: 100%;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .admin-api-request-heading .button {
+    width: 100%;
+  }
+}
+
+/* Reuse the Planning identity interaction for human-readable API parameter selectors. */
+.admin-api-compact-selector,
+.admin-api-compact-selector.open,
+.admin-api-compact-editor,
+.admin-api-compact-trigger {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.admin-api-compact-trigger > span {
+  min-width: max-content;
+  padding: 0 6px;
+}
+
+.admin-api-compact-options {
+  width: 100%;
+}
+
+.admin-api-compact-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 5px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-api-compact-footer > small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.admin-api-example {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-raised);
+}
+
+.admin-api-example > summary {
+  padding: 10px 12px;
+  list-style-position: inside;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.admin-api-example[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-api-example > pre {
+  max-height: 520px;
+  border: 0;
+  border-radius: 0;
+}
+
+/* Standardize every list field on the searchable compact Planning selector. */
+.compact-search-selector,
+.compact-search-selector.open,
+.compact-search-editor,
+.compact-search-trigger {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.compact-search-selector.open {
+  z-index: 45;
+}
+
+.compact-search-trigger > span {
+  min-width: max-content;
+  padding: 0 6px;
+}
+
+.compact-search-selector.disabled {
+  opacity: 0.6;
+}
+
+.compact-search-options {
+  width: 100%;
+}
+
+.compact-search-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 5px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.compact-search-footer > small {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+}
+
+.compact-search-bulk-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 2px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.compact-search-bulk-actions .button {
+  min-width: 0;
+  padding-inline: 7px;
+  font-size: 0.7rem;
+}
+
+.admin-accounts-panel + .admin-accounts-panel {
+  margin-top: 14px;
+}
+
+.admin-accounts-panel > .admin-accordion-summary h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-other-sync-unit.compact-search-selector,
+.admin-other-sync-weekday.compact-search-selector {
+  flex: 0 1 180px;
+  width: min(180px, 100%);
+}
+
+.admin-other-sync-unit .compact-search-trigger,
+.admin-other-sync-weekday .compact-search-trigger {
+  min-height: 36px;
+}
+
+.availability-time-picker-popover .compact-search-selector {
+  min-width: 0;
+}
+
+.availability-time-picker-popover .compact-search-trigger {
+  min-height: 38px;
+  padding-inline: 5px;
+}
+
+.availability-time-picker-popover .compact-search-trigger > small {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .compact-search-bulk-actions {
+    grid-template-columns: 1fr;
+  }
+}

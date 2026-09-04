@@ -152,8 +152,8 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Administrer les accès sans exposer les secrets aux autres utilisateurs.',
         items: [
           { title: 'Établissements 4escape', description: 'Ajouter, tester, modifier et synchroniser plusieurs plateformes et leurs locaux.' },
-          { title: 'Comptes et rôles', description: 'Gérer affiliations, identités GM, droits administrateur et appareils Push.' },
-          { title: 'Notification personnalisée', description: 'Envoyer un titre et un contenu à un compte choisi sur tous ses appareils.' },
+          { title: 'Comptes et rôles', description: 'Gérer affiliations, identités GM, droits administrateur et appareils Push dans des sections repliables exclusives.' },
+          { title: 'Notification personnalisée', description: 'Envoyer un titre et un contenu à plusieurs comptes, avec sélection multiple et actions Tout sélectionner / Tout désélectionner.' },
           { title: 'Aperçu utilisateur', description: 'Contrôler l’expérience d’un compte existant ou d’un nouveau compte sans perdre la session administrateur.' }
         ]
       },
@@ -165,6 +165,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
           { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités.' },
           { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic.' },
           { title: 'Historique des notifications', description: 'Filtrer et paginer les notifications envoyées et reçues, avec une limite par utilisateur configurable.' },
+          { title: 'API externe', description: 'Gérer une clé API chiffrée, préremplir escape et GM depuis la Vue Planning, tester les Stats multi-mois et exploiter by_date / by_room avec durées et tarifs uniques par salle.' },
           { title: 'Retours et logs', description: 'Filtrer, trier et paginer les retours, puis consulter ou exporter les journaux techniques.' }
         ]
       }

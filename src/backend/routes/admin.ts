@@ -60,6 +60,7 @@ interface AdminImpersonationInput {
 
 interface AdminCustomNotificationInput {
   userId?: unknown
+  userIds?: unknown
   title?: unknown
   body?: unknown
 }
@@ -368,35 +369,53 @@ export const registerAdminRoutes = (
     if (!admin) return
 
     const body = request.body as AdminCustomNotificationInput
-    const userId = typeof body.userId === 'number'
-      ? body.userId
-      : Number.parseInt(String(body.userId ?? ''), 10)
+    const rawUserIds = Array.isArray(body.userIds) ? body.userIds : body.userId !== undefined ? [body.userId] : []
+    const userIds = [...new Set(rawUserIds
+      .map(value => typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10))
+      .filter(userId => Number.isInteger(userId) && userId > 0))]
     const title = typeof body.title === 'string' ? body.title.trim() : ''
     const content = typeof body.body === 'string' ? body.body.trim() : ''
 
-    if (!Number.isInteger(userId) || userId <= 0) {
-      return reply.code(400).send({ message: 'Choisis un utilisateur' })
+    if (userIds.length === 0) {
+      return reply.code(400).send({ message: 'Choisis au moins un utilisateur' })
     }
-    if (!title || title.length > 120) {
+    if (title.length === 0 || title.length > 120) {
       return reply.code(400).send({ message: 'Le titre doit contenir entre 1 et 120 caractères' })
     }
-    if (!content || content.length > 1000) {
+    if (content.length === 0 || content.length > 1000) {
       return reply.code(400).send({ message: 'Le contenu doit contenir entre 1 et 1000 caractères' })
     }
 
-    const recipient = listAdminUsers(database).find(candidate => candidate.id === userId)
-    if (!recipient) return reply.code(404).send({ message: 'Compte introuvable' })
+    const usersById = new Map(listAdminUsers(database).map(candidate => [candidate.id, candidate]))
+    const recipients = userIds.map(userId => usersById.get(userId)).filter((candidate): candidate is NonNullable<typeof candidate> => Boolean(candidate))
+    if (recipients.length !== userIds.length) return reply.code(404).send({ message: 'Un ou plusieurs comptes sont introuvables' })
 
-    const delivery = await notificationService.sendToUserDetailed(userId, {
-      title,
-      body: content,
-      url: '/planning',
-      tag: `admin-custom-${admin.id}-${Date.now()}`,
-      clickHandler: { behavior: 'navigate', url: '/planning' }
-    }, {
-      senderUserId: admin.id,
-      historyBatchId: `admin-custom-${admin.id}-${userId}-${Date.now()}`
-    })
+    const historyBatchId = `admin-custom-${admin.id}-${Date.now()}`
+    const deliveries = []
+    for (const recipient of recipients) {
+      const delivery = await notificationService.sendToUserDetailed(recipient.id, {
+        title,
+        body: content,
+        url: '/planning',
+        tag: `${historyBatchId}-${recipient.id}`,
+        clickHandler: { behavior: 'navigate', url: '/planning' }
+      }, {
+        senderUserId: admin.id,
+        historyBatchId
+      })
+      const outcome = delivery.acceptedDevices === 0
+        ? 'failed'
+        : delivery.failedDevices > 0
+          ? 'partial'
+          : 'accepted'
+      deliveries.push({ recipient, delivery, outcome })
+    }
+
+    const delivery = deliveries.reduce((totals, current) => ({
+      registeredDevices: totals.registeredDevices + current.delivery.registeredDevices,
+      acceptedDevices: totals.acceptedDevices + current.delivery.acceptedDevices,
+      failedDevices: totals.failedDevices + current.delivery.failedDevices
+    }), { registeredDevices: 0, acceptedDevices: 0, failedDevices: 0 })
     const outcome = delivery.acceptedDevices === 0
       ? 'failed'
       : delivery.failedDevices > 0
@@ -405,7 +424,8 @@ export const registerAdminRoutes = (
 
     logService.write(outcome === 'accepted' ? 'ok' : 'warning', 'push', 'Notification personnalisée administrateur envoyée', {
       adminUserId: admin.id,
-      recipientUserId: userId,
+      recipientUserIds: recipients.map(recipient => recipient.id).join(','),
+      recipientCount: recipients.length,
       registeredDevices: delivery.registeredDevices,
       acceptedDevices: delivery.acceptedDevices,
       failedDevices: delivery.failedDevices
@@ -414,7 +434,11 @@ export const registerAdminRoutes = (
     return {
       success: delivery.acceptedDevices > 0,
       outcome,
-      recipient: { id: recipient.id, email: recipient.email },
+      recipients: deliveries.map(current => ({
+        id: current.recipient.id,
+        email: current.recipient.email,
+        outcome: current.outcome
+      })),
       delivery
     }
   })

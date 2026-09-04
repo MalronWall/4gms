@@ -4,6 +4,7 @@ import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck,
 import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from './api'
 import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
 import AppAlert from './components/AppAlert.vue'
+import CompactSearchSelector from './components/CompactSearchSelector.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
 import {
   APP_ROUTE_CHANGED_EVENT,
@@ -720,19 +721,27 @@ onUnmounted(() => {
 
       <label v-if="alertLocations.length > 1" class="field">
         <span>Escape</span>
-        <select v-model.number="alertLocationId">
-          <option v-for="location in alertLocations" :key="location.id" :value="location.id">{{ location.label }}</option>
-        </select>
+        <CompactSearchSelector
+          :model-value="alertLocationId ? String(alertLocationId) : ''"
+          :options="alertLocations.map(location => ({ value: String(location.id), label: location.label }))"
+          badge="Escape"
+          placeholder="Choisir un escape"
+          @update:model-value="alertLocationId = Number(Array.isArray($event) ? $event[0] : $event) || null"
+        />
       </label>
       <p v-else-if="alertLocations.length === 1" class="alert-selected-location"><strong>{{ alertLocations[0]?.label }}</strong></p>
       <AppAlert v-else type="warning">Aucun escape disponible.</AppAlert>
 
       <label v-if="alertLocationId" class="field">
         <span>Salle</span>
-        <select v-model="alertRoomId" :disabled="loadingAlertContext">
-          <option value="">-- Choisir --</option>
-          <option v-for="room in alertRooms" :key="room.externalId" :value="room.externalId">{{ room.name }}</option>
-        </select>
+        <CompactSearchSelector
+          :model-value="alertRoomId"
+          :options="alertRooms.map(room => ({ value: room.externalId, label: room.name }))"
+          badge="Salle"
+          placeholder="Choisir une salle"
+          :disabled="loadingAlertContext"
+          @update:model-value="alertRoomId = Array.isArray($event) ? $event[0] || '' : $event"
+        />
         <small v-if="loadingAlertContext">Chargement des salles…</small>
         <small v-else>La salle est sélectionnée automatiquement si tu es dans une game assignée, de 10 min avant son début à 10 min après sa fin.</small>
       </label>

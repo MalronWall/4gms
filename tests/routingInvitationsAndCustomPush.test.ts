@@ -116,7 +116,7 @@ describe('canonical application routes and invitations', () => {
 })
 
 describe('administrator custom Push notifications', () => {
-  it('validates the target and sends the custom content to all devices through one audited service call', async () => {
+  it('validates several targets and sends one administrator notification to every selected account', async () => {
     const dataDir = mkdtempSync(path.join(tmpdir(), '4gms-custom-push-'))
     directories.push(dataDir)
     const config: AppConfig = {
@@ -131,20 +131,28 @@ describe('administrator custom Push notifications', () => {
     const database = createDatabase(dataDir)
     const adminId = createUser(database, 'custom-push-admin@example.com', 'hash', true)
     const userId = createUser(database, 'custom-push-user@example.com', 'hash', false)
+    const secondUserId = createUser(database, 'custom-push-second@example.com', 'hash', false)
     const adminToken = 'custom-push-admin-token'
     const userToken = 'custom-push-user-token'
     createSession(database, hashSessionToken(adminToken), adminId, '2099-01-01T00:00:00.000Z')
     createSession(database, hashSessionToken(userToken), userId, '2099-01-01T00:00:00.000Z')
-    const sendToUserDetailed = vi.fn().mockResolvedValue({
-      registeredDevices: 3,
-      acceptedDevices: 2,
-      failedDevices: 1,
-      devices: [
-        { label: 'Pixel', status: 'accepted', statusCode: null, message: null },
-        { label: 'iPad', status: 'accepted', statusCode: null, message: null },
-        { label: 'PC', status: 'failed', statusCode: 500, message: 'Échec fournisseur' }
-      ]
-    })
+    const sendToUserDetailed = vi.fn()
+      .mockResolvedValueOnce({
+        registeredDevices: 3,
+        acceptedDevices: 2,
+        failedDevices: 1,
+        devices: [
+          { label: 'Pixel', status: 'accepted', statusCode: null, message: null },
+          { label: 'iPad', status: 'accepted', statusCode: null, message: null },
+          { label: 'PC', status: 'failed', statusCode: 500, message: 'Échec fournisseur' }
+        ]
+      })
+      .mockResolvedValueOnce({
+        registeredDevices: 1,
+        acceptedDevices: 1,
+        failedDevices: 0,
+        devices: [{ label: 'Android', status: 'accepted', statusCode: null, message: null }]
+      })
     const notificationService = {
       sendToUserDetailed,
       getPublicKey: () => 'test-public-key',
@@ -162,7 +170,7 @@ describe('administrator custom Push notifications', () => {
         method: 'POST',
         url: '/api/admin/notifications/custom',
         headers: { cookie: `${SESSION_COOKIE_NAME}=${userToken}` },
-        payload: { userId, title: 'Maintenance', body: 'Fermeture à 22 h' }
+        payload: { userIds: [userId], title: 'Maintenance', body: 'Fermeture à 22 h' }
       })
       expect(forbidden.statusCode).toBe(403)
 
@@ -170,7 +178,7 @@ describe('administrator custom Push notifications', () => {
         method: 'POST',
         url: '/api/admin/notifications/custom',
         headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
-        payload: { userId, title: '', body: 'Contenu' }
+        payload: { userIds: [], title: '', body: 'Contenu' }
       })
       expect(invalid.statusCode).toBe(400)
       expect(sendToUserDetailed).not.toHaveBeenCalled()
@@ -179,17 +187,21 @@ describe('administrator custom Push notifications', () => {
         method: 'POST',
         url: '/api/admin/notifications/custom',
         headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
-        payload: { userId, title: 'Maintenance', body: 'Fermeture à 22 h' }
+        payload: { userIds: [userId, secondUserId], title: 'Maintenance', body: 'Fermeture à 22 h' }
       })
       expect(response.statusCode).toBe(200)
       expect(response.json()).toMatchObject({
         success: true,
         outcome: 'partial',
-        recipient: { id: userId, email: 'custom-push-user@example.com' },
-        delivery: { registeredDevices: 3, acceptedDevices: 2, failedDevices: 1 }
+        recipients: [
+          { id: userId, email: 'custom-push-user@example.com', outcome: 'partial' },
+          { id: secondUserId, email: 'custom-push-second@example.com', outcome: 'accepted' }
+        ],
+        delivery: { registeredDevices: 4, acceptedDevices: 3, failedDevices: 1 }
       })
-      expect(sendToUserDetailed).toHaveBeenCalledTimes(1)
-      expect(sendToUserDetailed).toHaveBeenCalledWith(
+      expect(sendToUserDetailed).toHaveBeenCalledTimes(2)
+      expect(sendToUserDetailed).toHaveBeenNthCalledWith(
+        1,
         userId,
         expect.objectContaining({
           title: 'Maintenance',
@@ -197,6 +209,12 @@ describe('administrator custom Push notifications', () => {
           url: '/planning',
           clickHandler: { behavior: 'navigate', url: '/planning' }
         }),
+        expect.objectContaining({ senderUserId: adminId })
+      )
+      expect(sendToUserDetailed).toHaveBeenNthCalledWith(
+        2,
+        secondUserId,
+        expect.any(Object),
         expect.objectContaining({ senderUserId: adminId })
       )
     } finally {

@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { BellRing, ChevronDown, Copy, Eye, Info, RefreshCw, RotateCcw, Send, Share2, X } from 'lucide-vue-next'
+import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Send, Share2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { buildInvitationUrl } from '../invitation'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
+import { readLastPlanningLocationId } from '../planningStorage'
 import type {
+  AdminExternalApiResponse,
   AdminLocation,
   AdminOtherSyncSetting,
   AdminOtherSyncUnit,
@@ -74,6 +77,43 @@ interface UserDraft {
   profiles: Record<string, string>
 }
 
+interface ExternalStatsApiResult {
+  location: { id: number; label: string }
+  gm: { externalId: string; name: string; aliasExternalIds: string[] }
+  months: string[]
+  totalGames: number
+  rooms: Array<{ roomId: string | null; roomName: string; games: number; uniqueRate: number }>
+  by_date: Record<string, {
+    month: string
+    historyReady: boolean
+    lastSyncAt: string | null
+    totalGames: number
+    rooms: Array<{ roomId: string | null; roomName: string; games: number; uniqueRate: number }>
+    timestamps: string[]
+  }>
+  by_room: Record<string, {
+    roomId: string | null
+    roomName: string
+    totalGames: number
+    uniqueRate: number
+    timestamps: string[]
+    sessions: Array<{ start: string; end: string | null; durationMinutes: number | null }>
+  }>
+  items: Array<{
+    id: string
+    cacheKey: string
+    start: string
+    end: string | null
+    durationMinutes: number | null
+    sourceDate: string
+    roomId: string | null
+    roomName: string
+    uniqueRate: number
+    bookingId: string | null
+    iconUrls: string[]
+  }>
+}
+
 const FOUR_ESCAPE_SUFFIX = '.4escape.io'
 const NOTIFICATION_TEST_RESULT_STORAGE_KEY = '4gms-admin-notification-test-result'
 const NOTIFICATION_RECIPIENTS_STORAGE_KEY = '4gms-admin-notification-recipients'
@@ -105,6 +145,17 @@ const accountNotificationFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 const accountPage = ref(1)
 const accountPageSize = ref(10)
 const userDrafts = reactive<Record<string, UserDraft>>({})
+const externalApi = ref<AdminExternalApiResponse | null>(null)
+const loadingExternalApi = ref(false)
+const apiKeyVisible = ref(false)
+const rerollingApiKey = ref(false)
+const apiStatsLocationId = ref<number | null>(null)
+const apiStatsGmId = ref('')
+const apiStatsMonths = ref<string[]>([])
+const executingExternalApi = ref(false)
+const externalApiResult = ref<ExternalStatsApiResult | null>(null)
+const externalApiError = ref('')
+const copiedExternalApiRequest = ref(false)
 const logEntries = ref<AppLogEntry[]>([])
 const loadingLogs = ref(false)
 const savingLogSettings = ref(false)
@@ -135,7 +186,7 @@ const savingNotificationTemplates = ref(false)
 const testingNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTestRecipientId = ref<number | null>(null)
 const notificationTestResult = ref<NotificationTestResult | null>(null)
-const customNotificationUserId = ref<number | null>(null)
+const customNotificationUserIds = ref<string[]>([])
 const customNotificationTitle = ref('')
 const customNotificationBody = ref('')
 const sendingCustomNotification = ref(false)
@@ -179,6 +230,7 @@ const notificationHistoryTotalPages = ref(1)
 const notificationHistoryRecipientsEntry = ref<AdminNotificationHistoryEntry | null>(null)
 let notificationHistorySearchTimer: number | null = null
 const openAdminLocationPanel = ref<string | null>(null)
+const openAccountsPanel = ref<string | null>(null)
 const openPersonalizationPanel = ref<'synchronization' | 'notifications' | null>(null)
 const openOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const openNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
@@ -218,6 +270,93 @@ const notificationTemplateMeta = [
   }
 ]
 const notificationTestRecipients = computed(() => users.value.filter(candidate => candidate.isCurrent || candidate.profiles.length > 0))
+const customNotificationRecipientOptions = computed(() => users.value.map(candidate => ({
+  value: String(candidate.id),
+  label: `${candidate.email} · ${candidate.pushDevices.length} appareil${candidate.pushDevices.length > 1 ? 's' : ''}`
+})))
+const selectedApiLocation = computed(() => externalApi.value?.locations.find(location => location.id === apiStatsLocationId.value) ?? null)
+const selectedApiGm = computed(() => selectedApiLocation.value?.gms.find(gm => gm.externalId === apiStatsGmId.value) ?? null)
+const formatExternalApiMonth = (month: string) => {
+  const match = month.match(/^(\d{4})-(\d{2})$/)
+  if (!match) return month
+  return new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${match[1]}-${match[2]}-01T00:00:00.000Z`))
+}
+const apiLocationOptions = computed(() => (externalApi.value?.locations ?? []).map(location => ({
+  value: String(location.id),
+  label: location.label
+})))
+const apiGmOptions = computed(() => (selectedApiLocation.value?.gms ?? []).map(gm => ({
+  value: gm.externalId,
+  label: gm.name
+})))
+const apiMonthOptions = computed(() => (selectedApiLocation.value?.months ?? []).map(month => ({
+  value: month,
+  label: formatExternalApiMonth(month)
+})))
+const externalStatsExample = {
+  location: { id: 1, label: 'The Hostel' },
+  gm: { externalId: '666c47cd43dddd4276756c61', name: 'Thibaut Tourte', aliasExternalIds: ['666c47cd43dddd4276756c61'] },
+  months: ['2026-08', '2026-09'],
+  totalGames: 3,
+  rooms: [
+    { roomId: 'room-hostel', roomName: 'The Hostel', games: 2, uniqueRate: 25 },
+    { roomId: 'room-labo', roomName: 'Le Laboratoire', games: 1, uniqueRate: 30 }
+  ],
+  by_date: {
+    '08-2026': {
+      month: '2026-08', historyReady: true, lastSyncAt: '2026-09-01T06:00:00.000Z', totalGames: 1,
+      rooms: [{ roomId: 'room-hostel', roomName: 'The Hostel', games: 1, uniqueRate: 25 }],
+      timestamps: ['2026-08-31 18:00:00']
+    },
+    '09-2026': {
+      month: '2026-09', historyReady: true, lastSyncAt: '2026-09-04T18:30:00.000Z', totalGames: 2,
+      rooms: [
+        { roomId: 'room-hostel', roomName: 'The Hostel', games: 1, uniqueRate: 25 },
+        { roomId: 'room-labo', roomName: 'Le Laboratoire', games: 1, uniqueRate: 30 }
+      ],
+      timestamps: ['2026-09-02 14:00:00', '2026-09-03 16:30:00']
+    }
+  },
+  by_room: {
+    'room-hostel': {
+      roomId: 'room-hostel', roomName: 'The Hostel', totalGames: 2, uniqueRate: 25,
+      timestamps: ['2026-08-31 18:00:00', '2026-09-02 14:00:00'],
+      sessions: [
+        { start: '2026-08-31 18:00:00', end: '2026-08-31 19:10:00', durationMinutes: 70 },
+        { start: '2026-09-02 14:00:00', end: '2026-09-02 15:10:00', durationMinutes: 70 }
+      ]
+    },
+    'room-labo': {
+      roomId: 'room-labo', roomName: 'Le Laboratoire', totalGames: 1, uniqueRate: 30,
+      timestamps: ['2026-09-03 16:30:00'],
+      sessions: [{ start: '2026-09-03 16:30:00', end: '2026-09-03 17:30:00', durationMinutes: 60 }]
+    }
+  },
+  items: [
+    { id: 'game-1', cacheKey: 'booking:game-1', start: '2026-08-31 18:00:00', end: '2026-08-31 19:10:00', durationMinutes: 70, sourceDate: '2026-08-31', roomId: 'room-hostel', roomName: 'The Hostel', uniqueRate: 25, bookingId: 'booking-1', iconUrls: [] },
+    { id: 'game-2', cacheKey: 'booking:game-2', start: '2026-09-02 14:00:00', end: '2026-09-02 15:10:00', durationMinutes: 70, sourceDate: '2026-09-02', roomId: 'room-hostel', roomName: 'The Hostel', uniqueRate: 25, bookingId: 'booking-2', iconUrls: [] },
+    { id: 'game-3', cacheKey: 'booking:game-3', start: '2026-09-03 16:30:00', end: '2026-09-03 17:30:00', durationMinutes: 60, sourceDate: '2026-09-03', roomId: 'room-labo', roomName: 'Le Laboratoire', uniqueRate: 30, bookingId: 'booking-3', iconUrls: [] }
+  ]
+}
+const apiStatsRequestPath = computed(() => {
+  if (!apiStatsLocationId.value || !apiStatsGmId.value || apiStatsMonths.value.length === 0) return ''
+
+  const query = new URLSearchParams({
+    locationId: String(apiStatsLocationId.value),
+    gmId: apiStatsGmId.value,
+    months: apiStatsMonths.value.join(',')
+  })
+  return `/api/external/v1/stats?${query.toString()}`
+})
+const apiStatsRequestPreview = computed(() => apiStatsRequestPath.value
+  ? `GET ${apiStatsRequestPath.value}\nAuthorization: Bearer ${apiKeyVisible.value ? externalApi.value?.apiKey || '' : '••••••••••••••••'}`
+  : 'Sélectionne un établissement, un Game Master et au moins un mois.')
+const apiStatsCurl = computed(() => {
+  if (!apiStatsRequestPath.value || !externalApi.value?.apiKey) return ''
+  const origin = typeof window === 'undefined' ? 'https://4gms.local' : window.location.origin
+  return `curl --request GET --header "Authorization: Bearer ${externalApi.value.apiKey}" "${origin}${apiStatsRequestPath.value}"`
+})
 const logLevels: AppLogLevel[] = ['info', 'ok', 'warning', 'error']
 const logFilters = reactive<Record<AppLogLevel, boolean>>({
   info: true,
@@ -664,10 +803,9 @@ const updateUserAffiliationDraft = (userId: number, locationId: number, event: E
   getUserDraft(userId).affiliations[String(locationId)] = input.checked
 }
 
-// Update one Game Master profile draft from a native select event.
-const updateUserProfileDraft = (userId: number, locationId: number, event: Event) => {
-  const select = event.target as HTMLSelectElement
-  getUserDraft(userId).profiles[String(locationId)] = select.value
+// Update one Game Master profile draft from the shared compact list selector.
+const updateUserProfileDraft = (userId: number, locationId: number, value: string | string[]) => {
+  getUserDraft(userId).profiles[String(locationId)] = Array.isArray(value) ? value[0] || '' : value
 }
 
 // Load all registered accounts and the Game Master choices available for their profiles.
@@ -690,9 +828,8 @@ const loadUsers = async () => {
         ?? null
     }
 
-    if (!response.users.some(candidate => candidate.id === customNotificationUserId.value)) {
-      customNotificationUserId.value = null
-    }
+    const validUserIds = new Set(response.users.map(candidate => String(candidate.id)))
+    customNotificationUserIds.value = customNotificationUserIds.value.filter(userId => validUserIds.has(userId))
 
     accountPage.value = 1
     rebuildUserDrafts()
@@ -703,9 +840,9 @@ const loadUsers = async () => {
   }
 }
 
-// Send one administrator-written Push notification to every registered device of the selected account.
+// Send one administrator-written Push notification to every selected account in one backend request.
 const sendCustomNotification = async () => {
-  if (!customNotificationUserId.value || sendingCustomNotification.value) return
+  if (customNotificationUserIds.value.length === 0 || sendingCustomNotification.value) return
 
   sendingCustomNotification.value = true
   customNotificationNotice.value = null
@@ -714,35 +851,34 @@ const sendCustomNotification = async () => {
     const response = await apiRequest<{
       success: boolean
       outcome: 'accepted' | 'partial' | 'failed'
-      recipient: { id: number; email: string }
+      recipients: Array<{ id: number; email: string; outcome: 'accepted' | 'partial' | 'failed' }>
       delivery: { registeredDevices: number; acceptedDevices: number; failedDevices: number }
     }>('/api/admin/notifications/custom', {
       method: 'POST',
       body: JSON.stringify({
-        userId: customNotificationUserId.value,
+        userIds: customNotificationUserIds.value.map(userId => Number.parseInt(userId, 10)),
         title: customNotificationTitle.value,
         body: customNotificationBody.value
       })
     })
 
+    const recipientCount = response.recipients.length
     if (response.outcome === 'accepted') {
       customNotificationNotice.value = {
         type: 'success',
-        message: `Notification envoyée à ${response.recipient.email} sur ${response.delivery.acceptedDevices} appareil${response.delivery.acceptedDevices > 1 ? 's' : ''}.`
+        message: `Notification envoyée à ${recipientCount} utilisateur${recipientCount > 1 ? 's' : ''} sur ${response.delivery.acceptedDevices} appareil${response.delivery.acceptedDevices > 1 ? 's' : ''}.`
       }
       customNotificationTitle.value = ''
       customNotificationBody.value = ''
     } else if (response.outcome === 'partial') {
       customNotificationNotice.value = {
         type: 'warning',
-        message: `Notification envoyée sur ${response.delivery.acceptedDevices}/${response.delivery.registeredDevices} appareils de ${response.recipient.email}.`
+        message: `Envoi partiel : ${response.delivery.acceptedDevices}/${response.delivery.registeredDevices} appareils ont accepté la notification pour ${recipientCount} utilisateur${recipientCount > 1 ? 's' : ''}.`
       }
     } else {
       customNotificationNotice.value = {
         type: 'error',
-        message: response.delivery.registeredDevices === 0
-          ? `${response.recipient.email} n’a aucun appareil Push actif.`
-          : `La notification n’a pu être remise à aucun appareil de ${response.recipient.email}.`
+        message: `La notification n’a pu être remise à aucun appareil des ${recipientCount} utilisateur${recipientCount > 1 ? 's' : ''} sélectionné${recipientCount > 1 ? 's' : ''}.`
       }
     }
   } catch (caughtError) {
@@ -1027,6 +1163,13 @@ const toggleAdminLocationPanel = (panel: string, event: Event) => {
   const details = event.currentTarget as HTMLDetailsElement
   if (details.open) openAdminLocationPanel.value = panel
   else if (openAdminLocationPanel.value === panel) openAdminLocationPanel.value = null
+}
+
+// Keep every Accounts section mutually exclusive; future account panels should reuse this helper.
+const toggleAccountsPanel = (panel: string, event: Event) => {
+  const details = event.currentTarget as HTMLDetailsElement
+  if (details.open) openAccountsPanel.value = panel
+  else if (openAccountsPanel.value === panel) openAccountsPanel.value = null
 }
 
 // Keep the two personalization sections mutually exclusive.
@@ -1446,12 +1589,166 @@ const forceOtherSync = async (setting: AdminOtherSyncSetting) => {
   }
 }
 
+// Keep the API workbench aligned with the escape and GM already selected in Planning whenever possible.
+const normalizeExternalApiSelection = () => {
+  const availableLocations = externalApi.value?.locations ?? []
+  let rememberedLocationId: number | null = null
+  try {
+    rememberedLocationId = readLastPlanningLocationId(window.localStorage)
+  } catch {
+    rememberedLocationId = null
+  }
+
+  const location = availableLocations.find(candidate => candidate.id === apiStatsLocationId.value)
+    ?? availableLocations.find(candidate => candidate.id === rememberedLocationId)
+    ?? availableLocations[0]
+    ?? null
+  apiStatsLocationId.value = location?.id ?? null
+
+  if (!location) {
+    apiStatsGmId.value = ''
+    apiStatsMonths.value = []
+    return
+  }
+
+  if (!location.gms.some(gm => gm.externalId === apiStatsGmId.value)) {
+    const planningGmId = location.selectedGmId && location.gms.some(gm => gm.externalId === location.selectedGmId)
+      ? location.selectedGmId
+      : ''
+    apiStatsGmId.value = planningGmId || location.gms[0]?.externalId || ''
+  }
+
+  const validMonths = apiStatsMonths.value.filter(month => location.months.includes(month))
+  apiStatsMonths.value = validMonths.length > 0 ? validMonths : location.months.slice(0, 1)
+}
+
+// Load the administrator API key, documented routes and human-readable parameter catalogs.
+const loadExternalApi = async () => {
+  loadingExternalApi.value = true
+  externalApiError.value = ''
+
+  try {
+    externalApi.value = await apiRequest<AdminExternalApiResponse>('/api/admin/external-api')
+    normalizeExternalApiSelection()
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de charger la configuration API')
+  } finally {
+    loadingExternalApi.value = false
+  }
+}
+
+// Reset dependent Stats selectors whenever another escape is chosen.
+const setExternalApiLocation = (value: string | string[]) => {
+  const locationId = Number.parseInt(Array.isArray(value) ? value[0] || '' : value, 10)
+  apiStatsLocationId.value = Number.isInteger(locationId) && locationId > 0 ? locationId : null
+  const location = selectedApiLocation.value
+  apiStatsGmId.value = location?.selectedGmId && location.gms.some(gm => gm.externalId === location.selectedGmId)
+    ? location.selectedGmId
+    : location?.gms[0]?.externalId ?? ''
+  apiStatsMonths.value = location?.months.slice(0, 1) ?? []
+  externalApiResult.value = null
+  externalApiError.value = ''
+}
+
+const setExternalApiGm = (value: string | string[]) => {
+  apiStatsGmId.value = Array.isArray(value) ? value[0] || '' : value
+  clearExternalApiResult()
+}
+
+const setExternalApiMonths = (value: string | string[]) => {
+  apiStatsMonths.value = Array.isArray(value) ? value : value ? [value] : []
+  clearExternalApiResult()
+}
+
+// Clear one previous response when API parameters change so the JSON cannot be mistaken for the new request.
+const clearExternalApiResult = () => {
+  externalApiResult.value = null
+  externalApiError.value = ''
+}
+
+// Copy the current API key without requiring it to be visually revealed first.
+const copyExternalApiKey = async () => {
+  const apiKey = externalApi.value?.apiKey
+  if (!apiKey) return
+
+  try {
+    await copyText(apiKey)
+    message.value = 'Clé API copiée.'
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de copier la clé API')
+  }
+}
+
+// Replace the only active API key after explicit confirmation because existing integrations stop immediately.
+const rerollExternalApiKey = async () => {
+  if (rerollingApiKey.value || !window.confirm('Régénérer la clé API ? L’ancienne clé cessera immédiatement de fonctionner.')) return
+
+  rerollingApiKey.value = true
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ success: boolean; apiKey: string }>('/api/admin/external-api/key/reroll', { method: 'POST' })
+    if (externalApi.value) externalApi.value.apiKey = response.apiKey
+    apiKeyVisible.value = true
+    externalApiResult.value = null
+    message.value = 'Clé API régénérée. Pense à mettre à jour les intégrations qui utilisent l’ancienne.'
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de régénérer la clé API')
+  } finally {
+    rerollingApiKey.value = false
+  }
+}
+
+// Copy one directly reusable cURL request with the selected IDs and active Bearer key.
+const copyExternalApiRequest = async () => {
+  if (!apiStatsCurl.value) {
+    externalApiError.value = 'Sélectionne un établissement, un Game Master et au moins un mois.'
+    return
+  }
+
+  try {
+    await copyText(apiStatsCurl.value)
+    copiedExternalApiRequest.value = true
+    window.setTimeout(() => { copiedExternalApiRequest.value = false }, 2_000)
+  } catch (caughtError) {
+    externalApiError.value = getApiErrorMessage(caughtError, 'Impossible de copier la requête API')
+  }
+}
+
+// Execute the exact documented external request from the administrator test bench and render its JSON response.
+const executeExternalStatsApi = async () => {
+  if (!apiStatsRequestPath.value || !externalApi.value?.apiKey) {
+    externalApiError.value = 'Sélectionne un établissement, un Game Master et au moins un mois.'
+    return
+  }
+
+  executingExternalApi.value = true
+  externalApiError.value = ''
+  externalApiResult.value = null
+
+  try {
+    externalApiResult.value = await apiRequest<ExternalStatsApiResult>(apiStatsRequestPath.value, {
+      headers: { Authorization: `Bearer ${externalApi.value.apiKey}` }
+    })
+  } catch (caughtError) {
+    externalApiError.value = getApiErrorMessage(caughtError, 'Impossible d’exécuter cette route API')
+  } finally {
+    executingExternalApi.value = false
+  }
+}
+
+// Pretty-print one API response without mutating the returned JSON.
+const formatExternalApiJson = (value: unknown) => JSON.stringify(value, null, 2)
+
 // Lazily load the dataset owned by one administrator route.
 const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'personalization') {
     await Promise.all([loadPersonalizationSettings(), loadUsers()])
+  } else if (tab === 'api') {
+    await loadExternalApi()
   } else if (tab === 'feedback') {
     await loadFeedback()
   } else if (tab === 'history') {
@@ -1760,6 +2057,14 @@ onUnmounted(() => {
         🎨 Personnalisation
       </button>
       <button
+        class="admin-tab"
+        :class="{ 'admin-tab-active': activeAdminTab === 'api' }"
+        type="button"
+        @click="selectAdminTab('api')"
+      >
+        🔌 API
+      </button>
+      <button
         class="admin-tab admin-tab-feedback"
         :class="{ 'admin-tab-active': activeAdminTab === 'feedback' }"
         type="button"
@@ -1994,142 +2299,165 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'accounts'">
-      <article class="panel admin-custom-notification-panel">
-        <div class="panel-heading">
+      <details
+        class="panel admin-accordion-panel admin-custom-notification-panel admin-accounts-panel"
+        :open="openAccountsPanel === 'custom-notification'"
+        @toggle="toggleAccountsPanel('custom-notification', $event)"
+      >
+        <summary class="admin-accordion-summary">
           <div>
             <h2><BellRing :size="22" aria-hidden="true" /> Notification personnalisée</h2>
-            <p class="muted">Envoie un titre et un contenu à tous les appareils Push enregistrés par l’utilisateur choisi.</p>
+            <p class="muted">Envoie un titre et un contenu aux appareils Push des utilisateurs sélectionnés.</p>
           </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
+        <div class="admin-accordion-body">
+          <form class="admin-custom-notification-form" @submit.prevent="sendCustomNotification">
+            <label class="field">
+              <span>Utilisateurs</span>
+              <CompactSearchSelector
+                :model-value="customNotificationUserIds"
+                :options="customNotificationRecipientOptions"
+                badge="Dest."
+                placeholder="Sélectionner des utilisateurs"
+                multiple
+                bulk-actions
+                :disabled="loadingUsers || sendingCustomNotification"
+                @update:model-value="customNotificationUserIds = Array.isArray($event) ? $event : $event ? [$event] : []"
+              />
+            </label>
+            <label class="field">
+              <span>Titre</span>
+              <input v-model="customNotificationTitle" type="text" maxlength="120" required :disabled="sendingCustomNotification">
+            </label>
+            <label class="field admin-custom-notification-body">
+              <span>Contenu</span>
+              <textarea v-model="customNotificationBody" rows="4" maxlength="1000" required :disabled="sendingCustomNotification"></textarea>
+            </label>
+            <AppAlert v-if="customNotificationNotice" :type="customNotificationNotice.type" :message="customNotificationNotice.message" />
+            <button class="button button-primary admin-custom-notification-submit" type="submit" :disabled="sendingCustomNotification || customNotificationUserIds.length === 0 || !customNotificationTitle.trim() || !customNotificationBody.trim()">
+              <Send :size="17" aria-hidden="true" />
+              {{ sendingCustomNotification ? 'Envoi…' : 'Envoyer la notification' }}
+            </button>
+          </form>
         </div>
-        <form class="admin-custom-notification-form" @submit.prevent="sendCustomNotification">
-          <label class="field">
-            <span>Utilisateur</span>
-            <select v-model.number="customNotificationUserId" required :disabled="loadingUsers || sendingCustomNotification">
-              <option :value="null" disabled>-- Choisir --</option>
-              <option v-for="candidate in users" :key="candidate.id" :value="candidate.id">
-                {{ candidate.email }} · {{ candidate.pushDevices.length }} appareil{{ candidate.pushDevices.length > 1 ? 's' : '' }}
-              </option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Titre</span>
-            <input v-model="customNotificationTitle" type="text" maxlength="120" required :disabled="sendingCustomNotification">
-          </label>
-          <label class="field admin-custom-notification-body">
-            <span>Contenu</span>
-            <textarea v-model="customNotificationBody" rows="4" maxlength="1000" required :disabled="sendingCustomNotification"></textarea>
-          </label>
-          <AppAlert v-if="customNotificationNotice" :type="customNotificationNotice.type" :message="customNotificationNotice.message" />
-          <button class="button button-primary admin-custom-notification-submit" type="submit" :disabled="sendingCustomNotification || !customNotificationUserId || !customNotificationTitle.trim() || !customNotificationBody.trim()">
-            <Send :size="17" aria-hidden="true" />
-            {{ sendingCustomNotification ? 'Envoi…' : 'Envoyer la notification' }}
-          </button>
-        </form>
-      </article>
+      </details>
 
-      <article class="panel">
-        <div class="panel-heading">
+      <details
+        class="panel admin-accordion-panel admin-accounts-panel"
+        :open="openAccountsPanel === 'registered-accounts'"
+        @toggle="toggleAccountsPanel('registered-accounts', $event)"
+      >
+        <summary class="admin-accordion-summary">
           <div>
             <h2>👥 Comptes enregistrés</h2>
             <p class="muted">Recherche, filtre et gère les utilisateurs, leurs affiliations, identités 4escape, notifications et appareils.</p>
           </div>
-          <button class="button button-secondary button-small" type="button" :disabled="loadingUsers" @click="loadUsers">
-            Actualiser
-          </button>
-        </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
+        <div class="admin-accordion-body">
+          <div class="button-row admin-accordion-action-row">
+            <button class="button button-secondary button-small" type="button" :disabled="loadingUsers" @click="loadUsers">Actualiser</button>
+          </div>
 
-        <div class="admin-impersonation-toolbar">
-          <label class="field admin-impersonation-field">
-            <span>Voir en tant que</span>
-            <select v-model="impersonationTarget" :disabled="impersonating" @change="startImpersonation">
-              <option value="">-- Choisir --</option>
-              <option value="new">Nouveau</option>
-              <option v-for="candidate in users" :key="candidate.id" :value="String(candidate.id)">
-                {{ candidate.email }}
-              </option>
-            </select>
-            <small>Nouveau reprend tes données et préférences avec les droits d’un utilisateur classique.</small>
-          </label>
-        </div>
+          <div class="admin-impersonation-toolbar">
+            <label class="field admin-impersonation-field">
+              <span>Voir en tant que</span>
+              <CompactSearchSelector
+                :model-value="impersonationTarget"
+                :options="[{ value: 'new', label: 'Nouveau' }, ...users.map(candidate => ({ value: String(candidate.id), label: candidate.email }))]"
+                badge="Compte"
+                placeholder="Choisir un compte"
+                :disabled="impersonating"
+                @update:model-value="impersonationTarget = Array.isArray($event) ? $event[0] || '' : $event"
+                @change="startImpersonation"
+              />
+              <small>Nouveau reprend tes données et préférences avec les droits d’un utilisateur classique.</small>
+            </label>
+          </div>
 
-        <div class="admin-account-filters">
-          <label class="field admin-account-search">
-            <span>Recherche</span>
-            <input v-model="accountSearch" type="search" placeholder="Email, GM, escape, appareil…" @input="accountPage = 1">
-          </label>
-          <label class="field">
-            <span>Rôle</span>
-            <select v-model="accountRoleFilter" @change="accountPage = 1">
-              <option value="all">Tous</option>
-              <option value="admin">Administrateurs</option>
-              <option value="user">Utilisateurs</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Notifications</span>
-            <select v-model="accountNotificationFilter" @change="accountPage = 1">
-              <option value="all">Toutes</option>
-              <option value="enabled">Au moins une activée</option>
-              <option value="disabled">Aucune activée</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Par page</span>
-            <select v-model.number="accountPageSize" @change="accountPage = 1">
-              <option :value="10">10</option>
-              <option :value="25">25</option>
-              <option :value="50">50</option>
-            </select>
-          </label>
-        </div>
+          <div class="admin-account-filters">
+            <label class="field admin-account-search">
+              <span>Recherche</span>
+              <input v-model="accountSearch" type="search" placeholder="Email, GM, escape, appareil…" @input="accountPage = 1">
+            </label>
+            <label class="field">
+              <span>Rôle</span>
+              <CompactSearchSelector
+                :model-value="accountRoleFilter"
+                :options="[{ value: 'all', label: 'Tous' }, { value: 'admin', label: 'Administrateurs' }, { value: 'user', label: 'Utilisateurs' }]"
+                badge="Rôle"
+                placeholder="Tous"
+                @update:model-value="accountRoleFilter = (Array.isArray($event) ? $event[0] : $event) as typeof accountRoleFilter"
+                @change="accountPage = 1"
+              />
+            </label>
+            <label class="field">
+              <span>Notifications</span>
+              <CompactSearchSelector
+                :model-value="accountNotificationFilter"
+                :options="[{ value: 'all', label: 'Toutes' }, { value: 'enabled', label: 'Au moins une activée' }, { value: 'disabled', label: 'Aucune activée' }]"
+                badge="Notif."
+                placeholder="Toutes"
+                @update:model-value="accountNotificationFilter = (Array.isArray($event) ? $event[0] : $event) as typeof accountNotificationFilter"
+                @change="accountPage = 1"
+              />
+            </label>
+            <label class="field">
+              <span>Par page</span>
+              <CompactSearchSelector
+                :model-value="String(accountPageSize)"
+                :options="['10', '25', '50'].map(value => ({ value, label: value }))"
+                badge="Page"
+                placeholder="10"
+                @update:model-value="accountPageSize = Number(Array.isArray($event) ? $event[0] : $event) || 10"
+                @change="accountPage = 1"
+              />
+            </label>
+          </div>
 
-        <p v-if="loadingUsers" class="muted">Chargement des comptes…</p>
-        <p v-else-if="users.length === 0" class="empty-state">Aucun compte enregistré.</p>
-        <p v-else-if="filteredUsers.length === 0" class="empty-state">Aucun compte ne correspond aux filtres.</p>
+          <p v-if="loadingUsers" class="muted">Chargement des comptes…</p>
+          <p v-else-if="users.length === 0" class="empty-state">Aucun compte enregistré.</p>
+          <p v-else-if="filteredUsers.length === 0" class="empty-state">Aucun compte ne correspond aux filtres.</p>
 
-        <div v-else class="admin-accounts-table-wrapper">
-          <table class="admin-accounts-table">
-            <thead>
-              <tr>
-                <th>Compte</th>
-                <th>Rôle</th>
-                <th>Affiliations</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="account in paginatedUsers" :key="account.id">
-                <td>
-                  <strong class="admin-account-email" :title="account.email">{{ account.email }}</strong>
-                  <span v-if="account.isCurrent" class="status-pill status-admin admin-account-self-pill">Toi</span>
-                </td>
-                <td>
-                  <span class="admin-account-role">{{ account.isAdmin ? 'Admin' : 'Utilisateur' }}</span>
-                </td>
-                <td>
-                  <div v-if="account.affiliationLocationIds.length" class="compact-chip-list admin-account-affiliation-list">
-                    <span v-for="locationId in account.affiliationLocationIds" :key="locationId" class="compact-chip">
-                      {{ getAdminLocationLabel(locationId) }}
-                    </span>
-                  </div>
-                  <span v-else class="muted compact">Aucune</span>
-                </td>
-                <td>
-                  <button class="button button-secondary button-small admin-account-manage-button" type="button" @click="openUserEditor(account)">Gérer</button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <div v-else class="admin-accounts-table-wrapper">
+            <table class="admin-accounts-table">
+              <thead>
+                <tr>
+                  <th>Compte</th>
+                  <th>Rôle</th>
+                  <th>Affiliations</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="account in paginatedUsers" :key="account.id">
+                  <td>
+                    <strong class="admin-account-email" :title="account.email">{{ account.email }}</strong>
+                    <span v-if="account.isCurrent" class="status-pill status-admin admin-account-self-pill">Toi</span>
+                  </td>
+                  <td><span class="admin-account-role">{{ account.isAdmin ? 'Admin' : 'Utilisateur' }}</span></td>
+                  <td>
+                    <div v-if="account.affiliationLocationIds.length" class="compact-chip-list admin-account-affiliation-list">
+                      <span v-for="locationId in account.affiliationLocationIds" :key="locationId" class="compact-chip">{{ getAdminLocationLabel(locationId) }}</span>
+                    </div>
+                    <span v-else class="muted compact">Aucune</span>
+                  </td>
+                  <td><button class="button button-secondary button-small admin-account-manage-button" type="button" @click="openUserEditor(account)">Gérer</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-        <div v-if="filteredUsers.length" class="admin-account-pagination">
-          <span>{{ filteredUsers.length }} compte{{ filteredUsers.length > 1 ? 's' : '' }} · page {{ Math.min(accountPage, accountPageCount) }}/{{ accountPageCount }}</span>
-          <div class="button-row compact-button-row">
-            <button class="button button-secondary button-small" type="button" :disabled="accountPage <= 1" @click="accountPage -= 1">Précédent</button>
-            <button class="button button-secondary button-small" type="button" :disabled="accountPage >= accountPageCount" @click="accountPage += 1">Suivant</button>
+          <div v-if="filteredUsers.length" class="admin-account-pagination">
+            <span>{{ filteredUsers.length }} compte{{ filteredUsers.length > 1 ? 's' : '' }} · page {{ Math.min(accountPage, accountPageCount) }}/{{ accountPageCount }}</span>
+            <div class="button-row compact-button-row">
+              <button class="button button-secondary button-small" type="button" :disabled="accountPage <= 1" @click="accountPage -= 1">Précédent</button>
+              <button class="button button-secondary button-small" type="button" :disabled="accountPage >= accountPageCount" @click="accountPage += 1">Suivant</button>
+            </div>
           </div>
         </div>
-      </article>
+      </details>
 
       <div v-if="editingUser" class="modal-backdrop" @click.self="closeUserEditor">
         <section class="modal-card admin-account-modal" role="dialog" aria-modal="true" aria-labelledby="admin-account-modal-title">
@@ -2178,13 +2506,13 @@ onUnmounted(() => {
               <div v-if="userLocations.length" class="admin-account-profile-editor">
                 <label v-for="location in userLocations" :key="location.id" class="field compact-field">
                   <span>{{ location.label }}</span>
-                  <select
-                    :value="getUserDraft(editingUser.id).profiles[String(location.id)]"
-                    @change="updateUserProfileDraft(editingUser.id, location.id, $event)"
-                  >
-                    <option value="">Aucune</option>
-                    <option v-for="gm in location.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
-                  </select>
+                  <CompactSearchSelector
+                    :model-value="getUserDraft(editingUser.id).profiles[String(location.id)] || ''"
+                    :options="[{ value: '', label: 'Aucune' }, ...location.gms.map(gm => ({ value: gm.externalId, label: gm.name }))]"
+                    badge="GM"
+                    placeholder="Aucune"
+                    @update:model-value="updateUserProfileDraft(editingUser.id, location.id, $event)"
+                  />
                 </label>
               </div>
             </section>
@@ -2287,9 +2615,14 @@ onUnmounted(() => {
                 step="1"
                 aria-label="Fréquence"
               >
-              <select v-model="setting.schedule.unit" class="admin-other-sync-unit" aria-label="Unité de fréquence">
-                <option v-for="option in otherSyncUnitOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
+              <CompactSearchSelector
+                class="admin-other-sync-unit"
+                :model-value="setting.schedule.unit"
+                :options="otherSyncUnitOptions"
+                badge="Unité"
+                placeholder="Unité"
+                @update:model-value="setting.schedule.unit = (Array.isArray($event) ? $event[0] : $event) as AdminOtherSyncUnit"
+              />
 
               <template v-if="setting.schedule.unit === 'months'">
                 <span>le</span>
@@ -2300,9 +2633,14 @@ onUnmounted(() => {
 
               <template v-else-if="setting.schedule.unit === 'weeks'">
                 <span>le</span>
-                <select v-model="setting.schedule.weekday" class="admin-other-sync-weekday" aria-label="Jour de la semaine">
-                  <option v-for="option in otherSyncWeekdayOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
+                <CompactSearchSelector
+                  class="admin-other-sync-weekday"
+                  :model-value="setting.schedule.weekday"
+                  :options="otherSyncWeekdayOptions"
+                  badge="Jour"
+                  placeholder="Jour"
+                  @update:model-value="setting.schedule.weekday = (Array.isArray($event) ? $event[0] : $event) as AdminOtherSyncWeekday"
+                />
                 <span>à</span>
                 <input v-model="setting.schedule.time" class="admin-other-sync-time" type="time" step="60" aria-label="Heure">
               </template>
@@ -2375,11 +2713,14 @@ onUnmounted(() => {
 
         <label class="field compact-field admin-notification-click-action">
           <span>Destinataire des notifications de test</span>
-          <select v-model.number="notificationTestRecipientId" :disabled="loadingUsers || notificationTestRecipients.length === 0">
-            <option v-for="candidate in notificationTestRecipients" :key="candidate.id" :value="candidate.id">
-              {{ `${candidate.isCurrent ? 'Moi — ' : ''}${candidate.email}` }}
-            </option>
-          </select>
+          <CompactSearchSelector
+            :model-value="notificationTestRecipientId ? String(notificationTestRecipientId) : ''"
+            :options="notificationTestRecipients.map(candidate => ({ value: String(candidate.id), label: `${candidate.isCurrent ? 'Moi — ' : ''}${candidate.email}` }))"
+            badge="Compte"
+            placeholder="Choisir un destinataire"
+            :disabled="loadingUsers || notificationTestRecipients.length === 0"
+            @update:model-value="notificationTestRecipientId = Number(Array.isArray($event) ? $event[0] : $event) || null"
+          />
           <small v-if="loadingUsers">Chargement des comptes…</small>
           <small v-else-if="notificationTestRecipients.length === 0">Aucun compte avec une identité GM n’est disponible.</small>
           <small v-else>Le compte administrateur courant est sélectionné par défaut.</small>
@@ -2538,6 +2879,132 @@ onUnmounted(() => {
       </div>
     </template>
 
+    <template v-else-if="activeAdminTab === 'api'">
+      <article class="panel admin-api-key-panel">
+        <div class="panel-heading admin-api-key-heading">
+          <div>
+            <h2>🔑 Clé API</h2>
+            <p class="muted">Une seule clé est active. Elle donne accès uniquement aux routes externes documentées ci-dessous.</p>
+          </div>
+          <button class="button button-secondary button-small" type="button" :disabled="loadingExternalApi" @click="loadExternalApi">
+            {{ loadingExternalApi ? 'Actualisation…' : 'Actualiser' }}
+          </button>
+        </div>
+
+        <div v-if="externalApi?.apiKey" class="admin-api-key-control">
+          <input :type="apiKeyVisible ? 'text' : 'password'" :value="externalApi.apiKey" readonly aria-label="Clé API externe">
+          <button class="icon-button" type="button" :title="apiKeyVisible ? 'Masquer la clé API' : 'Afficher la clé API'" :aria-label="apiKeyVisible ? 'Masquer la clé API' : 'Afficher la clé API'" @click="apiKeyVisible = !apiKeyVisible">
+            <EyeOff v-if="apiKeyVisible" :size="19" />
+            <Eye v-else :size="19" />
+          </button>
+          <button class="icon-button" type="button" title="Copier la clé API" aria-label="Copier la clé API" @click="copyExternalApiKey"><Copy :size="19" /></button>
+          <button class="icon-button" type="button" title="Régénérer la clé API" aria-label="Régénérer la clé API" :disabled="rerollingApiKey" @click="rerollExternalApiKey"><RotateCcw :size="19" :class="{ spinning: rerollingApiKey }" /></button>
+        </div>
+        <p v-else-if="loadingExternalApi" class="muted">Chargement de la clé API…</p>
+      </article>
+
+      <article class="panel admin-api-routes-panel">
+        <div class="panel-heading">
+          <div>
+            <h2>🔌 Routes disponibles</h2>
+            <p class="muted">Les routes internes utilisées par l’application ne sont pas exposées. Chaque route ci-dessous utilise la clé API ci-dessus.</p>
+          </div>
+        </div>
+
+        <p v-if="loadingExternalApi && !externalApi" class="muted">Chargement des routes…</p>
+        <div v-else class="admin-api-route-list">
+          <details v-for="route in externalApi?.routes ?? []" :key="route.key" class="admin-api-route-card">
+            <summary class="admin-api-route-summary">
+              <span class="admin-api-method" :class="`admin-api-method-${route.method.toLowerCase()}`">{{ route.method }}</span>
+              <span class="admin-api-route-title">
+                <strong>{{ route.name }}</strong>
+                <code>{{ route.path }}</code>
+              </span>
+              <ChevronDown :size="20" aria-hidden="true" />
+            </summary>
+
+            <div class="admin-api-route-body">
+              <p class="muted">{{ route.description }}</p>
+              <p class="admin-api-auth-hint"><strong>Authentification :</strong> <code>{{ route.authentication }}</code></p>
+
+              <template v-if="route.key === 'gm-stats'">
+                <div class="admin-api-parameter-grid">
+                  <div class="field admin-api-selector-field">
+                    <span>Établissement</span>
+                    <CompactSearchSelector
+                      :model-value="apiStatsLocationId ? String(apiStatsLocationId) : ''"
+                      :options="apiLocationOptions"
+                      badge="ESC"
+                      placeholder="Rechercher un établissement"
+                      empty-text="Aucun établissement trouvé."
+                      @update:model-value="setExternalApiLocation"
+                    />
+                    <small v-if="apiStatsLocationId">ID envoyé : {{ apiStatsLocationId }}</small>
+                  </div>
+
+                  <div class="field admin-api-selector-field">
+                    <span>Game Master</span>
+                    <CompactSearchSelector
+                      :model-value="apiStatsGmId"
+                      :options="apiGmOptions"
+                      badge="GM"
+                      placeholder="Rechercher un Game Master"
+                      empty-text="Aucun Game Master trouvé."
+                      @update:model-value="setExternalApiGm"
+                    />
+                    <small v-if="selectedApiGm">ID envoyé : {{ selectedApiGm.externalId }}</small>
+                  </div>
+
+                  <div class="field admin-api-selector-field admin-api-month-field">
+                    <span>Mois <small>sélection multiple</small></span>
+                    <CompactSearchSelector
+                      :model-value="apiStatsMonths"
+                      :options="apiMonthOptions"
+                      badge="MOIS"
+                      placeholder="Sélectionner les mois"
+                      empty-text="Aucun mois trouvé."
+                      multiple
+                      @update:model-value="setExternalApiMonths"
+                    />
+                    <small>{{ apiStatsMonths.length }} mois sélectionné{{ apiStatsMonths.length > 1 ? 's' : '' }}</small>
+                  </div>
+                </div>
+
+                <div class="admin-api-request-preview">
+                  <div class="admin-api-request-heading">
+                    <strong>Requête générée</strong>
+                    <div class="button-row compact-button-row">
+                      <button class="button button-secondary button-small" type="button" :disabled="!apiStatsCurl" @click="copyExternalApiRequest">
+                        <Copy :size="15" /> {{ copiedExternalApiRequest ? 'Copiée' : 'Copier' }}
+                      </button>
+                      <button class="button button-primary button-small" type="button" :disabled="executingExternalApi || !apiStatsRequestPath" @click="executeExternalStatsApi">
+                        {{ executingExternalApi ? 'Exécution…' : 'Exécuter' }}
+                      </button>
+                    </div>
+                  </div>
+                  <pre><code>{{ apiStatsRequestPreview }}</code></pre>
+                  <details class="admin-api-example">
+                    <summary>Exemple de retour JSON avec 3 parties</summary>
+                    <pre><code>{{ formatExternalApiJson(externalStatsExample) }}</code></pre>
+                  </details>
+                </div>
+
+                <AppAlert v-if="externalApiError" type="error" :message="externalApiError" />
+
+                <div v-if="externalApiResult" class="admin-api-response">
+                  <div class="admin-api-response-heading">
+                    <strong>Retour JSON</strong>
+                    <span>{{ externalApiResult.totalGames }} game{{ externalApiResult.totalGames > 1 ? 's' : '' }}</span>
+                  </div>
+                  <pre><code>{{ formatExternalApiJson(externalApiResult) }}</code></pre>
+                </div>
+              </template>
+            </div>
+          </details>
+        </div>
+      </article>
+    </template>
+
     <template v-else-if="activeAdminTab === 'feedback'">
       <article class="panel admin-feedback-panel">
         <div class="panel-heading">
@@ -2554,10 +3021,14 @@ onUnmounted(() => {
         <div class="admin-feedback-filters">
           <label class="field admin-feedback-user-filter">
             <span>Utilisateur</span>
-            <select v-model.number="feedbackUserId" @change="applyFeedbackFilters">
-              <option :value="0">Tous les utilisateurs</option>
-              <option v-for="candidate in feedbackUsers" :key="candidate.id" :value="candidate.id">{{ candidate.email }}</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="String(feedbackUserId)"
+              :options="[{ value: '0', label: 'Tous les utilisateurs' }, ...feedbackUsers.map(candidate => ({ value: String(candidate.id), label: candidate.email }))]"
+              badge="Compte"
+              placeholder="Tous les utilisateurs"
+              @update:model-value="feedbackUserId = Number(Array.isArray($event) ? $event[0] : $event) || 0"
+              @change="applyFeedbackFilters"
+            />
           </label>
           <div class="field admin-feedback-status-control">
             <span>Statuts</span>
@@ -2577,19 +3048,25 @@ onUnmounted(() => {
           </div>
           <label class="field admin-feedback-sort-filter">
             <span>Trier par date</span>
-            <select v-model="feedbackSort" @change="applyFeedbackFilters">
-              <option value="desc">Plus récents d’abord</option>
-              <option value="asc">Plus anciens d’abord</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="feedbackSort"
+              :options="[{ value: 'desc', label: 'Plus récents d’abord' }, { value: 'asc', label: 'Plus anciens d’abord' }]"
+              badge="Tri"
+              placeholder="Plus récents d’abord"
+              @update:model-value="feedbackSort = (Array.isArray($event) ? $event[0] : $event) as 'asc' | 'desc'"
+              @change="applyFeedbackFilters"
+            />
           </label>
           <label class="field admin-feedback-page-size-filter">
             <span>Par page</span>
-            <select v-model.number="feedbackPageSize" @change="applyFeedbackFilters">
-              <option :value="10">10</option>
-              <option :value="25">25</option>
-              <option :value="50">50</option>
-              <option :value="100">100</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="String(feedbackPageSize)"
+              :options="['10', '25', '50', '100'].map(value => ({ value, label: value }))"
+              badge="Page"
+              placeholder="10"
+              @update:model-value="feedbackPageSize = Number(Array.isArray($event) ? $event[0] : $event) || 10"
+              @change="applyFeedbackFilters"
+            />
           </label>
         </div>
 
@@ -2681,36 +3158,38 @@ onUnmounted(() => {
 
           <label class="field admin-notification-history-user-filter">
             <span>Utilisateur</span>
-            <input
-              v-model="notificationHistoryUser"
-              type="search"
-              list="notification-history-user-options"
-              autocomplete="off"
+            <CompactSearchSelector
+              :model-value="notificationHistoryUser"
+              :options="[{ value: '', label: 'Tous les utilisateurs' }, ...notificationHistoryUsers.map(candidate => ({ value: candidate.email, label: candidate.email }))]"
+              badge="Compte"
               placeholder="Tous les utilisateurs"
-              @input="scheduleNotificationHistorySearch"
+              @update:model-value="notificationHistoryUser = Array.isArray($event) ? $event[0] || '' : $event"
               @change="applyNotificationHistoryFilters"
-            >
-            <datalist id="notification-history-user-options">
-              <option v-for="candidate in notificationHistoryUsers" :key="candidate.id" :value="candidate.email"></option>
-            </datalist>
+            />
           </label>
 
           <label class="field">
             <span>Type de notification</span>
-            <select v-model="notificationHistoryDirection" @change="applyNotificationHistoryFilters">
-              <option value="all">Toutes</option>
-              <option value="sent">Envoyées</option>
-              <option value="received">Reçues</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="notificationHistoryDirection"
+              :options="[{ value: 'all', label: 'Toutes' }, { value: 'sent', label: 'Envoyées' }, { value: 'received', label: 'Reçues' }]"
+              badge="Type"
+              placeholder="Toutes"
+              @update:model-value="notificationHistoryDirection = (Array.isArray($event) ? $event[0] : $event) as typeof notificationHistoryDirection"
+              @change="applyNotificationHistoryFilters"
+            />
           </label>
 
           <label class="field">
             <span>Statut</span>
-            <select v-model="notificationHistoryStatus" @change="applyNotificationHistoryFilters">
-              <option value="all">Toutes</option>
-              <option value="ok">OK</option>
-              <option value="error">Error</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="notificationHistoryStatus"
+              :options="[{ value: 'all', label: 'Toutes' }, { value: 'ok', label: 'OK' }, { value: 'error', label: 'Error' }]"
+              badge="Statut"
+              placeholder="Toutes"
+              @update:model-value="notificationHistoryStatus = (Array.isArray($event) ? $event[0] : $event) as typeof notificationHistoryStatus"
+              @change="applyNotificationHistoryFilters"
+            />
           </label>
 
           <label class="field">
@@ -2720,12 +3199,14 @@ onUnmounted(() => {
 
           <label class="field">
             <span>Par page</span>
-            <select v-model.number="notificationHistoryPageSize" @change="applyNotificationHistoryFilters">
-              <option :value="10">10</option>
-              <option :value="20">20</option>
-              <option :value="50">50</option>
-              <option :value="100">100</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="String(notificationHistoryPageSize)"
+              :options="['10', '20', '50', '100'].map(value => ({ value, label: value }))"
+              badge="Page"
+              placeholder="20"
+              @update:model-value="notificationHistoryPageSize = Number(Array.isArray($event) ? $event[0] : $event) || 20"
+              @change="applyNotificationHistoryFilters"
+            />
           </label>
         </div>
 
@@ -2842,12 +3323,14 @@ onUnmounted(() => {
 
             <label class="field log-page-size-field">
               <span>Par page</span>
-              <select v-model.number="logPageSize" @change="changeLogPageSize">
-                <option :value="10">10</option>
-                <option :value="20">20</option>
-                <option :value="50">50</option>
-                <option :value="100">100</option>
-              </select>
+              <CompactSearchSelector
+                :model-value="String(logPageSize)"
+                :options="['10', '20', '50', '100'].map(value => ({ value, label: value }))"
+                badge="Page"
+                placeholder="20"
+                @update:model-value="logPageSize = Number(Array.isArray($event) ? $event[0] : $event) || 20"
+                @change="changeLogPageSize"
+              />
             </label>
           </div>
 
@@ -2871,11 +3354,13 @@ onUnmounted(() => {
             </label>
             <label class="field log-retention-unit">
               <span>Unité</span>
-              <select v-model="logRetentionUnit">
-                <option value="minutes">Minutes</option>
-                <option value="hours">Heures</option>
-                <option value="days">Jours</option>
-              </select>
+              <CompactSearchSelector
+                :model-value="logRetentionUnit"
+                :options="[{ value: 'minutes', label: 'Minutes' }, { value: 'hours', label: 'Heures' }, { value: 'days', label: 'Jours' }]"
+                badge="Unité"
+                placeholder="Heures"
+                @update:model-value="logRetentionUnit = (Array.isArray($event) ? $event[0] : $event) as LogRetentionUnit"
+              />
             </label>
             <button class="button button-secondary button-small" :disabled="savingLogSettings">
               {{ savingLogSettings ? 'Enregistrement…' : 'Enregistrer' }}

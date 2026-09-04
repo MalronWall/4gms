@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Check, CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import FullPlanningModal from '../components/FullPlanningModal.vue'
 import IdentityCompactSelector from '../components/IdentityCompactSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
@@ -1192,16 +1193,16 @@ const getAvailabilityTimePart = (field: AvailabilityTimeField, part: Availabilit
   }
 
   const [hour, minute] = normalized.split(':')
-  return part === 'hour' ? hour : minute
+  return part === 'hour' ? hour || '' : minute || ''
 }
 
 // Update one hour/minute select in the custom picker and remember the resulting value.
-const setAvailabilityTimePart = (field: AvailabilityTimeField, part: AvailabilityTimePart, event: Event) => {
-  const select = event.currentTarget as HTMLSelectElement
+const setAvailabilityTimePart = (field: AvailabilityTimeField, part: AvailabilityTimePart, value: string | string[]) => {
+  const selectedValue = Array.isArray(value) ? value[0] || '' : value
   const current = normalizeAvailabilityTimeValue(getAvailabilityTimeValue(field))
   const [currentHour = '00', currentMinute = '00'] = current?.split(':') ?? []
-  const hour = part === 'hour' ? select.value : currentHour
-  const minute = part === 'minute' ? select.value : currentMinute
+  const hour = part === 'hour' ? selectedValue : currentHour
+  const minute = part === 'minute' ? selectedValue : currentMinute
 
   if (!hour || !minute) {
     return
@@ -2840,15 +2841,21 @@ onUnmounted(() => {
                   @keydown.escape="activeAvailabilityTimePicker = null"
                 >
                 <div v-if="activeAvailabilityTimePicker === 'start'" class="availability-time-picker-popover" @pointerdown.stop>
-                  <select :value="getAvailabilityTimePart('start', 'hour')" aria-label="Heure de début" @change="setAvailabilityTimePart('start', 'hour', $event)">
-                    <option value="" disabled>HH</option>
-                    <option v-for="hour in availabilityHourOptions" :key="`start-hour-${hour}`" :value="hour">{{ hour }}</option>
-                  </select>
+                  <CompactSearchSelector
+                    :model-value="getAvailabilityTimePart('start', 'hour')"
+                    :options="availabilityHourOptions.map(hour => ({ value: hour, label: hour }))"
+                    badge="HH"
+                    placeholder="HH"
+                    @update:model-value="setAvailabilityTimePart('start', 'hour', $event)"
+                  />
                   <span aria-hidden="true">:</span>
-                  <select :value="getAvailabilityTimePart('start', 'minute')" aria-label="Minutes de début" @change="setAvailabilityTimePart('start', 'minute', $event)">
-                    <option value="" disabled>mm</option>
-                    <option v-for="minute in availabilityMinuteOptions" :key="`start-minute-${minute}`" :value="minute">{{ minute }}</option>
-                  </select>
+                  <CompactSearchSelector
+                    :model-value="getAvailabilityTimePart('start', 'minute')"
+                    :options="availabilityMinuteOptions.map(minute => ({ value: minute, label: minute }))"
+                    badge="mm"
+                    placeholder="mm"
+                    @update:model-value="setAvailabilityTimePart('start', 'minute', $event)"
+                  />
                 </div>
               </div>
             </div>
@@ -2871,15 +2878,21 @@ onUnmounted(() => {
                   @keydown.escape="activeAvailabilityTimePicker = null"
                 >
                 <div v-if="activeAvailabilityTimePicker === 'end'" class="availability-time-picker-popover" @pointerdown.stop>
-                  <select :value="getAvailabilityTimePart('end', 'hour')" aria-label="Heure de fin" @change="setAvailabilityTimePart('end', 'hour', $event)">
-                    <option value="" disabled>HH</option>
-                    <option v-for="hour in availabilityHourOptions" :key="`end-hour-${hour}`" :value="hour">{{ hour }}</option>
-                  </select>
+                  <CompactSearchSelector
+                    :model-value="getAvailabilityTimePart('end', 'hour')"
+                    :options="availabilityHourOptions.map(hour => ({ value: hour, label: hour }))"
+                    badge="HH"
+                    placeholder="HH"
+                    @update:model-value="setAvailabilityTimePart('end', 'hour', $event)"
+                  />
                   <span aria-hidden="true">:</span>
-                  <select :value="getAvailabilityTimePart('end', 'minute')" aria-label="Minutes de fin" @change="setAvailabilityTimePart('end', 'minute', $event)">
-                    <option value="" disabled>mm</option>
-                    <option v-for="minute in availabilityMinuteOptions" :key="`end-minute-${minute}`" :value="minute">{{ minute }}</option>
-                  </select>
+                  <CompactSearchSelector
+                    :model-value="getAvailabilityTimePart('end', 'minute')"
+                    :options="availabilityMinuteOptions.map(minute => ({ value: minute, label: minute }))"
+                    badge="mm"
+                    placeholder="mm"
+                    @update:model-value="setAvailabilityTimePart('end', 'minute', $event)"
+                  />
                 </div>
               </div>
             </div>
@@ -2887,18 +2900,26 @@ onUnmounted(() => {
 
           <label class="field">
             <span>Tâche</span>
-            <select v-model="availabilityTaskId" required @change="rememberAvailabilityChoices">
-              <option value="" disabled>Sélectionner une tâche</option>
-              <option v-for="task in availabilityResponse?.catalog.tasks || []" :key="task.id" :value="task.id">{{ task.name }}</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="availabilityTaskId"
+              :options="(availabilityResponse?.catalog.tasks || []).map(task => ({ value: task.id, label: task.name }))"
+              badge="Tâche"
+              placeholder="Sélectionner une tâche"
+              @update:model-value="availabilityTaskId = Array.isArray($event) ? $event[0] || '' : $event"
+              @change="rememberAvailabilityChoices"
+            />
           </label>
 
           <label class="field">
             <span>Type de disponibilité</span>
-            <select v-model="availabilityAccountStatus" required @change="rememberAvailabilityChoices">
-              <option value="" disabled>Sélectionner un type</option>
-              <option v-for="status in availabilityResponse?.catalog.statuses || []" :key="status.id" :value="status.name">{{ status.name }}</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="availabilityAccountStatus"
+              :options="(availabilityResponse?.catalog.statuses || []).map(status => ({ value: status.name, label: status.name }))"
+              badge="Type"
+              placeholder="Sélectionner un type"
+              @update:model-value="availabilityAccountStatus = Array.isArray($event) ? $event[0] || '' : $event"
+              @change="rememberAvailabilityChoices"
+            />
           </label>
 
           <label class="field">

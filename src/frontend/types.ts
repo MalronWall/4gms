@@ -101,6 +101,29 @@ export interface AdminUserLocation {
   gms: GmMember[]
 }
 
+export interface AdminExternalApiRoute {
+  key: string
+  name: string
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: string
+  description: string
+  authentication: string
+}
+
+export interface AdminExternalApiLocation {
+  id: number
+  label: string
+  gms: GmMember[]
+  selectedGmId: string | null
+  months: string[]
+}
+
+export interface AdminExternalApiResponse {
+  apiKey: string
+  routes: AdminExternalApiRoute[]
+  locations: AdminExternalApiLocation[]
+}
+
 export type NotificationHistoryDirection = 'sent' | 'received'
 export type NotificationHistoryStatus = 'ok' | 'error'
 

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, BellRing, BookOpen, CheckCircle2, ChevronDown, Info, KeyRound, Palette, Plus, Save, Search, Trash2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import { filterFeatureCatalog, getFeatureHighlightSegments } from '../featureCatalog'
 import {
@@ -435,9 +436,9 @@ const changeNotificationGuideDevice = async (deviceType: NotificationGuideDevice
   }
 }
 
-// Normalize the admin device-preview select value before loading its instructions.
-const onNotificationGuideDeviceChange = (event: Event) => {
-  const deviceType = (event.target as HTMLSelectElement).value as NotificationGuideDevice
+// Normalize the admin device-preview list value before loading its instructions.
+const onNotificationGuideDeviceChange = (value: string | string[]) => {
+  const deviceType = (Array.isArray(value) ? value[0] || 'other' : value) as NotificationGuideDevice
   void changeNotificationGuideDevice(deviceType)
 }
 
@@ -821,14 +822,14 @@ onUnmounted(() => {
 
               <label class="field">
                 <span>Mon identité 4escape</span>
-                <select
-                  :value="location.selectedGmId || ''"
+                <CompactSearchSelector
+                  :model-value="location.selectedGmId || ''"
+                  :options="location.gms.map(gm => ({ value: gm.externalId, label: gm.name }))"
+                  badge="GM"
+                  placeholder="Sélectionner ton nom"
                   :disabled="busyLocationId === location.id || !location.verifiedAt || location.gms.length === 0"
-                  @change="updateIdentity(location, ($event.target as HTMLSelectElement).value)"
-                >
-                  <option value="" disabled>Sélectionner ton nom</option>
-                  <option v-for="gm in location.gms" :key="gm.externalId" :value="gm.externalId">{{ gm.name }}</option>
-                </select>
+                  @update:model-value="updateIdentity(location, Array.isArray($event) ? $event[0] || '' : $event)"
+                />
               </label>
 
               <hr class="themed-section-divider compact-section-divider">
@@ -1165,10 +1166,16 @@ onUnmounted(() => {
         <div class="planning-day-boundary-setting">
           <label class="field">
             <span>🕕 Début d’une journée de Game Master</span>
-            <select :value="dayStartHour" @change="changeDayStartHour(($event.target as HTMLSelectElement).value)">
-              <option :value="6">06:00 — les parties de 00:00 à 05:59 restent sur la veille</option>
-              <option :value="0">00:00 — journée civile classique</option>
-            </select>
+            <CompactSearchSelector
+              :model-value="String(dayStartHour)"
+              :options="[
+                { value: '6', label: '06:00 — les parties de 00:00 à 05:59 restent sur la veille' },
+                { value: '0', label: '00:00 — journée civile classique' }
+              ]"
+              badge="Jour"
+              placeholder="Choisir le début de journée"
+              @update:model-value="changeDayStartHour(Array.isArray($event) ? $event[0] || '6' : $event)"
+            />
             <small>Ce réglage concerne uniquement l’affichage des plannings. Les Stats utilisent toujours des journées civiles de 00:00 à 23:59.</small>
           </label>
         </div>
@@ -1281,9 +1288,13 @@ onUnmounted(() => {
         <AppAlert v-if="!pwaInstalled" type="warning">Pour la meilleure fiabilité sur mobile, installe d’abord 4GMs comme application depuis la page de connexion.</AppAlert>
         <label v-if="isAdmin" class="field notification-guide-device-selector">
           <span>Aperçu administrateur pour</span>
-          <select :value="notificationGuideDevice" @change="onNotificationGuideDeviceChange">
-            <option v-for="device in NOTIFICATION_GUIDE_DEVICE_OPTIONS" :key="device.value" :value="device.value">{{ device.label }}</option>
-          </select>
+          <CompactSearchSelector
+            :model-value="notificationGuideDevice"
+            :options="NOTIFICATION_GUIDE_DEVICE_OPTIONS.map(device => ({ value: device.value, label: device.label }))"
+            badge="Appareil"
+            placeholder="Choisir un appareil"
+            @update:model-value="onNotificationGuideDeviceChange"
+          />
         </label>
 
         <p v-if="notificationGuideLoading" class="muted">Chargement des instructions…</p>

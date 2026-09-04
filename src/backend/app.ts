@@ -14,6 +14,7 @@ import { registerAlertRoutes } from './routes/alerts.js'
 import { registerAuthRoutes } from './routes/auth.js'
 import { registerHealthRoutes } from './routes/health.js'
 import { registerFeedbackRoutes } from './routes/feedback.js'
+import { registerExternalApiRoutes } from './routes/externalApi.js'
 import { registerLogRoutes } from './routes/logs.js'
 import { registerPlanningRoutes } from './routes/planning.js'
 import { registerPlanningAvailabilityRoutes } from './routes/planningAvailability.js'
@@ -54,7 +55,9 @@ const getRequestLocationId = (request: { routeOptions: { url?: string }; params:
     ? params.id
     : route.startsWith('/api/alerts')
       ? body.locationId ?? query.locationId
-      : null
+      : route.startsWith('/api/external/')
+        ? query.locationId
+        : null
   const locationId = Number(rawValue)
 
   return Number.isInteger(locationId) && locationId > 0 ? locationId : null
@@ -124,6 +127,7 @@ export const createApp = async (
   registerPlanningSessionRoutes(app, database, encryptionKey, config.timezone, logService)
   registerSettingsRoutes(app, database, logService)
   registerStatsRoutes(app, database, encryptionKey, config.timezone, logService)
+  registerExternalApiRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPushRoutes(app, database, notificationService, logService)
   registerAlertRoutes(app, database, config.timezone, notificationService, logService)
   registerRealtimeRoutes(app, database)

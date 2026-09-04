@@ -233,6 +233,8 @@ Après chaque connexion, l'onglet ouvert par défaut est toujours `Plannings`, a
 
 Chaque page, sous-onglet et modale possède une URL canonique pilotée par l’API History du navigateur. Les principales routes sont `/planning`, `/stats`, `/settings/:tab`, `/feedback` et `/admin/:tab`; l’initialisation et l’authentification utilisent `/setup`, `/login`, `/register` et `/invite/:code`. Les modales conservent leur contexte dans `?modal=...` afin que rechargement, lien direct et boutons précédent/suivant restaurent le même écran. Les anciens liens `/?tab=...` restent lus puis sont remplacés par leur route canonique.
 
+Tous les champs dont la valeur provient d’une liste utilisent le composant partagé `CompactSearchSelector` : bouton compact, recherche instantanée insensible aux accents, sélection tactile/clavier et mode multi-sélection lorsqu’il est nécessaire. Les vues Vue ne doivent plus introduire de `<select>` ou de `<datalist>` natif ; un test de régression protège cette règle pour les champs actuels et futurs.
+
 Toute nouvelle page, vue, tab ou modale ajoutée au projet doit être routée dans le même changement : aucun nouvel écran ne doit dépendre uniquement d’un `ref` Vue impossible à restaurer depuis l’URL.
 
 Sur desktop, les onglets sont affichés en haut.
@@ -582,7 +584,7 @@ Un administrateur dispose également du bouton `Actualiser` dans la vue Stats po
 
 Dans `Admin > Établissements`, le formulaire d’ajout/modification et chaque établissement connecté sont présentés dans des volets `details/summary` exclusifs : ouvrir un volet referme le précédent.
 
-`Admin > Comptes` affiche un tableau compact à quatre colonnes : `Compte`, `Rôle`, `Affiliations` et `Action`. Le bouton `Gérer` ouvre une modale qui permet de :
+`Admin > Comptes` présente `Notification personnalisée` et `Comptes enregistrés` dans des volets `details/summary` exclusifs : ouvrir l’un referme automatiquement l’autre, et toute future section de cet onglet doit réutiliser le même comportement. Le tableau des comptes reste compact à quatre colonnes : `Compte`, `Rôle`, `Affiliations` et `Action`. Le bouton `Gérer` ouvre une modale qui permet de :
 
 - voir les informations détaillées du compte, ses notifications, appareils et dates d’activité
 - modifier son rôle
@@ -590,17 +592,51 @@ Dans `Admin > Établissements`, le formulaire d’ajout/modification et chaque �
 - modifier ses identités GM par établissement
 - supprimer le compte
 
-Un panneau `Notification personnalisée`, placé avant la liste des comptes, permet de choisir n’importe quel utilisateur puis d’envoyer un titre et un contenu à tous ses appareils Push enregistrés. Le résultat distingue une remise complète, partielle ou impossible et l’action alimente l’historique `Envoyée`/`Reçue` avec l’administrateur comme expéditeur.
+Le volet `Notification personnalisée` permet de choisir plusieurs utilisateurs dans un dropdown multi-sélection, avec `Tout sélectionner` et `Tout désélectionner`, puis d’envoyer un seul titre et un seul contenu à tous leurs appareils Push enregistrés. Le backend traite la liste dans une seule requête, agrège les résultats complet/partiel/impossible et alimente l’historique `Envoyée`/`Reçue` avec l’administrateur comme expéditeur.
 
 La recherche continue de prendre en compte l’email, le rôle, les affiliations, les identités GM, les appareils et les préférences de notifications même lorsque ces informations ne sont pas toutes affichées directement dans le tableau.
 
-La ligne `Voir en tant que` propose `-- Choisir --`, puis `Nouveau`, puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
+La ligne `Voir en tant que` utilise le sélecteur compact/recherchable commun, avec `Nouveau` puis toutes les adresses email enregistrées. Le changement de compte est immédiat. `Nouveau` conserve les données, préférences, affiliations et identité du compte administrateur afin de reproduire sa vue avec les droits d'un utilisateur classique ; `Revenir Admin` restaure ensuite la session administrateur d'origine.
 
-`Admin > Historique` conserve une vue administrateur des notifications Push. Pour les filtres actifs, l'écran retient par défaut, pour chaque utilisateur, ses 10 dernières actions `Envoyées` et ses 10 dernières notifications `Reçues`. Le champ `Par utilisateur et par type` règle cette limite de 1 à 100. Le résultat est paginé à 20 lignes par défaut, avec tailles de page 10, 20, 50 ou 100 et une recherche sur le titre, le contenu, les utilisateurs et les destinataires. Le champ `Utilisateur` accepte une recherche libre et propose les comptes enregistrés ; `Type de notification` permet de choisir `Toutes`, `Envoyées` ou `Reçues`, et `Statut` permet de choisir `Toutes`, `OK` ou `Error`. La chip `Envoyée` est bleue et la chip `Reçue` verte.
+`Admin > Historique` conserve une vue administrateur des notifications Push. Pour les filtres actifs, l'écran retient par défaut, pour chaque utilisateur, ses 10 dernières actions `Envoyées` et ses 10 dernières notifications `Reçues`. Le champ `Par utilisateur et par type` règle cette limite de 1 à 100. Le résultat est paginé à 20 lignes par défaut, avec tailles de page 10, 20, 50 ou 100 et une recherche sur le titre, le contenu, les utilisateurs et les destinataires. Le champ `Utilisateur` utilise le sélecteur compact/recherchable commun sur les comptes enregistrés ; `Type de notification` permet de choisir `Toutes`, `Envoyées` ou `Reçues`, et `Statut` permet de choisir `Toutes`, `OK` ou `Error`. La chip `Envoyée` est bleue et la chip `Reçue` verte.
 
 Une notification automatique n'est jamais ajoutée comme `Envoyée` : sa ligne `Reçue` affiche `Serveur -> email_utilisateur`. Lorsqu'une alerte, un retour ou une autre action est déclenchée par un utilisateur, chaque destinataire reçoit sa propre ligne `Reçue` au format `email_expediteur -> email_destinataire`. Côté `Envoyée`, l'action est regroupée pour l'expéditeur au format `email_expediteur -> Plusieurs utilisateurs` ; le bouton ouvre une modale listant tous les destinataires concernés et leur résultat de livraison. `OK` signifie qu'au moins un appareil Push du destinataire a accepté l'envoi ; `Error` signale qu'aucun appareil n'a accepté la notification, notamment lorsqu'aucun appareil Push actif n'est enregistré.
 
 Un administrateur ne peut pas retirer son propre rôle depuis cette page ni supprimer le dernier administrateur.
+
+## API externe
+
+`Admin > API` centralise les intégrations externes officiellement exposées par 4GMs. Les routes internes utilisées par le frontend ne font pas partie de ce contrat public.
+
+Tout en haut de l’onglet, une clé unique est générée automatiquement au premier accès. Elle est chiffrée au repos avec la clé de chiffrement de l’application ; l’interface permet de l’afficher avec un œil, de la copier, ou de la régénérer. Le reroll demande une confirmation explicite et invalide immédiatement l’ancienne clé.
+
+Les appels externes utilisent l’en-tête standard :
+
+```text
+Authorization: Bearer <API_KEY>
+```
+
+La première route documentée est :
+
+```text
+GET /api/external/v1/stats
+```
+
+Paramètres :
+
+- `locationId` : identifiant numérique d’un établissement 4GMs
+- `gmId` : identifiant externe 4escape d’un Game Master de cet établissement
+- `months` : un ou plusieurs mois `YYYY-MM` séparés par des virgules, avec un maximum de 24 mois par requête
+
+Exemple :
+
+```text
+GET /api/external/v1/stats?locationId=1&gmId=666c47cd43dddd4276756c61&months=2026-07,2026-08
+```
+
+La réponse reprend exclusivement l’historique Stats déjà disponible dans SQLite pour ce GM : total des games, répartition par salle, index `by_date` avec des clés `MM-YYYY`, index `by_room` avec des clés correspondant aux `roomId`, et liste complète des sessions. Les regroupements conservent les timestamps de début ; `by_room` ajoute aussi les sessions avec `start`, `end` et `durationMinutes`. Chaque salle expose `uniqueRate`, issu du tarif de salle configuré dans Stats pour le compte 4GMs associé au GM, avec le même fallback de 20 € qu’en Stats. Les items exposent eux aussi `end`, `durationMinutes` et `uniqueRate`, afin qu’un consommateur externe puisse calculer directement le temps total et les montants par salle. `by_date` conserve aussi les informations de synchronisation et la répartition par salle du mois. Les informations client inutiles ne sont pas exposées. Pour le mois courant, les parties futures restent exclues comme dans l’onglet Stats.
+
+L’onglet Admin sert également de banc de test : l’établissement est prérempli avec celui actuellement choisi dans la Vue Planning et le GM avec l’identité sélectionnée pour cet établissement ; l’administrateur peut ensuite les changer via les mêmes sélecteurs compacts et recherchables que le changement d’identité de la Vue Planning. Les mois utilisent le même principe dans un dropdown multi-sélection, avec des libellés français `mmmm yyyy` tout en envoyant toujours `YYYY-MM` à l’API. 4GMs injecte automatiquement les IDs dans la requête. Les boutons `Copier` et `Exécuter` permettent respectivement de récupérer un cURL complet ou d’afficher directement le retour JSON. Sous la requête générée, un `details/summary` fournit aussi un exemple explicite de réponse avec trois parties.
 
 ## Personnalisation administrateur
 

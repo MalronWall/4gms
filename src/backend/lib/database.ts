@@ -3243,6 +3243,32 @@ export const listPlanningHistory = (database: AppDatabase, locationId: number, m
     }
   })
 
+// Read one calendar month for external consumers that also need the stored end timestamp.
+export const listPlanningHistoryWithEnd = (database: AppDatabase, locationId: number, monthKey: string) => (database
+  .prepare(`
+    SELECT ${planningHistorySelect}
+    FROM planning_history
+    WHERE location_id = ? AND substr(start_at, 1, 7) = ?
+    ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
+  `)
+  .all(locationId, monthKey) as PlanningHistoryRow[])
+  .map(row => {
+    const item = mapPlanningHistoryRow(row)
+    return {
+      cacheKey: item.cacheKey,
+      id: item.id,
+      start: item.start,
+      end: item.end,
+      roomId: item.roomId,
+      roomName: item.roomName,
+      gmExternalIds: item.gmExternalIds,
+      isBooked: item.isBooked,
+      bookingId: item.bookingId,
+      iconUrls: item.iconUrls,
+      syncedAt: item.syncedAt
+    }
+  })
+
 // Read the complete Stats-backed planning rows inside one arbitrary local planning window.
 export const listPlanningHistoryRange = (
   database: AppDatabase,
@@ -3382,6 +3408,27 @@ export const setUserStatsNetPercent = (database: AppDatabase, userId: number, ne
   `).run(userId, netPercent, new Date().toISOString())
 }
 
+// Resolve the 4GMs account associated with one Game Master identity for a location.
+export const findUserIdByGmProfiles = (database: AppDatabase, locationId: number, gmExternalIds: string[]) => {
+  const ids = [...new Set(gmExternalIds.map(id => id.trim()).filter(Boolean))]
+  if (ids.length === 0) return null
+
+  const placeholders = ids.map(() => '?').join(', ')
+  const row = database.prepare(`
+    SELECT user_id AS userId
+    FROM user_escape_profiles
+    WHERE location_id = ?
+      AND gm_external_id IN (${placeholders})
+    ORDER BY
+      CASE WHEN verified_at IS NULL THEN 1 ELSE 0 END ASC,
+      updated_at DESC,
+      user_id ASC
+    LIMIT 1
+  `).get(locationId, ...ids) as { userId: number } | undefined
+
+  return row?.userId ?? null
+}
+
 // Return configured per-room rates, defaulting to 20 euros when no override exists.
 export const listUserStatsRoomRates = (database: AppDatabase, userId: number, locationId: number) => database
   .prepare(`
@@ -3413,6 +3460,18 @@ export const setUserStatsRoomRates = (
 
   transaction()
 }
+
+// List every Stats month known either from cached rows or from an explicit completed backfill, including empty months.
+export const listPlanningStatsMonths = (database: AppDatabase, locationId: number) => (database.prepare(`
+  SELECT month_key AS monthKey
+  FROM stats_sync_state
+  WHERE location_id = ?
+  UNION
+  SELECT substr(start_at, 1, 7) AS monthKey
+  FROM planning_history
+  WHERE location_id = ? AND length(start_at) >= 7
+  ORDER BY monthKey DESC
+`).all(locationId, locationId) as Array<{ monthKey: string }>).map(row => row.monthKey)
 
 // Track whether the current calendar month received its one-time historical backfill.
 export const hasPlanningStatsBackfill = (database: AppDatabase, locationId: number, monthKey: string) => Boolean(

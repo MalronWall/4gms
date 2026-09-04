@@ -136,6 +136,7 @@ Identité GM :
 - le rapprochement par identifiant 4escape stable est toujours préférable au rapprochement par nom ;
 - « Qui es-tu dans 4escape ? » et le planning dépendent de l'identité effective du compte 4GMs courant ;
 - dans Planning, `.identity-compact` est l'unique sélecteur d'identité : au clic il devient au même emplacement un input dropdown searchable, filtré en direct et insensible aux accents ; sélectionner une entrée sauvegarde immédiatement le GM, sans bouton `Valider` ni `.panel.identity-panel` ;
+- pour tout champ dont la valeur vient d’une liste, actuel ou futur, utiliser le composant partagé `CompactSearchSelector` avec le même principe compact/recherchable ; ne pas ajouter de `<select>` ni de `<datalist>` natif dans les vues Vue. Le composant gère aussi la multi-sélection et, quand pertinent, `Tout sélectionner` / `Tout désélectionner` ; maintenir le test global qui interdit la réintroduction de ces champs natifs ;
 - Admin → Comptes → « Voir en tant que » doit vider les données en mémoire de l'ancien contexte puis recharger planning, identité 4escape, paramètres, Stats et temps réel pour l'utilisateur impersonné ;
 - « Revenir Admin » doit restaurer de la même façon le contexte de l'administrateur.
 
@@ -304,8 +305,8 @@ Chargement :
 Formulaire :
 - Heure début : picker, pas 5 minutes ;
 - Heure fin : picker, pas 5 minutes ;
-- Tâche : select ;
-- Type de disponibilité : select ;
+- Tâche : sélecteur compact/recherchable partagé ;
+- Type de disponibilité : sélecteur compact/recherchable partagé ;
 - Commentaires : textarea.
 - mémoriser localement par établissement + GM les derniers horaires, tâche et type de disponibilité choisis ; lors d'une future création sans créneau existant, reproposer ces valeurs si elles existent encore dans le catalogue ; ne pas réutiliser automatiquement le commentaire d'un autre jour.
 
@@ -380,7 +381,7 @@ Les planifications de Planning de la journée, Plannings en cache et Stats doive
 - Les interrupteurs principaux de notifications restent décochés par défaut. Les quatre sous-catégories de `Réservations de mes créneaux` sont cochées par défaut mais désactivées tant que leur interrupteur principal est décoché.
 - Les notifications Web Push doivent pouvoir être reçues lorsque l'application n'est pas ouverte, sous réserve des restrictions du système du téléphone.
 - Le guide de notifications explique notamment l'exécution en arrière-plan sur mobile et adapte les étapes au type d'appareil détecté.
-- L'admin peut prévisualiser le guide des autres appareils via un select.
+- L'admin peut prévisualiser le guide des autres appareils via le sélecteur compact/recherchable partagé.
 - Pour arrêter les notifications, l'utilisateur doit simplement décocher les cases dans 4GMs ; ne l'oriente pas vers une désactivation complexe de la PWA.
 - `Réservations de mes créneaux` possède quatre filtres persistés par établissement : `Réservée` (Non réservé → Paiement incomplet/Réservé ou En cours → Réservé), `Annulation` (retour à Non réservé, désattribution du GM ou disparition du planning), `Anonymous` (Non réservé → En cours) et `Non finalisée` (Anonymous → Non réservé).
 - La détection compare des snapshots complets en rapprochant clé de cache, identifiant de réservation stable puis créneau physique ; elle doit aussi notifier l'ancien GM lors d'une désattribution et détecter une réservation supprimée du planning.
@@ -400,7 +401,7 @@ Personnalisation Admin des notifications :
 - le chemin par défaut est prérempli et rappelé sous le champ uniquement lorsqu’il a été modifié ;
 - changement de statut : variables `{date}`, `{statut_precedent}`, `{nb_joueurs}` en plus des variables déjà existantes.
 - le parseur supprime silencieusement les anciens boutons enregistrés ; le backend et le Service Worker conservent seulement la compatibilité nécessaire aux notifications `Fermer` ou `J'arrive` déjà livrées, sans exposer leur modèle obsolète dans l’interface Admin.
-- `Admin > Comptes` commence par un panneau de notification personnalisée : choisir n'importe quel utilisateur, saisir titre et contenu, puis envoyer à tous ses appareils Push via `sendToUserDetailed`; enregistrer l'administrateur comme expéditeur dans l'historique et afficher honnêtement les résultats complet, partiel ou sans appareil actif.
+- `Admin > Comptes` contient des sections `details/summary` mutuellement exclusives (`Notification personnalisée`, `Comptes enregistrés`, et toute future section ajoutée) ; `Notification personnalisée` sélectionne un ou plusieurs comptes via le dropdown compact multi-sélection, propose `Tout sélectionner` / `Tout désélectionner`, puis envoie le même titre/contenu à tous leurs appareils Push dans une seule requête backend ; enregistrer l'administrateur comme expéditeur dans l'historique et afficher honnêtement le résultat agrégé complet, partiel ou sans appareil actif.
 
 Retours utilisateur :
 - l'envoi d'un retour déclenche une notification prévue pour les administrateurs selon la configuration ;
@@ -448,6 +449,7 @@ Présentation Admin / Paramètres :
 
 Comptes :
 - interface mobile-first compacte ;
+- les sections `Notification personnalisée` et `Comptes enregistrés` sont des `details/summary` exclusifs ; toute future section de `Admin > Comptes` doit partager le même état d’ouverture exclusif ;
 - filtres fonctionnels même sur les champs masqués de la vue compacte ;
 - édition via modale ;
 - « Voir en tant que » permet d'impersonner un compte régulier ;
@@ -462,6 +464,16 @@ Codes d'inscription :
 - pas de bouton séparé « Enregistrer ce code ».
 - sous le code conservé, afficher `Lien d’invitation` avec `Copier` et `Partager` pour `https://4gms.mwserver.fr/invite/[CODE]`; utiliser la feuille de partage native afin de proposer les messageries installées ;
 - sur mobile/tablette, un lien d’invitation propose d’abord l’installation PWA et persiste le code avant installation pour le restaurer au lancement depuis l’icône ; après inscription, ou immédiatement pour un compte déjà connecté, ajouter l’affiliation puis ouvrir la modale de vérification des identifiants personnels 4escape.
+
+API externe :
+- `Admin > API` possède une route canonique `/admin/api` et ne documente que les routes externes officiellement supportées, jamais les routes internes du frontend ;
+- une seule clé API externe est active à la fois ; elle est générée avec un préfixe `4gms_`, chiffrée au repos avec `APP_ENCRYPTION_KEY` et comparée via un hash sans journaliser sa valeur ;
+- l’Admin peut afficher la clé avec un œil, la copier et la reroll après confirmation explicite ; le reroll invalide immédiatement l’ancienne clé ;
+- les routes externes utilisent `Authorization: Bearer <API_KEY>` ; garder éventuellement `X-API-Key` uniquement comme compatibilité secondaire, pas comme documentation principale ;
+- chaque route documentée apparaît sous forme de `details/summary` avec son nom, sa méthode et son chemin, et son formulaire doit transformer les sélections humaines en identifiants réels avant de proposer `Copier` et `Exécuter` ; les sélecteurs établissement/GM reprennent le rendu compact recherchable du changement d’identité de la Vue Planning et sont préremplis par défaut avec l’établissement actuellement choisi dans la Vue Planning puis l’identité GM sélectionnée pour cet établissement ;
+- `GET /api/external/v1/stats` accepte exactement un établissement, exactement un GM et de 1 à 24 mois `YYYY-MM` ; les mois sont envoyés dans `months` séparés par des virgules ; dans l’Admin, leur multi-sélection se fait dans un dropdown compact avec libellés français `mmmm yyyy` ;
+- cette route lit uniquement les données déjà présentes dans `planning_history`, applique les alias GM et la même exclusion des sessions futures du mois courant que la vue Stats ; elle conserve les agrégats et sessions existants, remplace l’ancien `byMonth` par `by_date` indexé en `MM-YYYY`, ajoute `by_room` indexé par `roomId`, et expose dans ces regroupements les timestamps de début des parties ; `by_room` expose aussi `sessions[{ start, end, durationMinutes }]`, les `items` exposent `end`, `durationMinutes` et `uniqueRate`, et les regroupements de salles exposent `uniqueRate` issu du tarif Stats du compte 4GMs associé au GM avec fallback 20 € ; elle ne doit pas exposer de données client inutiles, déclencher de synchronisation 4escape ni modifier le cache Stats ;
+- le banc de test Admin doit afficher le JSON brut retourné et proposer sous la requête générée un `details/summary` avec un exemple explicite de réponse comportant trois parties.
 
 Retours :
 - onglet Retours pour les utilisateurs réguliers ;

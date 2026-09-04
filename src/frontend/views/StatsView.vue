@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { CheckCircle2, Euro, ExternalLink, RefreshCw, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
+import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getCurrentAppRoute, navigateTo, openRouteModal, type AppRoute } from '../navigation'
 import { readLastPlanningLocationId, saveLastPlanningLocationId } from '../planningStorage'
 import { formatStatsSourceDay } from '../statsSourceDay'
@@ -631,9 +632,13 @@ onUnmounted(() => {
           <div class="stats-toolbar-actions">
             <label v-if="allowedMonths.length" class="field compact-month-field">
               <span>Mois</span>
-              <select :value="selectedMonth" @change="changeMonth(($event.target as HTMLSelectElement).value)">
-                <option v-for="monthKey in allowedMonths" :key="monthKey" :value="monthKey">{{ formatMonth(monthKey) }}</option>
-              </select>
+              <CompactSearchSelector
+                :model-value="selectedMonth"
+                :options="allowedMonths.map(monthKey => ({ value: monthKey, label: formatMonth(monthKey) }))"
+                badge="Mois"
+                placeholder="Choisir un mois"
+                @update:model-value="changeMonth(Array.isArray($event) ? $event[0] || '' : $event)"
+              />
             </label>
 
             <div class="view-switcher" aria-label="Vue des statistiques">
