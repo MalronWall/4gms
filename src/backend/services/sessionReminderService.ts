@@ -162,7 +162,7 @@ const listSessionReminderPreferences = (database: AppDatabase) => {
   }) satisfies SessionReminderPreferenceRow[]
 }
 
-// Atomically reserve one delivery attempt so concurrent jobs and restarts cannot send the same reminder twice.
+// Atomically reserve one delivery attempt while allowing new booked games, but never a second delivered astreinte target on the same operational day.
 const claimSessionReminderAttempt = (
   database: AppDatabase,
   input: {
@@ -194,6 +194,10 @@ const claimSessionReminderAttempt = (
     last_error = NULL
   WHERE (
       session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key
+      AND (
+        session_reminder_deliveries_v2.target <> 'on_call'
+        OR session_reminder_deliveries_v2.delivered_at IS NULL
+      )
       AND (
         session_reminder_deliveries_v2.delivered_at IS NOT NULL
         OR session_reminder_deliveries_v2.last_error IS NOT NULL
@@ -289,7 +293,7 @@ export const getSessionReminderDelivery = (
   LIMIT 1
 `).get(userId, locationId, operationalDayKey, target, leadMinutes ?? null, leadMinutes ?? null) as SessionReminderDeliveryRow | undefined
 
-// Evaluate all reminder rules from the local planning cache and deduplicate every rule/session pair durably.
+// Evaluate all reminder rules from the local cache and deduplicate astreintes by operational day while keeping booked games independent.
 export const sendDueSessionReminders = async (
   database: AppDatabase,
   timezone: string,

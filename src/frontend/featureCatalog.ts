@@ -65,8 +65,8 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Des préférences indépendantes par établissement et par type d’événement.',
         items: [
           { title: 'Changements de réservation', description: 'Recevoir séparément les réservations, annulations, passages Anonymous et réservations non finalisées, avec des modèles dédiés aux fermetures et aux nouvelles attributions.' },
-          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais avant la prochaine astreinte attribuée, réservée ou non.' },
-          { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais avant la prochaine partie réservée ou en paiement incomplet.' }
+          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais pour une seule prochaine astreinte par journée opérationnelle, réservée ou non.' },
+          { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais pour chaque vraie partie réservée ou en paiement incomplet.' }
         ]
       },
       {

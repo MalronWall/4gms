@@ -314,7 +314,53 @@ describe('session reminder scheduling', () => {
     }
   })
 
-  it('serializes a replaced next session while the same reminder rule is in flight', async () => {
+  it('sends only one astreinte target per operational day and configured lead time', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-daily-on-call-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const userId = createUser(database, 'daily-on-call@example.com', 'hash', false)
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://daily-on-call.4escape.io' })
+      replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alexandre' }])
+      markUserLocationVerified(database, userId, locationId, 'gm-1')
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      replacePlanningCache(database, locationId, [
+        createItem('first-on-call', '2026-08-08 08:00:00'),
+        createItem('later-on-call', '2026-08-08 10:00:00'),
+        createItem('next-day-on-call', '2026-08-09 08:00:00')
+      ], { start: '2026-08-08 06:00:00', end: '2026-08-10 06:00:00' })
+
+      const logService = new LogService(dataDir, database, 'Europe/Paris')
+      const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
+      const sendSpy = vi.spyOn(notificationService, 'sendToUser').mockResolvedValue(1)
+
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:00:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T06:00:00.000Z')))
+        .resolves.toEqual({ attempted: 0, delivered: 0 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-09T04:00:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+
+      expect(sendSpy).toHaveBeenCalledTimes(2)
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
+        sessionCacheKey: 'first-on-call'
+      })
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-09', 'on_call', 120)).toMatchObject({
+        sessionCacheKey: 'next-day-on-call'
+      })
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('serializes a replaced booked session while the same reminder rule is in flight', async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-replacement-'))
     const database = createDatabase(dataDir)
 
@@ -325,12 +371,12 @@ describe('session reminder scheduling', () => {
       markUserLocationVerified(database, userId, locationId, 'gm-1')
       setUserNotificationOptions(database, userId, locationId, {
         enabled: false,
-        sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
+        sessionReminders: [{ target: 'booked', leadMinutes: 120 }],
         alertsOnShiftEnabled: false,
         supportAlertEnabled: false,
         supportDays: []
       })
-      replacePlanningCache(database, locationId, [createItem('obsolete-next', '2026-08-08 08:00:00')], {
+      replacePlanningCache(database, locationId, [createBookedItem('obsolete-next', '2026-08-08 08:00:00')], {
         start: '2026-08-08 06:00:00',
         end: '2026-08-09 06:00:00'
       })
@@ -346,7 +392,7 @@ describe('session reminder scheduling', () => {
       const firstRun = sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, firstNow)
 
       await vi.waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1))
-      replacePlanningCache(database, locationId, [createItem('replacement-next', '2026-08-08 08:00:00')], {
+      replacePlanningCache(database, locationId, [createBookedItem('replacement-next', '2026-08-08 08:00:00')], {
         start: '2026-08-08 06:00:00',
         end: '2026-08-09 06:00:00'
       })
@@ -370,7 +416,7 @@ describe('session reminder scheduling', () => {
         new Date('2026-08-08T04:01:01.000Z')
       )).resolves.toEqual({ attempted: 1, delivered: 1 })
       expect(sendSpy).toHaveBeenCalledTimes(2)
-      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'booked', 120)).toMatchObject({
         sessionCacheKey: 'replacement-next',
         attempts: 1,
         deliveredAt: '2026-08-08T04:01:01.000Z'

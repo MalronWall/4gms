@@ -89,7 +89,7 @@ const sessionReminderSections: Array<{ target: SessionReminderTarget; title: str
   {
     target: 'on_call',
     title: 'Astreintes',
-    description: 'Prochaine astreinte qui t’est attribuée, qu’elle soit réservée ou non.'
+    description: 'Une seule prochaine astreinte par journée opérationnelle, qu’elle soit réservée ou non.'
   },
   {
     target: 'booked',
@@ -959,7 +959,7 @@ onUnmounted(() => {
               <section class="session-reminders-settings" :aria-labelledby="`session-reminders-title-${location.id}`">
                 <div>
                   <strong :id="`session-reminders-title-${location.id}`">Rappels de session</strong>
-                  <small>Ajoute jusqu’à trois rappels par catégorie. Chaque rappel vise toujours la prochaine partie correspondant à sa catégorie.</small>
+                  <small>Ajoute jusqu’à trois délais par catégorie. Les délais Astreintes restent tous attachés à une seule prochaine astreinte de la journée.</small>
                 </div>
 
                 <div v-for="section in sessionReminderSections" :key="section.target" class="session-reminder-section">
