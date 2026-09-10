@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
           </section>
 
           <section class="full-planning-detail-group" aria-label="Client et joueurs">
-            <span class="full-planning-detail-zone-emoji" aria-hidden="true">👨🏻‍👩🏻‍👧🏻‍👦🏻</span>
+            <span class="full-planning-detail-zone-emoji" aria-hidden="true">🙋‍♂️</span>
             <dl>
               <div v-for="([label, value], index) in detailCustomerRows" :key="`${label}-${index}`">
                 <dt>{{ label }}</dt>

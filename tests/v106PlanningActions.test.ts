@@ -184,7 +184,7 @@ describe('planning actions and availability', () => {
     expect(modal).toContain('detailIconUrls.length')
     expect(modal).toContain('selectedItem.groupPhotoUrl')
     expect(modal).toContain('🗓️')
-    expect(modal).toContain('👨🏻‍👩🏻‍👧🏻‍👦🏻')
+    expect(modal).toContain('🙋‍♂️')
     expect(modal).toContain('💵')
     expect(modal).toContain('🗒️')
     expect(modal).toContain('full-planning-detail-reference-row')
