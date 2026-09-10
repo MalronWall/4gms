@@ -18,6 +18,34 @@ let updateMonitoringStarted = false
 const observedRegistrations = new WeakSet<ServiceWorkerRegistration>()
 const observedWorkers = new WeakSet<ServiceWorker>()
 const PWA_UPDATE_CHECK_INTERVAL_MS = 60_000
+const PWA_UPDATE_ROUTE_STORAGE_KEY = '4gms-pwa-update-route'
+
+// Save the exact SPA page and modal before the service worker replaces the running document.
+const preservePwaUpdateRoute = () => {
+  try {
+    window.sessionStorage.setItem(
+      PWA_UPDATE_ROUTE_STORAGE_KEY,
+      `${window.location.pathname}${window.location.search}${window.location.hash}`
+    )
+  } catch {
+    // A blocked session store must not prevent an accepted update.
+  }
+}
+
+// Restore a one-shot route before Vue reads its initial page after an update reload.
+export const restorePwaUpdateRoute = () => {
+  if (typeof window === 'undefined') return
+
+  try {
+    const route = window.sessionStorage.getItem(PWA_UPDATE_ROUTE_STORAGE_KEY)
+    window.sessionStorage.removeItem(PWA_UPDATE_ROUTE_STORAGE_KEY)
+    if (!route || !route.startsWith('/') || route.startsWith('//') || /[\r\n]/.test(route)) return
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (route !== current) window.history.replaceState({}, '', route)
+  } catch {
+    // Keep the browser-provided URL when storage is unavailable or malformed.
+  }
+}
 
 const notifyUpdateAvailable = () => {
   if (updateReady) return
@@ -194,6 +222,8 @@ export const registerPwaServiceWorker = async () => {
 
 // Activate the waiting service worker only after the user accepts the update prompt.
 export const applyPwaUpdate = () => {
+  preservePwaUpdateRoute()
+
   if (!registration?.waiting) {
     window.location.reload()
     return

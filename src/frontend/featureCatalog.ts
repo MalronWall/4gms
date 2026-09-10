@@ -34,10 +34,10 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Trois vues principales adaptées à l’écran, un planning entier plein écran et des informations configurables.',
         items: [
           { title: 'Vues cartes, timeline et tableau', description: 'La vue tableau bascule automatiquement vers la timeline sur petit écran.' },
-          { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec tableau à repères compacts 30 minutes en paysage ou 1 heure en portrait, créneaux proportionnels et empilés en cas de chevauchement, indicateurs paiement/en appel, mode mobile portrait automatiquement compact, vrais créneaux libres gris sur fond transparent et scroll vertical tactile de la modale entière, ou liste repliée par défaut regroupée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
+          { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec tableau à repères compacts 30 minutes en paysage ou 1 heure en portrait, créneaux proportionnels et empilés en cas de chevauchement, vrais créneaux libres gris sur fond transparent, initiales GM colorées, indicateurs paiement/en appel, mode mobile portrait automatiquement compact et scroll vertical tactile de la modale entière. Le détail est organisé par client, paiement et statut, déduplique les commentaires et place la photo de groupe en bas ; la liste reste repliée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
           { title: 'Filtres du planning', description: 'Afficher seulement les parties réservées, masquer les créneaux passés et choisir le début de journée à 00:00 ou 06:00.' },
           { title: 'Champs personnalisables', description: 'Choisir les statuts, contacts, paiements, commentaires, icônes et autres informations affichées.' },
-          { title: 'Compte à rebours', description: 'Voir le temps restant d’une partie active et le lancement des astreintes prévues dans les deux prochaines heures.' }
+          { title: 'Compte à rebours', description: 'Voir le temps restant d’une partie active et le lancement des deux prochaines astreintes, réservées ou non, à partir de trois heures avant leur début.' }
         ]
       },
       {
@@ -64,7 +64,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         title: 'Réservations et rappels',
         description: 'Des préférences indépendantes par établissement et par type d’événement.',
         items: [
-          { title: 'Changements de réservation', description: 'Recevoir séparément les réservations, annulations, passages Anonymous et réservations non finalisées.' },
+          { title: 'Changements de réservation', description: 'Recevoir séparément les réservations, annulations, passages Anonymous et réservations non finalisées, avec des modèles dédiés aux fermetures et aux nouvelles attributions.' },
           { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais avant la prochaine astreinte attribuée, réservée ou non.' },
           { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais avant la prochaine partie réservée ou en paiement incomplet.' }
         ]
@@ -136,7 +136,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Un retour peut comporter un titre facultatif et un message.',
         items: [
           { title: 'Créer un retour', description: 'Envoyer un message avec un titre facultatif depuis sa vue dédiée.' },
-          { title: 'Triage administrateur', description: 'Filtrer les demandes en Backlog, En cours et Traité, puis les trier par date ou utilisateur.' }
+          { title: 'Triage administrateur', description: 'Rechercher, ouvrir toute une ligne, modifier et filtrer les demandes Nouveau, Backlog, En cours et Traité, puis les trier par date ou utilisateur.' }
         ]
       }
     ]
@@ -162,11 +162,11 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         title: 'Personnalisation et suivi',
         description: 'Piloter les tâches automatiques et diagnostiquer les échanges.',
         items: [
-          { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités.' },
+          { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités ; la synchronisation GM conserve aussi la couleur d’avatar et le mobile.' },
           { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic.' },
           { title: 'Historique des notifications', description: 'Filtrer et paginer les notifications envoyées et reçues, avec une limite par utilisateur configurable.' },
           { title: 'API externe', description: 'Gérer une clé API chiffrée, préremplir escape et GM depuis la Vue Planning, tester les Stats multi-mois et exploiter by_date / by_room avec durées et tarifs uniques par salle.' },
-          { title: 'Retours et logs', description: 'Filtrer, trier et paginer les retours, puis consulter ou exporter les journaux techniques.' }
+          { title: 'Retours et logs', description: 'Rechercher, filtrer, trier, ouvrir par ligne, modifier et paginer les retours, puis consulter ou exporter les journaux techniques.' }
         ]
       }
     ]
@@ -182,7 +182,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'La PWA conserve les parcours utiles entre navigateur et application installée.',
         items: [
           { title: 'Installation mobile', description: 'Installer 4GMs sur l’écran d’accueil avec conservation d’un code d’invitation en attente.' },
-          { title: 'Nouvelle version disponible', description: 'Être prévenu pendant la navigation lorsqu’une mise à jour peut être appliquée par rechargement.' },
+          { title: 'Nouvelle version disponible', description: 'Être prévenu pendant la navigation et retrouver exactement la page courante après le rechargement d’une mise à jour.' },
           { title: 'Routes partageables', description: 'Chaque page, onglet et modale possède une adresse restaurable avec précédent, suivant et rechargement.' }
         ]
       }

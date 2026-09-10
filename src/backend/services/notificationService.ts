@@ -246,9 +246,8 @@ export class NotificationService {
     return report.acceptedDevices
   }
 
-  // Send one reservation status transition with both the previous and current states available to customization.
-  async sendPlanningTransition(
-    userId: number,
+  // Build the shared planning placeholder dictionary used by status, closure and assignment templates.
+  private getPlanningVariables(
     locationId: number,
     locationLabel: string,
     item: PlanningItem,
@@ -256,7 +255,7 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
-    const payload = this.buildTemplatePayload('planningReservation', {
+    return {
       etablissement: locationLabel,
       date: formatPlanningDate(item.start),
       statut: getReservationStatusLabel(currentStatus),
@@ -272,8 +271,70 @@ export class NotificationService {
       start: item.start,
       end: item.end || '',
       room_id: item.roomId || ''
-    }, {
+    }
+  }
+
+  // Send one reservation status transition with both the previous and current states available to customization.
+  async sendPlanningTransition(
+    userId: number,
+    locationId: number,
+    locationLabel: string,
+    item: PlanningItem,
+    previousStatus: ReservationStatusKey,
+    currentStatus: ReservationStatusKey
+  ) {
+    const payload = this.buildTemplatePayload('planningReservation', this.getPlanningVariables(
+      locationId,
+      locationLabel,
+      item,
+      previousStatus,
+      currentStatus
+    ), {
       tag: `planning-${item.cacheKey}-${Date.now()}`
+    })
+
+    return this.sendToUser(userId, payload)
+  }
+
+  // Send the dedicated notification when an assigned slot becomes a 4escape closure.
+  async sendPlanningClosure(
+    userId: number,
+    locationId: number,
+    locationLabel: string,
+    item: PlanningItem,
+    previousStatus: ReservationStatusKey,
+    currentStatus: ReservationStatusKey
+  ) {
+    const payload = this.buildTemplatePayload('planningClosure', this.getPlanningVariables(
+      locationId,
+      locationLabel,
+      item,
+      previousStatus,
+      currentStatus
+    ), {
+      tag: `planning-closure-${item.cacheKey}-${Date.now()}`
+    })
+
+    return this.sendToUser(userId, payload)
+  }
+
+  // Send the dedicated notification when an existing booking is newly assigned to one GM.
+  async sendPlanningAssignment(
+    userId: number,
+    locationId: number,
+    locationLabel: string,
+    item: PlanningItem,
+    previousStatus: ReservationStatusKey,
+    currentStatus: ReservationStatusKey
+  ) {
+    const payload = this.buildTemplatePayload('planningAssignment', this.getPlanningVariables(
+      locationId,
+      locationLabel,
+      item,
+      previousStatus,
+      currentStatus
+    ), {
+      tag: `planning-assignment-${item.cacheKey}-${Date.now()}`
     })
 
     return this.sendToUser(userId, payload)

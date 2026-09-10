@@ -29,7 +29,7 @@ import {
   readPendingInvitation
 } from './invitation'
 import { readLastPlanningLocationId } from './planningStorage'
-import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable, setPwaInstallPromptCaptureEnabled } from './pwa'
+import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable, restorePwaUpdateRoute, setPwaInstallPromptCaptureEnabled } from './pwa'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
 import SetupView from './views/SetupView.vue'
@@ -45,6 +45,7 @@ declare const __APP_VERSION__: string
 declare const __APP_BUILD_TIMESTAMP__: string
 
 type AuthScreen = 'login' | 'register'
+restorePwaUpdateRoute()
 startBrowserNavigation()
 const initialRoute = getCurrentAppRoute()
 const routeInvitationCode = initialRoute.invitationCode

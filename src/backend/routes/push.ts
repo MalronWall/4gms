@@ -19,6 +19,8 @@ interface NotificationTemplateTestParams {
 
 const NOTIFICATION_TEMPLATE_KINDS = new Set<NotificationTemplateKind>([
   'planningReservation',
+  'planningClosure',
+  'planningAssignment',
   'sessionReminder',
   'gmAlert',
   'gmArrival',
@@ -31,6 +33,34 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     date: '24/08/2026',
     statut: 'Réservé',
     statut_precedent: 'Non réservé',
+    heure: '18:30',
+    salle: 'Salle démo',
+    client: 'Camille MARTIN',
+    reference: 'DEMO-123',
+    nb_joueurs: '4',
+    location_id: '1',
+    cache_key: 'demo-session',
+    booking_id: 'demo-booking',
+    start: '2026-08-24 18:30:00',
+    end: '2026-08-24 19:30:00',
+    room_id: 'demo-room'
+  },
+  planningClosure: {
+    etablissement: 'Escape démo',
+    date: '24/08/2026',
+    heure: '18:30',
+    salle: 'Salle démo',
+    location_id: '1',
+    cache_key: 'demo-session',
+    booking_id: 'demo-booking',
+    start: '2026-08-24 18:30:00',
+    end: '2026-08-24 19:30:00',
+    room_id: 'demo-room'
+  },
+  planningAssignment: {
+    etablissement: 'Escape démo',
+    date: '24/08/2026',
+    statut: 'Réservé',
     heure: '18:30',
     salle: 'Salle démo',
     client: 'Camille MARTIN',

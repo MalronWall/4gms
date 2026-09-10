@@ -147,6 +147,8 @@ export const createDatabase = (dataDir: string) => {
       location_id INTEGER NOT NULL,
       external_id TEXT NOT NULL,
       name TEXT NOT NULL,
+      color TEXT,
+      mobile_phone TEXT,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (location_id, external_id),
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
@@ -209,6 +211,8 @@ export const createDatabase = (dataDir: string) => {
       available_on_call INTEGER NOT NULL DEFAULT 0,
       session_is_recorded INTEGER,
       session_status TEXT,
+      group_photo_url TEXT,
+      is_closing INTEGER NOT NULL DEFAULT 0,
       synced_at TEXT NOT NULL,
       PRIMARY KEY (location_id, cache_key),
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
@@ -246,6 +250,8 @@ export const createDatabase = (dataDir: string) => {
       session_is_recorded INTEGER,
       session_status TEXT,
       icon_urls_json TEXT NOT NULL DEFAULT '[]',
+      group_photo_url TEXT,
+      is_closing INTEGER NOT NULL DEFAULT 0,
       synced_at TEXT NOT NULL,
       PRIMARY KEY (location_id, cache_key),
       FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
@@ -557,7 +563,9 @@ export const createDatabase = (dataDir: string) => {
     ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['available_on_call', 'INTEGER NOT NULL DEFAULT 0'],
     ['session_is_recorded', 'INTEGER'],
-    ['session_status', 'TEXT']
+    ['session_status', 'TEXT'],
+    ['group_photo_url', 'TEXT'],
+    ['is_closing', 'INTEGER NOT NULL DEFAULT 0']
   ] as const
   const planningCacheSchemaChanged = planningCacheMigrations.some(([column]) =>
     !planningCacheColumns.some(existing => existing.name === column)
@@ -594,12 +602,26 @@ export const createDatabase = (dataDir: string) => {
     ['available_on_call', 'INTEGER NOT NULL DEFAULT 0'],
     ['session_is_recorded', 'INTEGER'],
     ['session_status', 'TEXT'],
-    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"]
+    ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"],
+    ['group_photo_url', 'TEXT'],
+    ['is_closing', 'INTEGER NOT NULL DEFAULT 0']
   ] as const
 
   for (const [column, type] of planningHistoryMigrations) {
     if (!planningHistoryColumns.some(existing => existing.name === column)) {
       database.exec(`ALTER TABLE planning_history ADD COLUMN ${column} ${type}`)
+    }
+  }
+
+  const gmMemberColumns = database.prepare('PRAGMA table_info(gm_members)').all() as Array<{ name: string }>
+  const gmMemberMigrations = [
+    ['color', 'TEXT'],
+    ['mobile_phone', 'TEXT']
+  ] as const
+
+  for (const [column, type] of gmMemberMigrations) {
+    if (!gmMemberColumns.some(existing => existing.name === column)) {
+      database.exec(`ALTER TABLE gm_members ADD COLUMN ${column} ${type}`)
     }
   }
 
@@ -1072,6 +1094,7 @@ export const listFeedbackPage = (
   filters: {
     userId?: number | null
     status?: 'all' | FeedbackStatus | FeedbackStatus[]
+    search?: string
     sort?: 'asc' | 'desc'
     page?: number
     pageSize?: number
@@ -1084,6 +1107,7 @@ export const listFeedbackPage = (
   const sort = filters.sort === 'asc' ? 'ASC' : 'DESC'
   const pageSize = Math.min(Math.max(filters.pageSize ?? 10, 1), 100)
   const requestedPage = Math.max(filters.page ?? 1, 1)
+  const search = filters.search?.trim().slice(0, 200) || ''
 
   if (userId !== null) {
     clauses.push('feedback.user_id = ?')
@@ -1103,8 +1127,23 @@ export const listFeedbackPage = (
     values.push(status)
   }
 
+  if (search) {
+    const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    clauses.push(`(
+      COALESCE(feedback.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE
+      OR feedback.message LIKE ? ESCAPE '\\' COLLATE NOCASE
+      OR users.email LIKE ? ESCAPE '\\' COLLATE NOCASE
+    )`)
+    values.push(pattern, pattern, pattern)
+  }
+
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
-  const countRow = database.prepare(`SELECT COUNT(*) AS count FROM user_feedback feedback ${where}`).get(...values) as { count: number }
+  const countRow = database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM user_feedback feedback
+    INNER JOIN users ON users.id = feedback.user_id
+    ${where}
+  `).get(...values) as { count: number }
   const total = countRow.count
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const page = Math.min(requestedPage, totalPages)
@@ -1121,11 +1160,31 @@ export const listFeedbackPage = (
   return { entries, page, pageSize, total, totalPages }
 }
 
-// Change the triage state of one feedback entry.
-export const setFeedbackStatus = (database: AppDatabase, id: number, status: FeedbackStatus) => {
-  database.prepare('UPDATE user_feedback SET status = ?, updated_at = ? WHERE id = ?').run(status, new Date().toISOString(), id)
+// Edit feedback content and/or workflow state as one database update.
+export const updateFeedback = (
+  database: AppDatabase,
+  id: number,
+  values: { title?: string | null; message?: string; status?: FeedbackStatus }
+) => {
+  const existing = listFeedback(database).find(entry => entry.id === id)
+  if (!existing) return null
+
+  database.prepare(`
+    UPDATE user_feedback
+    SET title = ?, message = ?, status = ?, updated_at = ?
+    WHERE id = ?
+  `).run(
+    values.title === undefined ? existing.title : values.title,
+    values.message === undefined ? existing.message : values.message,
+    values.status ?? existing.status,
+    new Date().toISOString(),
+    id
+  )
   return listFeedback(database).find(entry => entry.id === id) ?? null
 }
+
+// Change the triage state of one feedback entry.
+export const setFeedbackStatus = (database: AppDatabase, id: number, status: FeedbackStatus) => updateFeedback(database, id, { status })
 
 // Remove one feedback entry permanently.
 export const deleteFeedback = (database: AppDatabase, id: number) => database.prepare('DELETE FROM user_feedback WHERE id = ?').run(id).changes > 0
@@ -1521,15 +1580,28 @@ export const getEncryptedCredentials = (database: AppDatabase, locationId: numbe
 // Replace the cached Game Master list for one location atomically.
 export const replaceGmMembers = (database: AppDatabase, locationId: number, members: GmMember[]) => {
   const now = new Date().toISOString()
+  const existingMembers = new Map((database.prepare(`
+    SELECT external_id AS externalId, name, color, mobile_phone AS mobilePhone
+    FROM gm_members
+    WHERE location_id = ?
+  `).all(locationId) as GmMember[]).map(member => [member.externalId, member]))
   const transaction = database.transaction(() => {
     database.prepare('DELETE FROM gm_members WHERE location_id = ?').run(locationId)
     const insert = database.prepare(`
-      INSERT INTO gm_members (location_id, external_id, name, updated_at)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO gm_members (location_id, external_id, name, color, mobile_phone, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
     `)
 
     for (const member of members) {
-      insert.run(locationId, member.externalId, member.name, now)
+      const existing = existingMembers.get(member.externalId)
+      insert.run(
+        locationId,
+        member.externalId,
+        member.name,
+        member.color ?? existing?.color ?? null,
+        member.mobilePhone ?? existing?.mobilePhone ?? null,
+        now
+      )
     }
 
     database.prepare(`
@@ -1554,12 +1626,21 @@ export const setGmSyncError = (database: AppDatabase, locationId: number, error:
 // List cached Game Masters for one location.
 export const listGmMembers = (database: AppDatabase, locationId: number) => database
   .prepare(`
-    SELECT external_id AS externalId, name
+    SELECT external_id AS externalId, name, color, mobile_phone AS mobilePhone
     FROM gm_members
     WHERE location_id = ?
     ORDER BY name COLLATE NOCASE
   `)
-  .all(locationId) as GmMember[]
+  .all(locationId)
+  .map(row => {
+    const member = row as { externalId: string; name: string; color: string | null; mobilePhone: string | null }
+    return {
+      externalId: member.externalId,
+      name: member.name,
+      ...(member.color ? { color: member.color } : {}),
+      ...(member.mobilePhone ? { mobilePhone: member.mobilePhone } : {})
+    }
+  }) as GmMember[]
 
 // Check whether a Game Master belongs to a location.
 export const gmMemberExists = (database: AppDatabase, locationId: number, gmExternalId: string) => {
@@ -1862,6 +1943,8 @@ interface PlanningCacheRow {
   available_on_call: number
   session_is_recorded: number | null
   session_status: string | null
+  group_photo_url: string | null
+  is_closing: number
 }
 
 // Convert one persisted planning cache row into the shared application model.
@@ -1932,7 +2015,9 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     bookingSource: row.booking_source,
     availableOnCall: row.available_on_call === 1,
     isSessionRecorded: row.session_is_recorded === null ? null : row.session_is_recorded === 1,
-    sessionStatus: row.session_status
+    sessionStatus: row.session_status,
+    ...(row.group_photo_url ? { groupPhotoUrl: row.group_photo_url } : {}),
+    ...(row.is_closing === 1 ? { isClosing: true } : {})
   }
 }
 
@@ -1968,7 +2053,9 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       booking_source,
       available_on_call,
       session_is_recorded,
-      session_status
+      session_status,
+      group_photo_url,
+      is_closing
     FROM planning_cache
     WHERE location_id = ?
     ORDER BY start_at ASC, room_name COLLATE NOCASE ASC
@@ -2018,8 +2105,10 @@ export const replacePlanningCache = (
         available_on_call,
         session_is_recorded,
         session_status,
+        group_photo_url,
+        is_closing,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -2054,6 +2143,8 @@ export const replacePlanningCache = (
         item.availableOnCall ? 1 : 0,
         item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
         item.sessionStatus ?? null,
+        item.groupPhotoUrl ?? null,
+        item.isClosing ? 1 : 0,
         syncedAt
       )
     }
@@ -2131,8 +2222,10 @@ export const replacePlanningCacheRange = (
         available_on_call,
         session_is_recorded,
         session_status,
+        group_photo_url,
+        is_closing,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -2167,6 +2260,8 @@ export const replacePlanningCacheRange = (
         item.availableOnCall ? 1 : 0,
         item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
         item.sessionStatus ?? null,
+        item.groupPhotoUrl ?? null,
+        item.isClosing ? 1 : 0,
         syncedAt
       )
     }
@@ -2188,15 +2283,17 @@ export const setPlanningSyncError = (database: AppDatabase, locationId: number, 
 export const mergeGmMembers = (database: AppDatabase, locationId: number, members: GmMember[]) => {
   const now = new Date().toISOString()
   const upsert = database.prepare(`
-    INSERT INTO gm_members (location_id, external_id, name, updated_at)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO gm_members (location_id, external_id, name, color, mobile_phone, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(location_id, external_id) DO UPDATE SET
       name = excluded.name,
+      color = COALESCE(excluded.color, gm_members.color),
+      mobile_phone = COALESCE(excluded.mobile_phone, gm_members.mobile_phone),
       updated_at = excluded.updated_at
   `)
   const transaction = database.transaction(() => {
     for (const member of members) {
-      upsert.run(locationId, member.externalId, member.name, now)
+      upsert.run(locationId, member.externalId, member.name, member.color ?? null, member.mobilePhone ?? null, now)
     }
 
     if (members.length > 0) {
@@ -3005,8 +3102,9 @@ export const upsertPlanningHistory = (
       phone_number, customer_email, booking_observation, client_observation,
       observations, payment_status, remaining_due, amount_paid, amount_total,
       booking_id, booking_reference, booking_source, available_on_call,
-      session_is_recorded, session_status, icon_urls_json, synced_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      session_is_recorded, session_status, icon_urls_json, group_photo_url,
+      is_closing, synced_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(location_id, cache_key) DO UPDATE SET
       event_id = excluded.event_id,
       start_at = excluded.start_at,
@@ -3034,6 +3132,8 @@ export const upsertPlanningHistory = (
       session_is_recorded = excluded.session_is_recorded,
       session_status = excluded.session_status,
       icon_urls_json = excluded.icon_urls_json,
+      group_photo_url = excluded.group_photo_url,
+      is_closing = excluded.is_closing,
       synced_at = excluded.synced_at
   `)
   const transaction = database.transaction(() => {
@@ -3081,6 +3181,8 @@ export const upsertPlanningHistory = (
         item.isSessionRecorded === true ? 1 : item.isSessionRecorded === false ? 0 : null,
         item.sessionStatus ?? null,
         JSON.stringify(item.iconUrls ?? []),
+        item.groupPhotoUrl ?? null,
+        item.isClosing ? 1 : 0,
         syncedAt
       )
     }
@@ -3155,6 +3257,8 @@ interface PlanningHistoryRow {
   session_is_recorded: number | null
   session_status: string | null
   icon_urls_json: string
+  group_photo_url: string | null
+  is_closing: number
   synced_at: string
 }
 
@@ -3164,7 +3268,8 @@ const planningHistorySelect = `
   phone_number, customer_email, booking_observation, client_observation,
   observations, payment_status, remaining_due, amount_paid, amount_total,
   booking_id, booking_reference, booking_source, available_on_call,
-  session_is_recorded, session_status, icon_urls_json, synced_at
+  session_is_recorded, session_status, icon_urls_json, group_photo_url,
+  is_closing, synced_at
 `
 
 // Convert one Stats history row back into the complete Planning item used by every layout.
@@ -3214,6 +3319,8 @@ const mapPlanningHistoryRow = (row: PlanningHistoryRow) => {
     isSessionRecorded: row.session_is_recorded === null ? null : row.session_is_recorded === 1,
     sessionStatus: row.session_status,
     iconUrls,
+    ...(row.group_photo_url ? { groupPhotoUrl: row.group_photo_url } : {}),
+    ...(row.is_closing === 1 ? { isClosing: true } : {}),
     syncedAt: row.synced_at
   }
 }

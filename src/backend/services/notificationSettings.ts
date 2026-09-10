@@ -1,6 +1,13 @@
 import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 
-export type NotificationTemplateKind = 'planningReservation' | 'sessionReminder' | 'gmAlert' | 'gmArrival' | 'feedback'
+export type NotificationTemplateKind =
+  | 'planningReservation'
+  | 'planningClosure'
+  | 'planningAssignment'
+  | 'sessionReminder'
+  | 'gmAlert'
+  | 'gmArrival'
+  | 'feedback'
 
 export interface NotificationTemplate {
   source: string
@@ -12,6 +19,8 @@ export interface NotificationTemplate {
 
 export interface NotificationTemplates {
   planningReservation: NotificationTemplate
+  planningClosure: NotificationTemplate
+  planningAssignment: NotificationTemplate
   sessionReminder: NotificationTemplate
   gmAlert: NotificationTemplate
   gmArrival: NotificationTemplate
@@ -22,6 +31,8 @@ const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
+  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'heure', 'salle']),
+  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
   sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
@@ -30,6 +41,8 @@ const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
 
 const CLICK_PATH_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
+  planningClosure: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
+  planningAssignment: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
   sessionReminder: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
   gmAlert: new Set(['location_id', 'room_id']),
   gmArrival: new Set(['location_id', 'room_id']),
@@ -38,6 +51,8 @@ const CLICK_PATH_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
 
 export const DEFAULT_NOTIFICATION_CLICK_PATHS: Record<NotificationTemplateKind, string> = {
   planningReservation: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
+  planningClosure: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
+  planningAssignment: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
   sessionReminder: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}',
   gmAlert: '/planning?locationId={location_id}',
   gmArrival: '/planning?locationId={location_id}',
@@ -51,6 +66,20 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
     body: '{date} à {heure} · {salle} · {client}',
     requireInteraction: false,
     clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningReservation
+  },
+  planningClosure: {
+    source: '',
+    title: 'Créneau fermé · {salle}',
+    body: 'Le {date} à {heure}',
+    requireInteraction: false,
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningClosure
+  },
+  planningAssignment: {
+    source: '',
+    title: 'Attribution · {salle}',
+    body: 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}',
+    requireInteraction: false,
+    clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningAssignment
   },
   sessionReminder: {
     source: '',
@@ -194,6 +223,12 @@ export const parseNotificationTemplates = (value: unknown): NotificationTemplate
 
   return {
     planningReservation: parseTemplate('planningReservation', record.planningReservation),
+    planningClosure: record.planningClosure === undefined
+      ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).planningClosure
+      : parseTemplate('planningClosure', record.planningClosure),
+    planningAssignment: record.planningAssignment === undefined
+      ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).planningAssignment
+      : parseTemplate('planningAssignment', record.planningAssignment),
     sessionReminder: record.sessionReminder === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).sessionReminder
       : parseTemplate('sessionReminder', record.sessionReminder),
@@ -241,9 +276,11 @@ const cleanRenderedLine = (value: string) => value
 // Preserve administrator-authored line breaks while cleaning each individual notification line.
 const cleanRenderedText = (value: string) => value
   .replace(/\r\n?/g, '\n')
+  .replace(/·(?=\s*\n)/g, '\uE000')
   .split('\n')
   .map(cleanRenderedLine)
   .join('\n')
+  .replace(/\uE000/g, '·')
   .replace(/^\n+|\n+$/g, '')
 
 // Render one customizable field from a bounded placeholder dictionary.

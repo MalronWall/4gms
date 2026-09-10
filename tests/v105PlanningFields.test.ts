@@ -39,6 +39,7 @@ describe('v1.0.5 planning booking metadata', () => {
     expect(fourEscape).toContain("'public_observations'")
     expect(fourEscape).toContain('parseOrderCommentsTemplate')
     expect(fourEscape).toContain('observations: formatPlanningComments(bookingObservation, clientObservation)')
-    expect(fourEscape).toContain('iconUrls: extractIconUrls(rawEvent)')
+    expect(fourEscape).toContain('const iconUrls = extractIconUrls(rawEvent)')
+    expect(fourEscape).toContain('groupPhotoUrl: sessionRecorded === true ? iconUrls[0] ?? null : null')
   })
 })

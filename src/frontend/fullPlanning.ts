@@ -12,6 +12,13 @@ export interface FullPlanningListEntry {
   }>
 }
 
+export interface PlanningGmBadge {
+  externalId: string
+  name: string
+  initials: string
+  color: string | null
+}
+
 // Normalize text for accent-insensitive identity and planning searches.
 export const normalizePlanningSearch = (value: string) => value
   .normalize('NFD')
@@ -38,18 +45,60 @@ export const getPlanningGmNames = (item: PlanningItem, members: GmMember[]) => {
     .sort((left, right) => left.localeCompare(right, 'fr', { sensitivity: 'base' }))
 }
 
+const getPlanningGmNameInitials = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 1) return parts[0]?.slice(0, 2).toUpperCase() || '—'
+  return `${parts[0]?.[0] || ''}${parts[parts.length - 1]?.[0] || ''}`.toUpperCase()
+}
+
+// Build one colored badge per distinct Game Master name while collapsing cross-premise aliases.
+export const getPlanningGmBadges = (item: PlanningItem, members: GmMember[]): PlanningGmBadge[] => {
+  const badges = new Map<string, PlanningGmBadge>()
+
+  for (const externalId of item.gmExternalIds) {
+    const member = members.find(candidate => candidate.externalId === externalId)
+    if (!member) continue
+    const key = normalizePlanningSearch(member.name)
+    const existing = badges.get(key)
+    const coloredAlias = members.find(candidate => normalizePlanningSearch(candidate.name) === key && candidate.color)
+    badges.set(key, {
+      externalId: existing?.externalId || member.externalId,
+      name: existing?.name || member.name,
+      initials: getPlanningGmNameInitials(member.name),
+      color: existing?.color || member.color || coloredAlias?.color || null
+    })
+  }
+
+  return [...badges.values()].sort((left, right) => left.name.localeCompare(right.name, 'fr', { sensitivity: 'base' }))
+}
+
 // Build short Game Master initials for the compact full-planning table cells.
 export const getPlanningGmInitials = (item: PlanningItem, members: GmMember[]) => {
-  const names = getPlanningGmNames(item, members)
-  if (names.length === 0) return '—'
+  const badges = getPlanningGmBadges(item, members)
+  return badges.length > 0 ? badges.map(badge => badge.initials).join('/') : '—'
+}
 
-  return names
-    .map(name => {
-      const parts = name.trim().split(/\s+/).filter(Boolean)
-      if (parts.length === 1) return parts[0]?.slice(0, 2).toUpperCase() || '—'
-      return `${parts[0]?.[0] || ''}${parts[parts.length - 1]?.[0] || ''}`.toUpperCase()
-    })
-    .join('/')
+const normalizeObservation = (value: string) => normalizePlanningSearch(value)
+  .replace(/^observation\s*:\s*/, '')
+  .replace(/\s+/g, ' ')
+
+// Remove the generated Planning copy when its content already appears in the dedicated observation fields.
+export const getUniquePlanningObservation = (item: PlanningItem) => {
+  const planning = item.observations?.trim()
+  if (!planning) return null
+  const duplicates = new Set([
+    item.bookingObservation,
+    item.clientObservation,
+    ...(item.orderComments ?? []).map(comment => comment.content)
+  ].filter((value): value is string => Boolean(value?.trim())).map(normalizeObservation))
+  const uniqueLines = planning.split('\n').filter(line => {
+    const normalized = normalizeObservation(line)
+    if (!normalized || duplicates.has(normalized)) return false
+    if ((item.orderComments?.length ?? 0) > 0 && /commentaire/.test(normalized) && /[^a-z0-9]?\d+/.test(normalized)) return false
+    return ![...duplicates].some(duplicate => duplicate && normalized.endsWith(duplicate))
+  })
+
+  return uniqueLines.join('\n').trim() || null
 }
 
 // Treat every available comment-like source as a reason to highlight an unrecorded reservation.

@@ -8,7 +8,7 @@ import {
   listFeedback,
   listFeedbackPage,
   listFeedbackUsers,
-  setFeedbackStatus,
+  updateFeedback,
   type AppDatabase,
   type FeedbackStatus
 } from '../lib/database.js'
@@ -80,6 +80,7 @@ export const registerFeedbackRoutes = (
       userId?: unknown
       status?: unknown
       statuses?: unknown
+      search?: unknown
       sort?: unknown
       page?: unknown
       pageSize?: unknown
@@ -96,6 +97,7 @@ export const registerFeedbackRoutes = (
     const page = listFeedbackPage(database, {
       userId: Number.isInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null,
       status,
+      search: typeof query.search === 'string' ? query.search : '',
       sort: query.sort === 'asc' ? 'asc' : 'desc',
       page: Number.isInteger(parsedPage) ? parsedPage : 1,
       pageSize: [10, 25, 50, 100].includes(parsedPageSize) ? parsedPageSize : 10
@@ -150,9 +152,33 @@ export const registerFeedbackRoutes = (
   app.put<{ Params: FeedbackParams }>('/api/admin/feedback/:id', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) return
     const id = Number.parseInt(request.params.id, 10)
-    const status = (request.body as { status?: unknown }).status
-    if (!Number.isInteger(id) || !['backlog', 'in_progress', 'resolved'].includes(String(status))) return reply.code(400).send({ message: 'Retour invalide' })
-    const feedback = setFeedbackStatus(database, id, status as FeedbackStatus)
+    if (!Number.isInteger(id) || id <= 0) return reply.code(400).send({ message: 'Retour invalide' })
+    const body = request.body as { status?: unknown; title?: unknown; message?: unknown }
+    const values: { status?: FeedbackStatus; title?: string | null; message?: string } = {}
+
+    if (body.status !== undefined) {
+      if (!['pending', 'backlog', 'in_progress', 'resolved'].includes(String(body.status))) {
+        return reply.code(400).send({ message: 'Statut de retour invalide' })
+      }
+      values.status = body.status as FeedbackStatus
+    }
+
+    if (body.title !== undefined) {
+      if (typeof body.title !== 'string') return reply.code(400).send({ message: 'Titre de retour invalide' })
+      const title = body.title.trim()
+      if (title.length > 160) return reply.code(400).send({ message: 'Le titre ne doit pas dépasser 160 caractères' })
+      values.title = title || null
+    }
+
+    if (body.message !== undefined) {
+      if (typeof body.message !== 'string') return reply.code(400).send({ message: 'Message de retour invalide' })
+      const message = body.message.trim()
+      if (!message || message.length > 5000) return reply.code(400).send({ message: 'Le retour doit contenir entre 1 et 5000 caractères' })
+      values.message = message
+    }
+
+    if (Object.keys(values).length === 0) return reply.code(400).send({ message: 'Aucune modification de retour fournie' })
+    const feedback = updateFeedback(database, id, values)
     if (!feedback) return reply.code(404).send({ message: 'Retour introuvable' })
     realtimeService.publish({ type: 'feedback-updated', feedbackId: id })
     return { success: true, feedback }

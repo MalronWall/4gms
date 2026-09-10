@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  classifyPlanningTransitionTemplate,
   classifyReservationNotification,
   findReservationTransitions
 } from '../src/backend/services/planningSyncService.js'
@@ -125,6 +126,24 @@ describe('planning reservation transitions', () => {
     expect(transitions).toHaveLength(1)
     expect(classifyReservationNotification(transitions[0]!, new Set(['gm-old']))).toBe('cancellation')
     expect(classifyReservationNotification(transitions[0]!, new Set(['gm-new']))).toBe('booked')
+    expect(classifyPlanningTransitionTemplate(transitions[0]!, new Set(['gm-old']))).toBe('reservation')
+    expect(classifyPlanningTransitionTemplate(transitions[0]!, new Set(['gm-new']))).toBe('assignment')
+  })
+
+  it('uses specialized templates for explicit closures and assignment of an existing unassigned booking', () => {
+    const closure = findReservationTransitions(
+      [item(false, 'not_applicable')],
+      [item(false, 'not_applicable', { isClosing: true })]
+    )[0]
+    expect(closure).toBeDefined()
+    expect(classifyPlanningTransitionTemplate(closure!, new Set(['gm-a']))).toBe('closure')
+
+    const assignment = findReservationTransitions(
+      [item(true, 'paid', { gmExternalIds: [] })],
+      [item(true, 'paid', { gmExternalIds: ['gm-a'] })]
+    )[0]
+    expect(assignment).toBeDefined()
+    expect(classifyPlanningTransitionTemplate(assignment!, new Set(['gm-a']))).toBe('assignment')
   })
 
   it('matches moved bookings by stable id and reports truly missing booked sessions once', () => {

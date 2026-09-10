@@ -68,4 +68,58 @@ describe('Game Master synchronization safety', () => {
       database.close()
     }
   })
+
+  it('follows each member profile and persists avatar color plus mobile phone metadata', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), '4gms-gm-profile-sync-'))
+    directories.push(directory)
+    const database = createDatabase(directory)
+    const encryptionKey = Buffer.alloc(32, 28)
+    const locationId = insertLocation(database, {
+      label: 'GM Profile Escape',
+      baseUrl: 'https://gm-profile.4escape.io'
+    })
+    const username = encryptValue('admin@example.com', encryptionKey)
+    const password = encryptValue('password', encryptionKey)
+
+    replaceLocationPremises(database, locationId, [{ id: 'premise-1', name: 'Main premise' }])
+    upsertEncryptedCredentials(database, locationId, {
+      usernameCiphertext: username.ciphertext,
+      usernameIv: username.iv,
+      usernameTag: username.tag,
+      passwordCiphertext: password.ciphertext,
+      passwordIv: password.iv,
+      passwordTag: password.tag
+    })
+
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input)
+
+      if (url.endsWith('/login') && init.method === 'POST') return new Response('', { status: 302 })
+      if (url.endsWith('/login')) return new Response('<html><body><select name="premise"></select></body></html>')
+      if (url.endsWith('/admin/rooms/members')) {
+        return new Response('<a href="/admin/organizations/org-1/members/649da18bb5170c680549d995/show">Mathys GIMENEZ</a>')
+      }
+      if (url.endsWith('/admin/organizations/org-1/members/649da18bb5170c680549d995/show')) {
+        return new Response(`
+          <img class="avatar" data-color="#14b8a6">
+          <input name="phone" value="05 56 00 00 00">
+          <input name="phone_mobile" value="07 11 22 33 44">
+        `)
+      }
+      if (url.includes('/admin/planning')) return new Response('<html><body>No planning members</body></html>')
+      return new Response('Not found', { status: 404 })
+    }
+
+    try {
+      await syncLocationMembers(database, encryptionKey, locationId)
+      expect(listGmMembers(database, locationId)).toEqual([{
+        externalId: '649da18bb5170c680549d995',
+        name: 'Mathys GIMENEZ',
+        color: '#14B8A6',
+        mobilePhone: '+33711223344'
+      }])
+    } finally {
+      database.close()
+    }
+  })
 })

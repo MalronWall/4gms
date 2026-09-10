@@ -9,6 +9,8 @@ export interface User {
 export interface GmMember {
   externalId: string
   name: string
+  color?: string | null
+  mobilePhone?: string | null
 }
 
 export interface Premise {
@@ -187,6 +189,8 @@ export interface PlanningItem {
   availableOnCall?: boolean
   isSessionRecorded?: boolean | null
   sessionStatus?: string | null
+  groupPhotoUrl?: string | null
+  isClosing?: boolean
   isNotificationTombstone?: boolean
 }
 
@@ -329,6 +333,8 @@ export interface NotificationTemplate {
 
 export interface NotificationTemplates {
   planningReservation: NotificationTemplate
+  planningClosure: NotificationTemplate
+  planningAssignment: NotificationTemplate
   sessionReminder: NotificationTemplate
   gmAlert: NotificationTemplate
   gmArrival: NotificationTemplate

@@ -36,6 +36,8 @@ export interface EscapeCredentials {
 export interface GmMember {
   externalId: string
   name: string
+  color?: string | null
+  mobilePhone?: string | null
 }
 
 export interface AdminUserProfile {
@@ -148,6 +150,8 @@ export interface PlanningItem {
   isSessionRecorded?: boolean | null
   sessionStatus?: string | null
   iconUrls?: string[]
+  groupPhotoUrl?: string | null
+  isClosing?: boolean
 }
 
 export type PlanningViewMode = 'cards' | 'table' | 'timeline'

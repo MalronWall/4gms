@@ -294,11 +294,12 @@ Flux utilisé :
 3. `POST /login`
 4. conservation du cookie de session uniquement côté backend
 5. `GET /admin/rooms/members`
-6. `GET /admin/planning?date=YYYY-MM-DD`
-7. extraction des salles et de `window.App.BookingData.members`
-8. `POST /admin/planning/json` en `application/x-www-form-urlencoded`
-9. une requête `timelineDay` par journée avec tous les `premises[]` du site dans la même requête
-10. pour le Planning uniquement, un `POST /admin/comments/listing/order/:orderId/template` par commande distincte, avec concurrence bornée et réutilisation de la même session authentifiée
+6. `GET` de chaque lien `/members/:id/show` trouvé, afin de lire la couleur d’avatar et le seul téléphone mobile éventuel
+7. `GET /admin/planning?date=YYYY-MM-DD`
+8. extraction des salles et de `window.App.BookingData.members`
+9. `POST /admin/planning/json` en `application/x-www-form-urlencoded`
+10. une requête `timelineDay` par journée avec tous les `premises[]` du site dans la même requête
+11. pour le Planning uniquement, un `POST /admin/comments/listing/order/:orderId/template` par commande distincte, avec concurrence bornée et réutilisation de la même session authentifiée
 
 Le parseur utilise notamment les formes réellement observées :
 
@@ -314,6 +315,7 @@ Le parseur utilise notamment les formes réellement observées :
 - `booking.order.public_observations` pour le commentaire public du client
 - `booking.order._id` pour charger les éventuels commentaires de commande depuis leur fragment HTML dédié
 - `bookingIcons` pour les photos de réservation : les tokens entièrement en majuscules sont des marqueurs 4escape et sont ignorés ; les autres IDs sont transformés en `https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/<ID>`
+- `booking.is_closing` et `booking.is_closing_holiday` pour identifier un créneau fermé ; `closing-event` reste un repli et une fermeture n’est pas comptée comme réservation
 - fragments HTML et autres métadonnées structurées d'image (`photo`, `image`, `picture`, `attachment`, etc.) conservés en fallback, avec exclusion des avatars et des visuels de salle
 - `booking.order.aggregate_amount_due`
 - `booking.order.reference`
@@ -388,7 +390,7 @@ Les cinq tâches sont vérifiées chaque minute afin qu'un horaire calendrier ou
 
 Le dernier essai automatique est mémorisé séparément du dernier succès. Une erreur 4escape conserve donc le cache et le checkpoint de rattrapage, puis la tâche attend sa prochaine échéance configurée au lieu de recommencer toutes les minutes.
 
-Un rafraîchissement Game Masters qui ne trouve soudainement aucun membre est considéré comme invalide et conserve la liste précédente. Les backfills Stats demandés par le polling appliquent eux aussi un court délai après un échec, afin qu'une panne 4escape ne déclenche pas un nouveau remplissage complet toutes les 20 secondes.
+Un rafraîchissement Game Masters qui ne trouve soudainement aucun membre est considéré comme invalide et conserve la liste précédente. Pour chaque membre, sa page de profil fournit `img.avatar[data-color]` et, lorsqu’il existe, son numéro mobile français en 06/07 ; les fixes sont ignorés et les valeurs précédentes restent conservées si une fiche individuelle échoue. Les backfills Stats demandés par le polling appliquent eux aussi un court délai après un échec, afin qu'une panne 4escape ne déclenche pas un nouveau remplissage complet toutes les 20 secondes.
 
 Chaque ligne possède aussi un bouton `Forcer actualisation`. Les portées de `Planning de la journée` (`0` à `30` jours précédents), `Plannings en cache` (`1` à `4` semaines calendaires) et `Stats` (`14` à `92` jours précédents) sont modifiables sur place. Les deux semaines Stats minimales garantissent la file des sessions restant à enregistrer. Le bouton utilise immédiatement la valeur affichée sans l'enregistrer ; `Enregistrer` conserve ensemble la planification et la portée pour les prochains passages automatiques.
 
@@ -408,9 +410,9 @@ Dans l'en-tête du Planning, le compact d'identité GM est directement interacti
 
 Le bouton outlined `Voir planning entier`, placé entre les créneaux attribués et l'identité sur écran large et à droite des créneaux sur mobile, ouvre une modale plein écran. Son header permet de passer au jour précédent/suivant ou de choisir directement une date ; la route conserve cette date. La journée respecte toujours la préférence utilisateur (`00:00 → 00:00` ou `06:00 → 06:00`). 4GMs utilise d'abord le cache Planning lorsqu'il couvre la journée, puis l'historique Stats pour les journées passées encore comprises dans les trois mois Stats autorisés et réellement backfillées ; une date hors de ces couvertures est lue directement sur 4escape avec un message explicite, sans enregistrer ce snapshot temporaire dans `planning_cache` ni `planning_history`.
 
-La vue `Tableau`, ouverte par défaut, affiche les salles en lignes et une timeline en colonnes avec des repères fixes toutes les 30 minutes en paysage et toutes les 1 heure en portrait. Les libellés utilisent la notation compacte `18h` pour une heure pleine et `18h30` pour une demi-heure. Chaque vrai créneau conserve ses minutes réelles : sa barre démarre et se termine proportionnellement entre ces repères et occupe exactement sa durée (par exemple 18:05 → 18:35 commence légèrement après 18h et finit légèrement après 18h30). Si plusieurs créneaux d'une même salle se chevauchent, ils sont automatiquement répartis sur autant de lignes verticales que nécessaire ; deux créneaux qui se suivent exactement restent sur la même ligne. Le fond de la timeline reste transparent ; seuls les créneaux réellement présents sont colorés : gris lorsqu'ils ne sont pas réservés, vert pour une réservation enregistrée, rose pour une réservation non enregistrée, orange lorsqu'une réservation non enregistrée contient un commentaire ou une observation, `💲` lorsqu'un paiement est incomplet et `📞` lorsqu'un créneau est en appel. Sur un mobile étroit tactile en portrait, l'indication reste `Tourner votre écran pour mieux voir` et le tableau passe automatiquement en affichage compact sur toute la largeur disponible, sans switch ni scroll horizontal : colonnes minimales et créneaux présentant verticalement leur début (`xxh`, puis `yym`), les initiales GM, puis une ligne centrée d'indicateurs dans l'ordre `📞` puis `💲`. En paysage, l'heure de début utilise `18h05`, les initiales GM sont affichées dessous puis les éventuels indicateurs `📞` et `💲` sur une troisième ligne, toujours dans cet ordre. Un geste vertical commencé directement sur le tableau fait toujours défiler la modale plein écran et la page située derrière reste verrouillée. Les salles tronquées révèlent leur nom complet dans un tooltip flottant non rogné, fermé après trois secondes ou au prochain clic extérieur.
+La vue `Tableau`, ouverte par défaut, affiche les salles en lignes et une timeline en colonnes avec des repères fixes toutes les 30 minutes en paysage et toutes les 1 heure en portrait. Les libellés utilisent la notation compacte `18h` pour une heure pleine et `18h30` pour une demi-heure. Chaque vrai créneau conserve ses minutes réelles : sa barre démarre et se termine proportionnellement entre ces repères et occupe exactement sa durée (par exemple 18:05 → 18:35 commence légèrement après 18h et finit légèrement après 18h30). Si plusieurs créneaux d'une même salle se chevauchent, ils sont automatiquement répartis sur autant de lignes verticales que nécessaire ; deux créneaux qui se suivent exactement restent sur la même ligne. Le fond de la timeline reste transparent ; seuls les créneaux réellement présents sont colorés : gris lorsqu'ils ne sont pas réservés, vert pour une réservation enregistrée, rose pour une réservation non enregistrée, orange lorsqu'une réservation non enregistrée contient un commentaire ou une observation, `💲` lorsqu'un paiement est incomplet et `📞` lorsqu'un créneau est en appel. Les initiales de chaque GM apparaissent dans un petit carré avec 1 px de padding et la couleur `data-color` de son avatar 4escape. Sur un mobile étroit tactile en portrait, l'indication reste `Tourner votre écran pour mieux voir` et le tableau passe automatiquement en affichage compact sur toute la largeur disponible, sans switch ni scroll horizontal : colonnes minimales et créneaux présentant verticalement leur début (`xxh`, puis `yym`), les badges GM, puis une ligne centrée d'indicateurs dans l'ordre `📞` puis `💲`. En paysage, l'heure de début utilise `18h05`, les badges GM sont affichés dessous puis les éventuels indicateurs `📞` et `💲` sur une troisième ligne, toujours dans cet ordre. Un geste vertical commencé directement sur le tableau fait toujours défiler la modale plein écran et la page située derrière reste verrouillée. Les salles tronquées révèlent leur nom complet dans un tooltip flottant non rogné, fermé après trois secondes ou au prochain clic extérieur.
 
-La vue `Liste` propose `Par GM` puis `Par salle`. Chaque groupe est un `details/summary` fermé par défaut, les groupes restent alphabétiques et leurs créneaux chronologiques. Une barre de la couleur principale sépare les parties déjà terminées des parties courantes/à venir ; une partie actuellement en cours est entourée de cette même couleur. Un clic sur un créneau ouvre ses informations complètes (client, contact, paiement, commentaires, images, statut, GM, horaires, etc.) sans appliquer les cases d'affichage du Planning principal. Ces deux niveaux de modale possèdent des routes canoniques restaurables.
+La vue `Liste` propose `Par GM` puis `Par salle`. Chaque groupe est un `details/summary` fermé par défaut, les groupes restent alphabétiques et leurs créneaux chronologiques. Une barre de la couleur principale sépare les parties déjà terminées des parties courantes/à venir ; une partie actuellement en cours est entourée de cette même couleur. Un clic sur un créneau ouvre un détail sans Date, Début ni Fin : Référence arrive en premier, le GM juste dessous dans la couleur principale, puis les informations sont regroupées par client/contact/joueurs, paiement et états de réservation/session. `Équipes` disparaît lorsque sa valeur vaut 1. Les commentaires identiques entre `Réservation` et `Planning` ne sont affichés qu’une fois, les images restent disponibles et la photo de groupe enregistrée apparaît tout en bas. Ces deux niveaux de modale possèdent des routes canoniques restaurables.
 
 La date, l'heure de début et la salle sont toujours affichées. Les cases configurables sont proposées dans cet ordre :
 
@@ -422,7 +424,7 @@ La date, l'heure de début et la salle sont toujours affichées. Les cases confi
 - icônes associées — activé par défaut
 - commentaire — activé par défaut
 - en appel — activé par défaut ; affiche uniquement `availableOnCall === true` avec un téléphone sous l’horaire en Timeline, à droite du statut en Cartes et après son libellé en Tableau, sauf lorsque la game est déjà `Paiement incomplet` ou `Réservé`
-- lancement dans — activé par défaut ; sous les commentaires, affiche côté client le temps avant le début de chaque game d’astreinte prévue dans les deux prochaines heures, borne de deux heures incluse, quel que soit son statut
+- lancement dans — activé par défaut ; sous les commentaires, affiche côté client le temps avant le début des deux prochaines games d’astreinte, réservées ou non, uniquement à trois heures ou moins de leur lancement, borne incluse
 - temps restant — activé par défaut ; remplace globalement `Lancement dans` pendant une game au statut `Paiement incomplet` ou `Réservé` et décompte jusqu’à sa fin
 - adresse mail de la réservation — désactivé par défaut, avec ouverture directe via `mailto:` lorsqu'elle est disponible
 - heure de fin — désactivée par défaut
@@ -531,7 +533,7 @@ Sur les versions d'iOS/iPadOS prenant en charge Web Push pour les Web Apps, la P
 
 ## Game Masters
 
-Les GMs sont récupérés lors de l'ajout/modification d'une plateforme et mis en cache.
+Les GMs sont récupérés lors de l'ajout/modification d'une plateforme et mis en cache avec leur couleur d’avatar et leur éventuel numéro mobile (les fixes ne sont pas enregistrés).
 
 Une synchronisation complète de la liste est également prévue chaque jour à 06:00 dans `APP_TIMEZONE`.
 
@@ -650,7 +652,7 @@ L’onglet Admin sert également de banc de test : l’établissement est prére
 
 Chaque actualisation utilise le même éditeur flexible : tous les X mois/semaines/jours/heures/minutes, ou une expression CRON. Les trois portées chiffrées sont éditables dans leur ligne et toutes les lignes proposent un forçage immédiat. Les planifications sont évaluées chaque minute côté backend. Les anciennes fréquences exprimées uniquement en minutes restent migrées automatiquement lorsque nécessaire.
 
-Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, les rappels de session, les alertes GM et les nouveaux retours utilisateurs. Pour chaque type, l'administrateur peut modifier :
+Le même onglet permet de personnaliser séparément les notifications de changement de statut d’une réservation, de créneau fermé, d’attribution d’une réservation existante, les rappels de session, les alertes GM et les nouveaux retours utilisateurs. Les valeurs par défaut des deux nouveaux cas sont `Créneau fermé · {salle}` avec `Le {date} à {heure}`, et `Attribution · {salle}` avec les trois lignes `Le {date} à {heure} ·`, `{client} · {nb_joueurs} joueurs`, `{statut}`. Pour chaque type, l'administrateur peut modifier :
 
 - une provenance optionnelle ajoutée au début du titre
 - le titre et le contenu avec variables dynamiques ; les retours à la ligne saisis dans le contenu sont conservés dans la notification envoyée
@@ -666,7 +668,7 @@ Les modèles sont stockés dans SQLite et appliqués côté serveur au moment de
 
 Les utilisateurs non administrateurs disposent d’un onglet `Retours` pour transmettre un bug, une demande de fonctionnalité ou un conseil. Un titre de 160 caractères maximum peut être renseigné mais reste facultatif. Chaque message est stocké avec l’utilisateur, sa date et son heure.
 
-`Admin > Retours` affiche le titre facultatif au-dessus de la date/heure et de l’expéditeur. La liste est paginée côté serveur, filtrable par utilisateur et par plusieurs statuts simultanés, et triable par date croissante ou décroissante. Les statuts utilisent les mêmes boutons-pastilles actifs/inactifs que les filtres des logs ; `Backlog` et `En cours` sont actifs par défaut, et le groupe occupe une ligne dédiée sur mobile. Le compteur de l’onglet correspond à tous les retours non marqués `Traité`, indépendamment de la page et des filtres, et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
+`Admin > Retours` affiche le titre facultatif au-dessus de la date/heure et de l’expéditeur. La liste est paginée côté serveur, recherchable dans le titre, le message ou l’utilisateur, filtrable par utilisateur et par plusieurs statuts simultanés, et triable par date croissante ou décroissante. Les statuts utilisent les mêmes boutons-pastilles actifs/inactifs que les filtres des logs ; `Nouveau`, `Backlog` et `En cours` sont actifs par défaut, et le groupe occupe une ligne dédiée sur mobile. Toute la ligne ouvre le détail au clic ou au clavier. Le titre et le message peuvent y être modifiés ; cette modale reste ouverte lors d’un clic à côté et se ferme avec sa croix ou une action explicite. Le compteur de l’onglet correspond à tous les retours non marqués `Traité`, indépendamment de la page et des filtres, et est aussi repris sur le bouton principal `Admin`. Chaque nouveau retour utilisateur peut déclencher une notification Push personnalisable destinée aux administrateurs. Le bouton `Ajouter` permet aussi à un administrateur de créer un mémo avec son propre compte ; ce mémo est directement classé `Backlog` et ne déclenche pas de notification de nouveau retour. Un retour peut être placé en `Backlog` (ligne désaturée), `En cours` (ligne jaune/orange), `Traité` (ligne verte) ou supprimé définitivement.
 
 ## Logs
 
@@ -798,7 +800,7 @@ Le clic sur le logo affiche la version issue de `package.json` ainsi que la date
 
 La disponibilité d’un nouveau Service Worker est vérifiée au chargement, chaque minute lorsque l’application est visible et en ligne, au retour au premier plan/réseau, ainsi qu’à chaque navigation SPA (page, tab ou modale). L’état reste mémorisé si le worker finit son installation avant que l’interface soit prête, et `/sw.js` est toujours servi sans cache intermédiaire afin que la modale apparaisse sans nécessiter un rechargement préalable.
 
-La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement.
+La modale de mise à jour PWA conserve le bouton `Actualiser`. Fermer cette modale, cliquer hors de la modale ou utiliser Échap applique également la mise à jour immédiatement. La route complète courante est mémorisée juste avant le rechargement puis restaurée avant l’initialisation Vue, afin de revenir sur la page et la modale en cours plutôt que sur `/planning`.
 
 Sur Chromium, l'événement `beforeinstallprompt` n'est intercepté que lorsque l'écran de connexion est affiché et peut réellement proposer l'installation personnalisée. Sur les autres écrans, 4GMs ne bloque plus inutilement le comportement natif du navigateur, ce qui évite l'avertissement console indiquant qu'un banner a été supprimé sans appel à `prompt()`.
 

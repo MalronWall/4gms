@@ -212,7 +212,11 @@ export const findReservationTransitions = (previous: PlanningItem[], current: Pl
     const previousStatus = getReservationStatusKey(before)
     const currentStatus = getReservationStatusKey(item)
 
-    if (previousStatus !== currentStatus || !hasSamePlanningAssignments(before, item)) {
+    if (
+      previousStatus !== currentStatus
+      || !hasSamePlanningAssignments(before, item)
+      || before.isClosing === true !== (item.isClosing === true)
+    ) {
       transitions.push({ item, previousItem: before, currentItem: item, previousStatus, currentStatus })
     }
   }
@@ -264,6 +268,32 @@ export const classifyReservationNotification = (
   return transition.currentStatus === 'in_progress' ? 'anonymous' : 'booked'
 }
 
+export type PlanningTransitionTemplate = 'reservation' | 'closure' | 'assignment'
+
+// Choose the specialized visual template without changing the user's existing reservation category preferences.
+export const classifyPlanningTransitionTemplate = (
+  transition: ReservationTransition,
+  aliases: Set<string>
+): PlanningTransitionTemplate | null => {
+  const wasAssigned = transition.previousItem.gmExternalIds.some(id => aliases.has(id))
+  const isAssigned = transition.currentItem?.gmExternalIds.some(id => aliases.has(id)) ?? false
+
+  if (transition.currentItem?.isClosing === true && transition.previousItem.isClosing !== true) {
+    return wasAssigned || isAssigned ? 'closure' : null
+  }
+
+  if (
+    !wasAssigned
+    && isAssigned
+    && transition.previousItem.isBooked
+    && transition.currentItem?.isBooked
+  ) {
+    return 'assignment'
+  }
+
+  return classifyReservationNotification(transition, aliases) ? 'reservation' : null
+}
+
 const reservationNotificationEnabled = (
   preference: ReturnType<typeof getUserNotificationPreference>,
   kind: ReservationNotificationKind
@@ -298,16 +328,26 @@ const notifyReservationTransitions = async (
 
     for (const transition of transitions) {
       const kind = classifyReservationNotification(transition, aliases)
-      if (!kind || !reservationNotificationEnabled(preference, kind)) continue
+      const template = classifyPlanningTransitionTemplate(transition, aliases)
+      const effectiveKind = template === 'closure' ? 'cancellation' : kind
+      if (!template || !effectiveKind || !reservationNotificationEnabled(preference, effectiveKind)) continue
 
-      sent += await notificationService.sendPlanningTransition(
+      const parameters = [
         profile.userId,
         locationId,
         locationLabel,
         transition.item,
         transition.previousStatus,
         transition.currentStatus
-      )
+      ] as const
+
+      if (template === 'closure') {
+        sent += await notificationService.sendPlanningClosure(...parameters)
+      } else if (template === 'assignment') {
+        sent += await notificationService.sendPlanningAssignment(...parameters)
+      } else {
+        sent += await notificationService.sendPlanningTransition(...parameters)
+      }
     }
   }
 

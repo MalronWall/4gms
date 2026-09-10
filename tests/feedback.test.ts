@@ -11,7 +11,8 @@ import {
   listFeedback,
   listFeedbackPage,
   listFeedbackUsers,
-  setFeedbackStatus
+  setFeedbackStatus,
+  updateFeedback
 } from '../src/backend/lib/database.js'
 
 describe('user feedback', () => {
@@ -87,6 +88,12 @@ describe('user feedback', () => {
       expect(secondPage.entries.map(entry => entry.id)).toEqual([newestId])
       expect(listFeedbackPage(database, { userId: secondUserId }).entries).toHaveLength(1)
       expect(listFeedbackPage(database, { status: 'resolved' }).entries).toHaveLength(1)
+      expect(listFeedbackPage(database, { search: 'Nouveau message' }).entries.map(entry => entry.id)).toEqual([newestId])
+      expect(listFeedbackPage(database, { search: 'beta@example.com' }).entries).toHaveLength(1)
+      expect(updateFeedback(database, newestId, {
+        title: 'Titre modifié',
+        message: 'Message modifié'
+      })).toMatchObject({ id: newestId, title: 'Titre modifié', message: 'Message modifié', status: 'backlog' })
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

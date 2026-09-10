@@ -103,29 +103,32 @@ describe('Planning navigation, focus and visibility', () => {
     expect(resolveNextOnCallPlanningItem([past, regular], now)).toBeNull()
   })
 
-  it('selects every on-call session launching within two hours, including the exact boundary', () => {
+  it('selects only the next two on-call sessions within three hours, booked or not', () => {
     const now = '2026-08-25T08:00:00.000Z'
-    const nearest = item({ cacheKey: 'nearest', availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
+    const nearest = item({ cacheKey: 'nearest', isBooked: false, availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
     const second = item({ cacheKey: 'second', availableOnCall: true, startInstant: '2026-08-25T09:15:00.000Z' })
-    const boundary = item({ cacheKey: 'boundary', availableOnCall: true, startInstant: '2026-08-25T10:00:00.000Z' })
-    const tooLate = item({ cacheKey: 'too-late', availableOnCall: true, startInstant: '2026-08-25T10:00:00.001Z' })
+    const third = item({ cacheKey: 'third', availableOnCall: true, startInstant: '2026-08-25T10:00:00.000Z' })
+    const boundary = item({ cacheKey: 'boundary', availableOnCall: true, startInstant: '2026-08-25T11:00:00.000Z' })
+    const tooLate = item({ cacheKey: 'too-late', availableOnCall: true, startInstant: '2026-08-25T11:00:00.001Z' })
     const nowItem = item({ cacheKey: 'now', availableOnCall: true, startInstant: now })
     const tombstone = item({ cacheKey: 'removed', availableOnCall: true, isNotificationTombstone: true, startInstant: '2026-08-25T08:05:00.000Z' })
 
     expect(resolveUpcomingOnCallPlanningItems(
-      [boundary, tooLate, second, nowItem, tombstone, nearest],
+      [boundary, tooLate, third, second, nowItem, tombstone, nearest],
       now
-    )).toEqual([nearest, second, boundary])
+    )).toEqual([nearest, second])
+    expect(resolveUpcomingOnCallPlanningItems([tooLate, boundary], now)).toEqual([boundary])
     expect(resolveUpcomingOnCallPlanningItems([nearest], 'invalid')).toEqual([])
   })
 
-  it('shows launch countdowns on every on-call session within two hours', () => {
+  it('shows launch countdowns on the next two on-call sessions within three hours', () => {
     const now = '2026-08-25T08:00:00.000Z'
     const first = item({ cacheKey: 'first', availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
     const second = item({ cacheKey: 'second', availableOnCall: true, startInstant: '2026-08-25T09:45:00.000Z' })
-    const outside = item({ cacheKey: 'outside', availableOnCall: true, startInstant: '2026-08-25T10:00:01.000Z' })
+    const third = item({ cacheKey: 'third', availableOnCall: true, startInstant: '2026-08-25T10:30:00.000Z' })
+    const outside = item({ cacheKey: 'outside', availableOnCall: true, startInstant: '2026-08-25T11:00:01.000Z' })
 
-    expect([...resolvePlanningCountdownDisplays([outside, second, first], now, true, true)]).toEqual([
+    expect([...resolvePlanningCountdownDisplays([outside, third, second, first], now, true, true)]).toEqual([
       ['first', { label: 'Lancement dans :', value: '0h30m00s' }],
       ['second', { label: 'Lancement dans :', value: '1h45m00s' }]
     ])

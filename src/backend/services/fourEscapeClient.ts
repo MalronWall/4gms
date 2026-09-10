@@ -208,10 +208,14 @@ export const parsePremisesFromLoginHtml = (html: string): FourEscapePremise[] =>
   return premises
 }
 
-// Extract Game Master identifiers and names from the 4escape members page.
-export const parseMembersFromHtml = (html: string): GmMember[] => {
+interface MemberPageLink extends GmMember {
+  profilePath: string
+}
+
+// Extract Game Master identifiers, names and profile paths from the 4escape members page.
+const parseMemberLinksFromHtml = (html: string): MemberPageLink[] => {
   const $ = cheerio.load(html)
-  const members = new Map<string, string>()
+  const members = new Map<string, MemberPageLink>()
 
   $('a[href*="/members/"]').each((_, element) => {
     const href = $(element).attr('href') || ''
@@ -223,14 +227,61 @@ export const parseMembersFromHtml = (html: string): GmMember[] => {
 
     const name = $(element).text().replace(/\s+/g, ' ').trim()
 
-    if (name) {
-      members.set(match[1], name)
-    }
+    if (!name) return
+    const profileUrl = new URL(href, 'https://4escape.local')
+    members.set(match[1], {
+      externalId: match[1],
+      name,
+      profilePath: `${profileUrl.pathname}${profileUrl.search}`
+    })
   })
 
-  return [...members.entries()]
-    .map(([externalId, name]) => ({ externalId, name }))
+  return [...members.values()]
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+}
+
+// Extract Game Master identifiers and names from the 4escape members page.
+export const parseMembersFromHtml = (html: string): GmMember[] => parseMemberLinksFromHtml(html)
+  .map(({ externalId, name }) => ({ externalId, name }))
+
+// Keep only French mobile numbers (06/07 or their +33 form) and store one stable E.164 value.
+const normalizeFrenchMobilePhone = (value: string) => {
+  let digits = value.replace(/\D/g, '')
+  if (digits.startsWith('0033')) digits = digits.slice(2)
+  if (/^33[67]\d{8}$/.test(digits)) return `+${digits}`
+  if (/^0[67]\d{8}$/.test(digits)) return `+33${digits.slice(1)}`
+  return null
+}
+
+// Read the avatar color and the member's mobile number from an authenticated profile page.
+export const parseMemberProfileHtml = (html: string): Pick<GmMember, 'color' | 'mobilePhone'> => {
+  const $ = cheerio.load(html)
+  const rawColor = $('img.avatar[data-color]').first().attr('data-color')?.trim() || ''
+  const color = /^#[0-9a-f]+$/i.test(rawColor) && [4, 5, 7, 9].includes(rawColor.length)
+    ? rawColor.toUpperCase()
+    : null
+  const phoneCandidates = new Set<string>()
+
+  $('input, [data-field], a[href^="tel:"]').each((_, element) => {
+    const attributes = [$(element).attr('name'), $(element).attr('id'), $(element).attr('data-field')]
+      .filter((value): value is string => Boolean(value))
+      .join(' ')
+      .toLowerCase()
+    const href = $(element).attr('href') || ''
+    if (!attributes.includes('mobile') && !href.toLowerCase().startsWith('tel:')) return
+    const candidate = $(element).attr('value') || href.replace(/^tel:/i, '') || $(element).text()
+    if (candidate.trim()) phoneCandidates.add(candidate.trim())
+  })
+
+  for (const match of $.root().text().matchAll(/(?:\+33|0033|0)[\s.()-]*[1-9](?:[\s.()-]*\d{2}){4}/g)) {
+    if (match[0]) phoneCandidates.add(match[0])
+  }
+
+  const mobilePhone = [...phoneCandidates]
+    .map(normalizeFrenchMobilePhone)
+    .find((phone): phone is string => Boolean(phone)) ?? null
+
+  return { color, mobilePhone }
 }
 
 // Extract a balanced JavaScript array following one property marker without evaluating page scripts.
@@ -915,6 +966,23 @@ const extractBookedState = (event: UnknownRecord) => {
     || className.includes('played-event')
     || (getNumber(event, 'nbPlayers') ?? 0) > 0
   )
+}
+
+// Treat the explicit 4escape booking flags as authoritative and retain the CSS marker as a legacy fallback.
+const extractClosingState = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+
+  return getBoolean(event, 'is_closing') === true
+    || getBoolean(event, 'isClosing') === true
+    || getBoolean(event, 'is_closing_holiday') === true
+    || getBoolean(event, 'isClosingHoliday') === true
+    || Boolean(booking && (
+      getBoolean(booking, 'is_closing') === true
+      || getBoolean(booking, 'isClosing') === true
+      || getBoolean(booking, 'is_closing_holiday') === true
+      || getBoolean(booking, 'isClosingHoliday') === true
+    ))
+    || getClassName(event).toLowerCase().split(/\s+/).includes('closing-event')
 }
 
 // Extract a reservation customer display name without exposing unrelated fields.
@@ -1795,6 +1863,7 @@ const mergePlanningObservations = (primary: string | null | undefined, secondary
 
 const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningItem): PlanningItem => ({
   ...primary,
+  isBooked: primary.isClosing === true || secondary.isClosing === true ? false : primary.isBooked,
   phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
   customerEmail: primary.customerEmail || secondary.customerEmail || null,
   bookingObservation: primary.bookingObservation || secondary.bookingObservation || null,
@@ -1807,6 +1876,8 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
     primary.orderComments ?? secondary.orderComments ?? []
   ),
   iconUrls: [...new Set([...(primary.iconUrls ?? []), ...(secondary.iconUrls ?? [])])],
+  groupPhotoUrl: primary.groupPhotoUrl || secondary.groupPhotoUrl || null,
+  isClosing: primary.isClosing === true || secondary.isClosing === true,
   availableOnCall: primary.availableOnCall === true || secondary.availableOnCall === true,
   isSessionRecorded: primary.isSessionRecorded === true || secondary.isSessionRecorded === true
     ? true
@@ -1869,8 +1940,11 @@ export const normalizePlanningSnapshotItems = (
 
   for (const rawEvent of rawEvents) {
     const gmIds = extractGmIds(rawEvent)
+    const rawBookedState = extractBookedState(rawEvent)
+    const isClosing = extractClosingState(rawEvent)
+    const isBooked = rawBookedState && !isClosing
 
-    if (gmIds.length === 0 || isCancelledEvent(rawEvent)) {
+    if (isCancelledEvent(rawEvent) || gmIds.length === 0 && !isBooked && !isClosing) {
       continue
     }
 
@@ -1880,11 +1954,10 @@ export const normalizePlanningSnapshotItems = (
       continue
     }
 
-    const isBooked = extractBookedState(rawEvent)
-    const start = isBooked
+    const start = rawBookedState
       ? extractCanonicalBookedTimestamp(rawEvent, 'start', rawStart, timezone)
       : normalizePlanningTimestamp(rawStart, timezone)
-    const end = isBooked
+    const end = rawBookedState
       ? extractCanonicalBookedTimestamp(rawEvent, 'end', extractEnd(rawEvent), timezone)
       : normalizePlanningTimestamp(extractEnd(rawEvent), timezone)
 
@@ -1915,6 +1988,8 @@ export const normalizePlanningSnapshotItems = (
     const clientObservation = extractClientObservation(rawEvent, isBooked)
     const booking = getRecord(rawEvent, 'booking')
     const session = booking ? getRecord(booking, 'session') : getRecord(rawEvent, 'session')
+    const iconUrls = extractIconUrls(rawEvent)
+    const sessionRecorded = extractSessionRecordedState(session)
     const stableId = eventId || cacheKey
     const item: PlanningItem = {
       id: stableId,
@@ -1942,9 +2017,11 @@ export const normalizePlanningSnapshotItems = (
       bookingReference: extractBookingReference(rawEvent),
       bookingSource: extractBookingSource(rawEvent),
       availableOnCall: getBoolean(rawEvent, 'availableOnCall') === true,
-      isSessionRecorded: extractSessionRecordedState(session),
+      isSessionRecorded: sessionRecorded,
       sessionStatus: session ? getString(session, 'status') : null,
-      iconUrls: extractIconUrls(rawEvent)
+      iconUrls,
+      groupPhotoUrl: sessionRecorded === true ? iconUrls[0] ?? null : null,
+      isClosing
     }
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
     const existing = items.get(cacheKey)
@@ -2603,16 +2680,49 @@ export class FourEscapeClient {
   async fetchMembers(input: LoginInput) {
     const membersHtml = await this.login(input)
     const members = new Map<string, GmMember>()
+    const memberLinks = parseMemberLinksFromHtml(membersHtml)
 
-    for (const member of parseMembersFromHtml(membersHtml)) {
-      members.set(member.externalId, member)
+    for (const member of memberLinks) {
+      members.set(member.externalId, { externalId: member.externalId, name: member.name })
+    }
+
+    for (let index = 0; index < memberLinks.length; index += 5) {
+      const batch = memberLinks.slice(index, index + 5)
+      const profiles = await Promise.all(batch.map(async member => {
+        try {
+          const response = await this.request(member.profilePath, {
+            headers: {
+              accept: 'text/html,application/xhtml+xml',
+              referer: `${this.baseUrl}/admin/rooms/members`
+            }
+          })
+          const html = await response.text()
+          if (!response.ok || looksLikeLoginPage(html)) return { externalId: member.externalId, name: member.name }
+          return {
+            externalId: member.externalId,
+            name: member.name,
+            ...parseMemberProfileHtml(html)
+          }
+        } catch {
+          return { externalId: member.externalId, name: member.name }
+        }
+      }))
+
+      for (const member of profiles) {
+        members.set(member.externalId, member)
+      }
     }
 
     try {
       const planningHtml = await this.fetchPlanningDocument()
 
       for (const member of parseMembersFromPlanningHtml(planningHtml)) {
-        members.set(member.externalId, member)
+        const existing = members.get(member.externalId)
+        members.set(member.externalId, {
+          ...member,
+          color: existing?.color ?? null,
+          mobilePhone: existing?.mobilePhone ?? null
+        })
       }
     } catch {
       // The dedicated members page remains a valid fallback when planning metadata is unavailable.

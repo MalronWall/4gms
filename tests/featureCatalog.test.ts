@@ -95,7 +95,8 @@ describe('settings feature reference', () => {
       ])
     ]).join(' ')
 
-    expect(searchableCatalog).toContain('deux prochaines heures')
+    expect(searchableCatalog).toContain('deux prochaines astreintes')
+    expect(searchableCatalog).toContain('trois heures avant leur début')
     expect(searchableCatalog).toContain('trois délais avant la prochaine astreinte')
     expect(searchableCatalog).toContain('trois délais avant la prochaine partie')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')

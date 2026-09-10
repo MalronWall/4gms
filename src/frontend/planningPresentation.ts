@@ -109,17 +109,19 @@ export interface PlanningCountdownDisplay {
   value: string
 }
 
-const LAUNCH_COUNTDOWN_WINDOW_MS = 2 * 60 * 60 * 1_000
+const LAUNCH_COUNTDOWN_WINDOW_MS = 3 * 60 * 60 * 1_000
+const LAUNCH_COUNTDOWN_LIMIT = 2
 
-// Select every future on-call session starting within the visible two-hour launch window.
+// Select the next two future on-call sessions starting within the visible three-hour launch window.
 export const resolveUpcomingOnCallPlanningItems = (
   items: PlanningItem[],
   currentInstant: PlanningInstant,
-  windowMs = LAUNCH_COUNTDOWN_WINDOW_MS
+  windowMs = LAUNCH_COUNTDOWN_WINDOW_MS,
+  limit = LAUNCH_COUNTDOWN_LIMIT
 ) => {
   const normalizedCurrent = normalizePlanningInstant(currentInstant)
 
-  if (normalizedCurrent === null || !Number.isFinite(windowMs) || windowMs < 0) return []
+  if (normalizedCurrent === null || !Number.isFinite(windowMs) || windowMs < 0 || !Number.isFinite(limit) || limit < 1) return []
 
   return items
     .filter(item => {
@@ -131,6 +133,7 @@ export const resolveUpcomingOnCallPlanningItems = (
       (normalizePlanningInstant(left.startInstant) ?? Number.POSITIVE_INFINITY)
       - (normalizePlanningInstant(right.startInstant) ?? Number.POSITIVE_INFINITY)
     ))
+    .slice(0, Math.floor(limit))
 }
 
 // Match the shared Anonymous/En cours classification used by Planning and notifications.
@@ -145,7 +148,7 @@ export const hasConfirmedPlanningReservationStatus = (item: PlanningItem) => (
   item.isBooked && !isAnonymousPlanningReservation(item)
 )
 
-// Give active confirmed games priority over all on-call games launching within two hours.
+// Give active confirmed games priority over the next two on-call games launching within three hours.
 export const resolvePlanningCountdownDisplays = (
   items: PlanningItem[],
   currentInstant: PlanningInstant,

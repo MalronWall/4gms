@@ -39,6 +39,8 @@ describe('administrator notification customization', () => {
 
       expect(saved.planningReservation.clickPath).toBe('/planning?locationId={location_id}&focus={cache_key}')
       expect(saved.sessionReminder.title).toBe('{type_rappel} · {statut}')
+      expect(saved.planningClosure).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.planningClosure)
+      expect(saved.planningAssignment).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment)
       expect(saved.planningReservation).not.toHaveProperty('actions')
       expect(saved.planningReservation).not.toHaveProperty('clickTarget')
       expect(getNotificationTemplates(database)).toEqual(saved)
@@ -89,6 +91,8 @@ describe('administrator notification customization', () => {
       expect(saved.gmAlert.clickPath).toBe('/planning')
       expect(saved.planningReservation).not.toHaveProperty('actions')
       expect(saved.sessionReminder).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.sessionReminder)
+      expect(saved.planningClosure).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.planningClosure)
+      expect(saved.planningAssignment).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment)
       expect(saved.gmArrival).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.gmArrival)
       expect(saved.feedback).toEqual(DEFAULT_NOTIFICATION_TEMPLATES.feedback)
     } finally {
@@ -199,5 +203,23 @@ describe('administrator notification customization', () => {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+
+  it('ships the requested closure and assignment wording as editable defaults', () => {
+    expect(DEFAULT_NOTIFICATION_TEMPLATES.planningClosure).toMatchObject({
+      title: 'Créneau fermé · {salle}',
+      body: 'Le {date} à {heure}'
+    })
+    expect(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment).toMatchObject({
+      title: 'Attribution · {salle}',
+      body: 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}'
+    })
+    expect(renderNotificationText(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment.body, {
+      date: '24/08/2026',
+      heure: '18:30',
+      client: 'Camille MARTIN',
+      nb_joueurs: '4',
+      statut: 'Réservé'
+    })).toBe('Le 24/08/2026 à 18:30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
   })
 })

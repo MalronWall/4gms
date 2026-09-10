@@ -71,7 +71,15 @@ describe('administrator notification template previews', () => {
       logger: false,
       notificationService
     })
-    const kinds: NotificationTemplateKind[] = ['planningReservation', 'sessionReminder', 'gmAlert', 'gmArrival', 'feedback']
+    const kinds: NotificationTemplateKind[] = [
+      'planningReservation',
+      'planningClosure',
+      'planningAssignment',
+      'sessionReminder',
+      'gmAlert',
+      'gmArrival',
+      'feedback'
+    ]
 
     try {
       for (const kind of kinds) {

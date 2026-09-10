@@ -115,6 +115,29 @@ describe('paginated administrator routes', () => {
       expect(detailResponse.statusCode).toBe(200)
       expect(detailResponse.json().feedback).toMatchObject({ id: inProgressId, status: 'in_progress' })
 
+      const editedResponse = await app.inject({
+        method: 'PUT',
+        url: `/api/admin/feedback/${inProgressId}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
+        payload: { title: 'Titre édité', message: 'Contenu édité' }
+      })
+      expect(editedResponse.statusCode).toBe(200)
+      expect(editedResponse.json().feedback).toMatchObject({
+        id: inProgressId,
+        title: 'Titre édité',
+        message: 'Contenu édité',
+        status: 'in_progress'
+      })
+
+      const searchResponse = await app.inject({
+        method: 'GET',
+        url: '/api/admin/feedback?statuses=in_progress&search=Contenu%20%C3%A9dit%C3%A9&page=1&pageSize=10',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` }
+      })
+      expect(searchResponse.statusCode).toBe(200)
+      expect(searchResponse.json()).toMatchObject({ total: 1 })
+      expect(searchResponse.json().feedback[0]).toMatchObject({ id: inProgressId })
+
       const forbidden = await app.inject({
         method: 'GET',
         url: '/api/admin/feedback',

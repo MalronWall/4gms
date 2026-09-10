@@ -7,6 +7,7 @@ import {
   mergeNormalizedPlanningItems,
   parseOrderCommentsTemplate,
   parseAuthenticatedUserFromPlanningHtml,
+  parseMemberProfileHtml,
   parseMembersFromHtml,
   parseMembersFromPlanningHtml,
   parsePremisesFromLoginHtml,
@@ -36,7 +37,7 @@ describe('4escape parsing', () => {
 
   it('extracts member ids and names from the members page', () => {
     const members = parseMembersFromHtml(`
-      <a href="/admin/rooms/members/68d4713b03fcc7135415f2a8/show">Alice GM</a>
+      <a href="/admin/organizations/5eff4b18a5a0f9067b7a8d8c/members/68d4713b03fcc7135415f2a8/show">Alice GM</a>
       <a href="/admin/rooms/members/698b36a8dde4fbb320fbdddb/show">Bob GM</a>
     `)
 
@@ -44,6 +45,63 @@ describe('4escape parsing', () => {
       { externalId: '68d4713b03fcc7135415f2a8', name: 'Alice GM' },
       { externalId: '698b36a8dde4fbb320fbdddb', name: 'Bob GM' }
     ])
+  })
+
+  it('extracts a profile avatar color and only a French mobile phone number', () => {
+    expect(parseMemberProfileHtml(`
+      <img class="avatar" data-color="#a1b2c3" src="data:image/svg+xml,test">
+      <input name="phone" value="01 23 45 67 89">
+      <input name="phone_mobile" value="06 12 34 56 78">
+    `)).toEqual({ color: '#A1B2C3', mobilePhone: '+33612345678' })
+
+    expect(parseMemberProfileHtml(`
+      <img class="avatar" data-color="javascript:bad">
+      <a href="tel:+33123456789">Téléphone</a>
+    `)).toEqual({ color: null, mobilePhone: null })
+  })
+
+  it('identifies 4escape closures from booking flags and does not count them as reservations', () => {
+    const items = normalizePlanningSnapshotItems({
+      eventsData: [
+        {
+          title: 'FERMETURE',
+          start: '2026-09-18 13:05:00',
+          end: '2026-09-18 14:05:00',
+          roomId: 'room-closed',
+          slotId: 'slot-closed',
+          className: 'booked-event closing-event slot-slot-closed',
+          slot: { _id: 'slot-closed', game_master: [] },
+          booking: {
+            _id: 'booking-closed',
+            is_closing: true,
+            is_closing_holiday: false,
+            game_master: []
+          }
+        },
+        {
+          title: 'Ancienne représentation réservée',
+          start: '2026-09-18 13:05:00',
+          end: '2026-09-18 14:05:00',
+          roomId: 'room-closed',
+          slotId: 'slot-closed',
+          className: 'booked-event slot-slot-closed',
+          slot: { _id: 'slot-closed', game_master: [] },
+          booking: {
+            _id: 'booking-closed',
+            is_closing: false,
+            game_master: []
+          }
+        }
+      ]
+    }, new Map([['closed', 'Salle fermée']]))
+
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      roomName: 'Salle fermée',
+      isBooked: false,
+      isClosing: true,
+      gmExternalIds: []
+    })
   })
 
   it('extracts planning member account ids and room names from BookingData JavaScript metadata', () => {
@@ -653,6 +711,7 @@ describe('4escape parsing', () => {
         booking: {
           _id: 'booking-json',
           game_master: ['gm-json'],
+          session: { is_record: true },
           observations: 'Client allergique au latex',
           customer: {
             user: {
@@ -672,6 +731,7 @@ describe('4escape parsing', () => {
       customerEmail: 'gulian@example.com',
       bookingObservation: 'Client allergique au latex',
       observations: 'Observation : Client allergique au latex',
+      groupPhotoUrl: 'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
       iconUrls: [
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'

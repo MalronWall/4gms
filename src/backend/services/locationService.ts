@@ -48,7 +48,12 @@ const mergeMembers = (memberGroups: GmMember[][]) => {
 
   for (const group of memberGroups) {
     for (const member of group) {
-      members.set(member.externalId, member)
+      const existing = members.get(member.externalId)
+      members.set(member.externalId, {
+        ...member,
+        color: member.color ?? existing?.color ?? null,
+        mobilePhone: member.mobilePhone ?? existing?.mobilePhone ?? null
+      })
     }
   }
 

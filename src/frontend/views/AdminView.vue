@@ -196,13 +196,16 @@ const routedFeedbackEntry = ref<FeedbackEntry | null>(null)
 const feedbackUsers = ref<Array<{ id: number; email: string }>>([])
 const loadingFeedback = ref(false)
 const feedbackModalId = ref<number | null>(null)
+const feedbackEditTitle = ref('')
+const feedbackEditMessage = ref('')
 const feedbackCreateOpen = ref(false)
 const feedbackTitleDraft = ref('')
 const feedbackDraft = ref('')
 const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const feedbackUserId = ref(0)
-const feedbackStatusFilters = ref<FeedbackStatus[]>(['backlog', 'in_progress'])
+const feedbackSearch = ref('')
+const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'in_progress'])
 const feedbackStatusOptions: Array<{ value: FeedbackStatus; label: string; className: string }> = [
   { value: 'pending', label: 'Nouveau', className: 'log-filter-info' },
   { value: 'backlog', label: 'Backlog', className: 'feedback-filter-backlog' },
@@ -215,6 +218,7 @@ const feedbackPageSize = ref(10)
 const feedbackTotal = ref(0)
 const feedbackTotalPages = ref(1)
 const pendingFeedbackCount = ref(0)
+let feedbackSearchTimer: number | null = null
 const notificationHistoryEntries = ref<AdminNotificationHistoryEntry[]>([])
 const notificationHistoryUsers = ref<Array<{ id: number; email: string }>>([])
 const loadingNotificationHistory = ref(false)
@@ -241,6 +245,22 @@ const notificationTemplateMeta = [
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
     variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}'],
+    pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
+    defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
+  },
+  {
+    key: 'planningClosure' as const,
+    title: 'Créneau fermé',
+    description: 'Notification envoyée lorsqu’un créneau attribué devient une fermeture 4escape.',
+    variables: ['{etablissement}', '{date}', '{heure}', '{salle}'],
+    pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
+    defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
+  },
+  {
+    key: 'planningAssignment' as const,
+    title: 'Attribution d’une réservation',
+    description: 'Notification envoyée lorsqu’une réservation déjà existante est nouvellement attribuée au GM.',
+    variables: ['{etablissement}', '{date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -960,6 +980,10 @@ const getSelectedLogLevels = () => (Object.entries(logFilters) as Array<[AppLogL
 
 // Load retained application logs using the active level filters.
 const selectedFeedback = computed(() => feedbackEntries.value.find(entry => entry.id === feedbackModalId.value) ?? routedFeedbackEntry.value)
+const feedbackDetailsDirty = computed(() => Boolean(selectedFeedback.value) && (
+  feedbackEditTitle.value.trim() !== (selectedFeedback.value?.title || '')
+  || feedbackEditMessage.value.trim() !== (selectedFeedback.value?.message || '')
+))
 
 // Load one filtered feedback page for administrator triage.
 const loadFeedback = async () => {
@@ -967,6 +991,7 @@ const loadFeedback = async () => {
   try {
     const query = new URLSearchParams({
       userId: feedbackUserId.value > 0 ? String(feedbackUserId.value) : '',
+      search: feedbackSearch.value.trim(),
       statuses: feedbackStatusFilters.value.join(','),
       sort: feedbackSort.value,
       page: String(feedbackPage.value),
@@ -1001,6 +1026,15 @@ const applyFeedbackFilters = () => {
   void loadFeedback()
 }
 
+// Debounce free-text feedback search while keeping the other filters immediate.
+const scheduleFeedbackSearch = () => {
+  if (feedbackSearchTimer !== null) window.clearTimeout(feedbackSearchTimer)
+  feedbackSearchTimer = window.setTimeout(() => {
+    feedbackSearchTimer = null
+    applyFeedbackFilters()
+  }, 250)
+}
+
 // Toggle feedback workflow states with the same explicit active-state pattern as log levels.
 const toggleFeedbackStatusFilter = (status: FeedbackStatus) => {
   const selected = new Set(feedbackStatusFilters.value)
@@ -1025,12 +1059,16 @@ const closeFeedbackCreate = () => {
 const openFeedbackDetails = (entry: FeedbackEntry) => {
   routedFeedbackEntry.value = entry
   feedbackModalId.value = entry.id
+  feedbackEditTitle.value = entry.title || ''
+  feedbackEditMessage.value = entry.message
   openRouteModal('feedback', { feedbackId: entry.id })
 }
 
 const closeFeedbackDetails = () => {
   feedbackModalId.value = null
   routedFeedbackEntry.value = null
+  feedbackEditTitle.value = ''
+  feedbackEditMessage.value = ''
   closeRouteModal()
 }
 
@@ -1091,6 +1129,36 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
       closeRouteModal()
     }
     await loadFeedback()
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier ce retour')
+  } finally {
+    updatingFeedbackId.value = null
+  }
+}
+
+// Save administrator edits without dismissing the detail dialog or changing its workflow status.
+const saveFeedbackDetails = async (entry: FeedbackEntry) => {
+  const editedMessage = feedbackEditMessage.value.trim()
+  if (!editedMessage) {
+    error.value = getValidationErrorMessage('Le retour ne peut pas être vide')
+    return
+  }
+
+  updatingFeedbackId.value = entry.id
+  error.value = ''
+  try {
+    const response = await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        title: feedbackEditTitle.value.trim(),
+        message: editedMessage
+      })
+    })
+    routedFeedbackEntry.value = response.feedback
+    feedbackEditTitle.value = response.feedback.title || ''
+    feedbackEditMessage.value = response.feedback.message
+    await loadFeedback()
+    message.value = 'Retour modifié.'
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de modifier ce retour')
   } finally {
@@ -1448,6 +1516,7 @@ const renderNotificationPreview = (template: NotificationTemplate, field: 'sourc
   return template[field]
     .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => sampleValues[variable] ?? '')
     .replace(/\r\n?/g, '\n')
+    .replace(/·(?=\s*\n)/g, '\uE000')
     .split('\n')
     .map(line => line
       .replace(/[\t ]+/g, ' ')
@@ -1457,6 +1526,7 @@ const renderNotificationPreview = (template: NotificationTemplate, field: 'sourc
       .replace(/\s+([,:;.])/g, '$1')
       .trim())
     .join('\n')
+    .replace(/\uE000/g, '·')
     .replace(/^\n+|\n+$/g, '')
 }
 
@@ -1900,6 +1970,8 @@ const clearAdminRouteModals = () => {
   feedbackCreateOpen.value = false
   feedbackModalId.value = null
   routedFeedbackEntry.value = null
+  feedbackEditTitle.value = ''
+  feedbackEditMessage.value = ''
   notificationTestResult.value = null
   notificationHistoryRecipientsEntry.value = null
 }
@@ -1955,6 +2027,8 @@ const handleAdminRouteChanged = async (event?: Event, forceLoad = false) => {
     }
     routedFeedbackEntry.value = entry
     feedbackModalId.value = entry.id
+    feedbackEditTitle.value = entry.title || ''
+    feedbackEditMessage.value = entry.message
     return
   }
 
@@ -2018,6 +2092,7 @@ onUnmounted(() => {
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
   window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleAdminRouteChanged)
   if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
+  if (feedbackSearchTimer !== null) window.clearTimeout(feedbackSearchTimer)
   if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
 })
 </script>
@@ -3019,6 +3094,16 @@ onUnmounted(() => {
         </div>
 
         <div class="admin-feedback-filters">
+          <label class="field admin-feedback-search-filter">
+            <span>Recherche</span>
+            <input
+              v-model="feedbackSearch"
+              type="search"
+              autocomplete="off"
+              placeholder="Titre, message ou utilisateur"
+              @input="scheduleFeedbackSearch"
+            >
+          </label>
           <label class="field admin-feedback-user-filter">
             <span>Utilisateur</span>
             <CompactSearchSelector
@@ -3076,13 +3161,21 @@ onUnmounted(() => {
           <table class="admin-feedback-table">
             <thead><tr><th>Retour</th><th>Statut</th><th aria-label="Action"></th></tr></thead>
             <tbody>
-              <tr v-for="entry in feedbackEntries" :key="entry.id" :class="`feedback-status-${entry.status}`">
+              <tr
+                v-for="entry in feedbackEntries"
+                :key="entry.id"
+                :class="`feedback-status-${entry.status}`"
+                tabindex="0"
+                @click="openFeedbackDetails(entry)"
+                @keydown.enter.prevent="openFeedbackDetails(entry)"
+                @keydown.space.prevent="openFeedbackDetails(entry)"
+              >
                 <td>
                   <strong v-if="entry.title" class="admin-feedback-list-title">{{ entry.title }}</strong>
                   <span class="admin-feedback-list-meta">{{ formatFeedbackDate(entry.createdAt) }} · {{ entry.email }}</span>
                 </td>
                 <td><span class="status-pill">{{ formatFeedbackStatus(entry.status) }}</span></td>
-                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click="openFeedbackDetails(entry)"><Eye :size="18" /></button></td>
+                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click.stop="openFeedbackDetails(entry)"><Eye :size="18" /></button></td>
               </tr>
             </tbody>
           </table>
@@ -3113,15 +3206,25 @@ onUnmounted(() => {
         </form>
       </div>
 
-      <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title" @click.self="closeFeedbackDetails">
+      <div v-if="selectedFeedback" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="feedback-admin-title">
         <section class="modal-card admin-feedback-modal">
           <div class="modal-heading">
             <div><p class="eyebrow">Retour utilisateur</p><h2 id="feedback-admin-title">{{ selectedFeedback.email }}</h2></div>
             <button class="icon-button" type="button" aria-label="Fermer" @click="closeFeedbackDetails"><X :size="20" /></button>
           </div>
           <p class="muted compact">{{ formatFeedbackDate(selectedFeedback.createdAt) }}</p>
-          <label v-if="selectedFeedback.title" class="field"><span>Titre</span><input :value="selectedFeedback.title" type="text" readonly></label>
-          <label class="field"><span>Message</span><textarea :value="selectedFeedback.message" rows="8" readonly></textarea></label>
+          <label class="field"><span>Titre <small class="muted">(optionnel)</small></span><input v-model="feedbackEditTitle" type="text" maxlength="160"></label>
+          <label class="field"><span>Message</span><textarea v-model="feedbackEditMessage" rows="8" maxlength="5000" required></textarea></label>
+          <div class="feedback-edit-actions">
+            <button
+              class="button button-primary"
+              type="button"
+              :disabled="updatingFeedbackId === selectedFeedback.id || !feedbackDetailsDirty || !feedbackEditMessage.trim()"
+              @click="saveFeedbackDetails(selectedFeedback)"
+            >
+              {{ updatingFeedbackId === selectedFeedback.id ? 'Enregistrement…' : 'Enregistrer les modifications' }}
+            </button>
+          </div>
           <div class="admin-feedback-modal-actions">
             <button class="button feedback-backlog-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'backlog')">Backlog</button>
             <button class="button feedback-progress-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'in_progress')">En cours</button>

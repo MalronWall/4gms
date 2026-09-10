@@ -7,7 +7,9 @@ import {
   getFullPlanningGridPosition,
   getFullPlanningSlotState,
   getFullPlanningTemporalState,
+  getPlanningGmBadges,
   getPlanningGmInitials,
+  getUniquePlanningObservation,
   isPlanningPaymentIncomplete,
   shiftFullPlanningDayKey,
   shouldShowFullPlanningNowDivider
@@ -15,8 +17,8 @@ import {
 import type { GmMember, PlanningItem } from '../src/frontend/types.js'
 
 const members: GmMember[] = [
-  { externalId: 'gm-thibaut', name: 'Thibaut Tourte' },
-  { externalId: 'gm-pauline', name: 'Pauline Gatellier' }
+  { externalId: 'gm-thibaut', name: 'Thibaut Tourte', color: '#123456' },
+  { externalId: 'gm-pauline', name: 'Pauline Gatellier', color: '#ABCDEF' }
 ]
 
 const createItem = (overrides: Partial<PlanningItem> = {}): PlanningItem => ({
@@ -83,6 +85,12 @@ describe('full planning presentation', () => {
     expect(grid.rooms).toEqual([{ id: 'room-1', name: 'Alpha' }, { id: 'room-2', name: 'Zeta' }])
     expect(grid.times.map(time => time.label)).toEqual(['09h', '09h30', '10h', '10h30', '11h', '11h30', '12h'])
     expect(getPlanningGmInitials(items[0]!, members)).toBe('TT')
+    expect(getPlanningGmBadges(items[0]!, members)).toEqual([{
+      externalId: 'gm-thibaut',
+      name: 'Thibaut Tourte',
+      initials: 'TT',
+      color: '#123456'
+    }])
   })
 
   it('uses responsive markers while keeping bookings positioned on their exact real duration', () => {
@@ -151,6 +159,16 @@ describe('full planning presentation', () => {
   it('shifts planning header dates as calendar days across month boundaries', () => {
     expect(shiftFullPlanningDayKey('2026-09-01', -1)).toBe('2026-08-31')
     expect(shiftFullPlanningDayKey('2026-12-31', 1)).toBe('2027-01-01')
+  })
+
+  it('removes generated Planning comments already displayed in their dedicated sections', () => {
+    const duplicate = createItem({
+      bookingObservation: 'Prévoir une table',
+      clientObservation: 'Anniversaire',
+      observations: 'Observation : Prévoir une table\nClient : Anniversaire'
+    })
+    expect(getUniquePlanningObservation(duplicate)).toBeNull()
+    expect(getUniquePlanningObservation(createItem({ observations: 'Information planning distincte' }))).toBe('Information planning distincte')
   })
 
 })
