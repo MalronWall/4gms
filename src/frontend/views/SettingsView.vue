@@ -63,7 +63,6 @@ const notificationGuideOpen = ref(false)
 const notificationGuideLoading = ref(false)
 const notificationGuide = ref<NotificationDeliveryGuide | null>(null)
 const notificationGuideDevice = ref<NotificationGuideDevice>('other')
-const notificationGuideShownThisSession = ref(false)
 const pwaInstalled = ref(isPwaInstalled())
 const featureSearch = ref('')
 const pushSecureContext = typeof window === 'undefined'
@@ -451,11 +450,6 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
   try {
     if (enablePush && (location.notificationsEnabled || location.sessionReminders.length > 0 || location.alertsOnShiftEnabled || location.supportAlertEnabled)) {
       await enablePushOnCurrentDevice()
-
-      if (pwaInstalled.value && !notificationGuideShownThisSession.value) {
-        notificationGuideShownThisSession.value = true
-        void openNotificationGuide()
-      }
     }
 
     const saved = await apiRequest<{ sessionReminders: SessionReminderPreference[] }>(`/api/settings/locations/${location.id}/notifications`, {

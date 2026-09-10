@@ -382,7 +382,7 @@ Les planifications de Planning de la journée, Plannings en cache et Stats doive
 
 - Les interrupteurs principaux de notifications restent décochés par défaut. Les quatre sous-catégories de `Réservations de mes créneaux` sont cochées par défaut mais désactivées tant que leur interrupteur principal est décoché.
 - Les notifications Web Push doivent pouvoir être reçues lorsque l'application n'est pas ouverte, sous réserve des restrictions du système du téléphone.
-- Le guide de notifications explique notamment l'exécution en arrière-plan sur mobile et adapte les étapes au type d'appareil détecté.
+- Le guide de notifications explique notamment l'exécution en arrière-plan sur mobile et adapte les étapes au type d'appareil détecté ; ne jamais l'ouvrir automatiquement lors de l'activation ou de l'enregistrement des notifications, son ouverture doit provenir du clic sur le bouton `Bien recevoir les notifications` tout en conservant sa route canonique restaurable.
 - L'admin peut prévisualiser le guide des autres appareils via le sélecteur compact/recherchable partagé.
 - Pour arrêter les notifications, l'utilisateur doit simplement décocher les cases dans 4GMs ; ne l'oriente pas vers une désactivation complexe de la PWA.
 - `Réservations de mes créneaux` possède quatre filtres persistés par établissement : `Réservée` (Non réservé → Paiement incomplet/Réservé ou En cours → Réservé), `Annulation` (retour à Non réservé, désattribution du GM ou disparition du planning), `Anonymous` (Non réservé → En cours) et `Non finalisée` (Anonymous → Non réservé).

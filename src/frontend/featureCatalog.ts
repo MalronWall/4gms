@@ -76,7 +76,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Alertes pendant son service', description: 'Recevoir les alertes autour de sa plage de planning et entre deux parties.' },
           { title: 'Jours de soutien', description: 'Recevoir des alertes certains jours même sans partie prévue.' },
-          { title: 'Guide et test Push', description: 'Vérifier les autorisations de l’appareil et envoyer une notification de test.' }
+          { title: 'Guide et test Push', description: 'Ouvrir manuellement le guide des autorisations de l’appareil et envoyer une notification de test.' }
         ]
       }
     ]

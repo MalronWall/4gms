@@ -99,6 +99,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('trois heures avant leur début')
     expect(searchableCatalog).toContain('trois délais avant la prochaine astreinte')
     expect(searchableCatalog).toContain('trois délais avant la prochaine partie')
+    expect(searchableCatalog).toContain('Ouvrir manuellement le guide')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')
     expect(searchableCatalog).toContain('Parties à enregistrer')
     expect(searchableCatalog).toContain('Planning entier')

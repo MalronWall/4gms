@@ -522,7 +522,7 @@ Les clés VAPID sont générées une seule fois et stockées dans :
 
 Elles doivent être sauvegardées avec le reste du volume `/data`.
 
-Les subscriptions invalides renvoyant HTTP 404 ou 410 sont supprimées automatiquement. Les envois utilisent une TTL de 24 heures et une urgence `high` afin de laisser au service Push davantage de temps pour réveiller un appareil en veille. La livraison finale reste soumise aux règles du système mobile et du navigateur ; une aide mobile-first dans `Paramètres > Notifications` détecte la plateforme/modèle lorsque le navigateur l’expose et indique où vérifier notifications, batterie et activité en arrière-plan. Les administrateurs peuvent aussi prévisualiser les instructions de chaque famille d’appareil prise en charge depuis cette même modale.
+Les subscriptions invalides renvoyant HTTP 404 ou 410 sont supprimées automatiquement. Les envois utilisent une TTL de 24 heures et une urgence `high` afin de laisser au service Push davantage de temps pour réveiller un appareil en veille. La livraison finale reste soumise aux règles du système mobile et du navigateur ; le bouton `Bien recevoir les notifications` de `Paramètres > Notifications` ouvre à la demande une aide mobile-first qui détecte la plateforme/modèle lorsque le navigateur l’expose et indique où vérifier notifications, batterie et activité en arrière-plan. Cette modale ne s’ouvre jamais automatiquement lors de l’activation ou de l’enregistrement des notifications. Les administrateurs peuvent aussi prévisualiser les instructions de chaque famille d’appareil prise en charge depuis cette même modale.
 
 ### HTTPS
 

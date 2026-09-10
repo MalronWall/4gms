@@ -34,6 +34,13 @@ describe('v1.0.2 planning and notification refinements', () => {
 
     expect(settings).toContain('Bien recevoir les notifications')
     expect(settings).toContain('notification-help-row')
+    expect(settings).toContain('@click="openNotificationGuide()"')
+    expect(settings).not.toContain('notificationGuideShownThisSession')
+    const notificationSaveBlock = settings.slice(
+      settings.indexOf('const saveNotificationOptions'),
+      settings.indexOf('// Enable or disable every notification category')
+    )
+    expect(notificationSaveBlock).not.toContain('openNotificationGuide(')
     expect(settings).toContain('isPwaInstalled()')
     expect(settings).toContain('Si tu ne veux plus recevoir de notifications, décoche simplement')
     expect(push).toContain('getNotificationDeliveryGuide')
