@@ -49,15 +49,16 @@ describe('4escape parsing', () => {
 
   it('extracts a profile avatar color and only a French mobile phone number', () => {
     expect(parseMemberProfileHtml(`
-      <img class="avatar" data-color="#a1b2c3" src="data:image/svg+xml,test">
+      <nav class="nav-profile"><img class="avatar" name="Thibaut TOURTE" data-color="#ce8031"></nav>
+      <div class="options-container"><img class="avatar" name="Alice GM" data-color="#a1b2c3" src="data:image/svg+xml,test"></div>
       <input name="phone" value="01 23 45 67 89">
       <input name="phone_mobile" value="06 12 34 56 78">
-    `)).toEqual({ color: '#A1B2C3', mobilePhone: '+33612345678' })
+    `, 'Alice GM')).toEqual({ color: '#A1B2C3', mobilePhone: '+33612345678' })
 
     expect(parseMemberProfileHtml(`
-      <img class="avatar" data-color="javascript:bad">
+      <nav class="nav-profile"><img class="avatar" name="Thibaut TOURTE" data-color="#ce8031"></nav>
       <a href="tel:+33123456789">Téléphone</a>
-    `)).toEqual({ color: null, mobilePhone: null })
+    `, 'Sylvain TESSIER')).toEqual({ color: null, mobilePhone: null })
   })
 
   it('identifies 4escape closures from booking flags and does not count them as reservations', () => {
@@ -711,7 +712,11 @@ describe('4escape parsing', () => {
         booking: {
           _id: 'booking-json',
           game_master: ['gm-json'],
-          session: { is_record: true },
+          session: { is_record: false },
+          attachments: [{
+            path: 'v1723456789/groupes/booking-json.jpg',
+            url: 'https://res.cloudinary.com/forescape/image/upload/untransformed-booking-attachment'
+          }],
           observations: 'Client allergique au latex',
           customer: {
             user: {
@@ -731,7 +736,7 @@ describe('4escape parsing', () => {
       customerEmail: 'gulian@example.com',
       bookingObservation: 'Client allergique au latex',
       observations: 'Observation : Client allergique au latex',
-      groupPhotoUrl: 'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
+      groupPhotoUrl: 'https://res.cloudinary.com/forescape/image/upload/c_scale,w_400,q_80/v1723456789/groupes/booking-json.jpg',
       iconUrls: [
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/ccnisfykt3vic5iokx6z',
         'https://res.cloudinary.com/forescape/image/upload/dpr_auto,f_auto/oz0fujeei1ieeqloak0b'

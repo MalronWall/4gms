@@ -7,11 +7,13 @@ import {
   getFullPlanningGridPosition,
   getFullPlanningSlotState,
   getFullPlanningTemporalState,
+  getPlanningGmBadgeStyle,
   getPlanningGmBadges,
   getPlanningGmInitials,
   getUniquePlanningObservation,
   isPlanningPaymentIncomplete,
   shiftFullPlanningDayKey,
+  shouldShowFullPlanningDetailOnCall,
   shouldShowFullPlanningNowDivider
 } from '../src/frontend/fullPlanning.js'
 import type { GmMember, PlanningItem } from '../src/frontend/types.js'
@@ -93,6 +95,12 @@ describe('full planning presentation', () => {
     }])
   })
 
+  it('uses each GM color and chooses readable black or white initials', () => {
+    expect(getPlanningGmBadgeStyle('#EDED0E')).toEqual({ backgroundColor: '#EDED0E', color: '#000000' })
+    expect(getPlanningGmBadgeStyle('#123456')).toEqual({ backgroundColor: '#123456', color: '#FFFFFF' })
+    expect(getPlanningGmBadgeStyle(null)).toEqual({ backgroundColor: '#6B7280', color: '#FFFFFF' })
+  })
+
   it('uses responsive markers while keeping bookings positioned on their exact real duration', () => {
     const item = createItem({
       cacheKey: 'duration',
@@ -154,6 +162,14 @@ describe('full planning presentation', () => {
     expect(getFullPlanningTemporalState(entries[1]!.item, now)).toBe('current')
     expect(getFullPlanningTemporalState(entries[2]!.item, now)).toBe('future')
     expect(entries.map((_, index) => shouldShowFullPlanningNowDivider(entries, index, now))).toEqual([false, true, false])
+  })
+
+  it('only displays En appel for future unbooked slots in the detail modal', () => {
+    const now = '2026-09-03 12:00:00'
+    expect(shouldShowFullPlanningDetailOnCall(createItem({ start: '2026-09-03 13:00:00', end: '2026-09-03 14:00:00' }), now)).toBe(true)
+    expect(shouldShowFullPlanningDetailOnCall(createItem({ isBooked: true, start: '2026-09-03 13:00:00', end: '2026-09-03 14:00:00' }), now)).toBe(false)
+    expect(shouldShowFullPlanningDetailOnCall(createItem({ start: '2026-09-03 11:30:00', end: '2026-09-03 12:30:00' }), now)).toBe(false)
+    expect(shouldShowFullPlanningDetailOnCall(createItem({ start: '2026-09-03 10:00:00', end: '2026-09-03 11:00:00' }), now)).toBe(false)
   })
 
   it('shifts planning header dates as calendar days across month boundaries', () => {

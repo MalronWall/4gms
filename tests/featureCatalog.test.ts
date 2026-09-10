@@ -104,6 +104,8 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('Planning entier')
     expect(searchableCatalog).toContain('lecture directe 4escape')
     expect(searchableCatalog).toContain('créneaux libres gris sur fond transparent')
+    expect(searchableCatalog).toContain('couleur propre à leur profil avec contraste automatique')
+    expect(searchableCatalog).toContain('photo de groupe issue de la première pièce jointe')
     expect(searchableCatalog).toContain('Sélection rapide du GM')
     expect(searchableCatalog).toContain('Routes partageables')
     expect(searchableCatalog).toContain('API externe')

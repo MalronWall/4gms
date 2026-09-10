@@ -10,11 +10,13 @@ import {
   getFullPlanningGridPosition,
   getFullPlanningSlotState,
   getFullPlanningTemporalState,
+  getPlanningGmBadgeStyle,
   getPlanningGmBadges,
   getPlanningGmNames,
   getUniquePlanningObservation,
   isPlanningPaymentIncomplete,
   shiftFullPlanningDayKey,
+  shouldShowFullPlanningDetailOnCall,
   shouldShowFullPlanningNowDivider,
   type FullPlanningListMode
 } from '../fullPlanning'
@@ -205,10 +207,11 @@ const detailIdentityRows = computed(() => {
   if (!item) return []
 
   return [
-    ['Référence', item.bookingReference || '—'],
     ['Game Master', props.schedule?.gms ? getPlanningGmNames(item, props.schedule.gms).join(', ') || 'Sans GM' : '—'],
     ['Salle', item.roomName || '—'],
-    ['En appel', item.availableOnCall === true ? 'Oui' : 'Non']
+    ...(shouldShowFullPlanningDetailOnCall(item, currentLocalTimestamp.value)
+      ? [['En appel', item.availableOnCall === true ? 'Oui' : 'Non']]
+      : [])
   ]
 })
 
@@ -243,26 +246,12 @@ const detailStatusRows = computed(() => {
   return [
     ['Réservation', item.isBooked ? 'Oui' : 'Non'],
     ['Session', formatRecordedState(item)],
-    ['Statut session', item.sessionStatus || '—'],
     ['Source', item.bookingSource || '—']
   ]
 })
 
 const uniquePlanningObservation = computed(() => props.selectedItem ? getUniquePlanningObservation(props.selectedItem) : null)
-const detailIconUrls = computed(() => (props.selectedItem?.iconUrls ?? [])
-  .filter(url => url !== props.selectedItem?.groupPhotoUrl))
-
-const getGmBadgeStyle = (color: string | null) => {
-  const backgroundColor = color || '#6B7280'
-  const hex = backgroundColor.match(/^#([0-9A-F]{3}|[0-9A-F]{6}|[0-9A-F]{8})$/i)?.[1] || ''
-  const rgb = hex.length >= 6
-    ? [hex.slice(0, 2), hex.slice(2, 4), hex.slice(4, 6)].map(value => Number.parseInt(value, 16))
-    : hex.length === 3
-      ? [...hex].map(value => Number.parseInt(`${value}${value}`, 16))
-      : []
-  const luminance = rgb.length === 3 ? (rgb[0]! * 299 + rgb[1]! * 587 + rgb[2]! * 114) / 1_000 : 0
-  return { backgroundColor, color: luminance > 165 ? '#111827' : '#FFFFFF' }
-}
+const detailIconUrls = computed(() => props.selectedItem?.iconUrls ?? [])
 
 // Remove the floating room tooltip and every pending automatic-close listener/timer.
 const closeRoomTooltip = () => {
@@ -461,7 +450,7 @@ onBeforeUnmount(() => {
                               v-for="badge in getPlanningGmBadges(laneItem.item, members)"
                               :key="badge.externalId"
                               class="full-planning-gm-badge"
-                              :style="getGmBadgeStyle(badge.color)"
+                              :style="getPlanningGmBadgeStyle(badge.color)"
                               :title="badge.name"
                             >{{ badge.initials }}</span>
                             <span v-if="getPlanningGmBadges(laneItem.item, members).length === 0">—</span>
@@ -478,7 +467,7 @@ onBeforeUnmount(() => {
                               v-for="badge in getPlanningGmBadges(laneItem.item, members)"
                               :key="badge.externalId"
                               class="full-planning-gm-badge"
-                              :style="getGmBadgeStyle(badge.color)"
+                              :style="getPlanningGmBadgeStyle(badge.color)"
                               :title="badge.name"
                             >{{ badge.initials }}</span>
                             <span v-if="getPlanningGmBadges(laneItem.item, members).length === 0">—</span>
@@ -551,7 +540,17 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="full-planning-detail-groups">
-          <section class="full-planning-detail-group full-planning-detail-identity">
+          <section class="full-planning-detail-group full-planning-detail-identity" aria-label="Créneau">
+            <span class="full-planning-detail-zone-emoji" aria-hidden="true">🗓️</span>
+            <div class="full-planning-detail-reference-row">
+              <div class="full-planning-detail-reference">
+                <span>Référence</span>
+                <strong>{{ selectedItem.bookingReference || '—' }}</strong>
+              </div>
+              <div v-if="detailIconUrls.length" class="planning-inline-icons full-planning-detail-top-icons" aria-label="Icônes associées">
+                <img v-for="icon in detailIconUrls" :key="icon" class="planning-inline-icon" :src="icon" alt="" loading="lazy">
+              </div>
+            </div>
             <dl>
               <div v-for="([label, value], index) in detailIdentityRows" :key="`${label}-${index}`">
                 <dt>{{ label }}</dt>
@@ -560,7 +559,8 @@ onBeforeUnmount(() => {
             </dl>
           </section>
 
-          <section class="full-planning-detail-group">
+          <section class="full-planning-detail-group" aria-label="Client et joueurs">
+            <span class="full-planning-detail-zone-emoji" aria-hidden="true">👨🏻‍👩🏻‍👧🏻‍👦🏻</span>
             <dl>
               <div v-for="([label, value], index) in detailCustomerRows" :key="`${label}-${index}`">
                 <dt>{{ label }}</dt>
@@ -569,7 +569,8 @@ onBeforeUnmount(() => {
             </dl>
           </section>
 
-          <section class="full-planning-detail-group">
+          <section class="full-planning-detail-group" aria-label="Paiement">
+            <span class="full-planning-detail-zone-emoji" aria-hidden="true">💵</span>
             <dl>
               <div v-for="([label, value], index) in detailPaymentRows" :key="`${label}-${index}`">
                 <dt>{{ label }}</dt>
@@ -578,7 +579,8 @@ onBeforeUnmount(() => {
             </dl>
           </section>
 
-          <section class="full-planning-detail-group">
+          <section class="full-planning-detail-group" aria-label="Réservation et session">
+            <span class="full-planning-detail-zone-emoji" aria-hidden="true">🗒️</span>
             <dl>
               <div v-for="([label, value], index) in detailStatusRows" :key="`${label}-${index}`">
                 <dt>{{ label }}</dt>
@@ -602,13 +604,6 @@ onBeforeUnmount(() => {
             <small v-if="comment.createdAt">{{ comment.createdAt }}</small>
             <p>{{ comment.content }}</p>
           </article>
-        </section>
-
-        <section v-if="detailIconUrls.length" class="full-planning-detail-section">
-          <h3>Images</h3>
-          <div class="planning-inline-icons full-planning-detail-images">
-            <img v-for="icon in detailIconUrls" :key="icon" class="full-planning-detail-image" :src="icon" alt="" loading="lazy">
-          </div>
         </section>
 
         <section v-if="selectedItem.groupPhotoUrl" class="full-planning-detail-section full-planning-group-photo-section">

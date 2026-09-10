@@ -1594,12 +1594,14 @@ export const replaceGmMembers = (database: AppDatabase, locationId: number, memb
 
     for (const member of members) {
       const existing = existingMembers.get(member.externalId)
+      const hasColor = Object.prototype.hasOwnProperty.call(member, 'color')
+      const hasMobilePhone = Object.prototype.hasOwnProperty.call(member, 'mobilePhone')
       insert.run(
         locationId,
         member.externalId,
         member.name,
-        member.color ?? existing?.color ?? null,
-        member.mobilePhone ?? existing?.mobilePhone ?? null,
+        hasColor ? member.color ?? null : existing?.color ?? null,
+        hasMobilePhone ? member.mobilePhone ?? null : existing?.mobilePhone ?? null,
         now
       )
     }

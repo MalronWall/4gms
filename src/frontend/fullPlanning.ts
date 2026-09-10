@@ -72,6 +72,28 @@ export const getPlanningGmBadges = (item: PlanningItem, members: GmMember[]): Pl
   return [...badges.values()].sort((left, right) => left.name.localeCompare(right.name, 'fr', { sensitivity: 'base' }))
 }
 
+// Choose the badge text color with the strongest WCAG contrast against the synchronized GM color.
+export const getPlanningGmBadgeStyle = (color: string | null) => {
+  const backgroundColor = color || '#6B7280'
+  const hex = backgroundColor.match(/^#([0-9A-F]{3,4}|[0-9A-F]{6}|[0-9A-F]{8})$/i)?.[1] || ''
+  const channels = hex.length === 3 || hex.length === 4
+    ? [...hex.slice(0, 3)].map(value => Number.parseInt(`${value}${value}`, 16))
+    : hex.length === 6 || hex.length === 8
+      ? [hex.slice(0, 2), hex.slice(2, 4), hex.slice(4, 6)].map(value => Number.parseInt(value, 16))
+      : []
+  const linearChannels = channels.map(value => {
+    const normalized = value / 255
+    return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
+  })
+  const luminance = linearChannels.length === 3
+    ? linearChannels[0]! * 0.2126 + linearChannels[1]! * 0.7152 + linearChannels[2]! * 0.0722
+    : 0
+  const blackContrast = (luminance + 0.05) / 0.05
+  const whiteContrast = 1.05 / (luminance + 0.05)
+
+  return { backgroundColor, color: blackContrast >= whiteContrast ? '#000000' : '#FFFFFF' }
+}
+
 // Build short Game Master initials for the compact full-planning table cells.
 export const getPlanningGmInitials = (item: PlanningItem, members: GmMember[]) => {
   const badges = getPlanningGmBadges(item, members)
@@ -327,6 +349,11 @@ export const getFullPlanningTemporalState = (item: PlanningItem, currentLocalTim
   if (start <= now && end > now) return 'current'
   return 'future'
 }
+
+// “En appel” only describes a future, still-unbooked slot in the detail modal.
+export const shouldShowFullPlanningDetailOnCall = (item: PlanningItem, currentLocalTimestamp: string) => Boolean(currentLocalTimestamp)
+  && !item.isBooked
+  && getFullPlanningTemporalState(item, currentLocalTimestamp) === 'future'
 
 // Draw the current-time divider exactly once between the last past game and the first current/future game in one group.
 export const shouldShowFullPlanningNowDivider = (

@@ -253,10 +253,31 @@ const normalizeFrenchMobilePhone = (value: string) => {
   return null
 }
 
-// Read the avatar color and the member's mobile number from an authenticated profile page.
-export const parseMemberProfileHtml = (html: string): Pick<GmMember, 'color' | 'mobilePhone'> => {
+// Read the viewed member's avatar color and mobile number without mistaking the signed-in user's navigation avatar for it.
+export const parseMemberProfileHtml = (html: string, expectedMemberName = ''): Pick<GmMember, 'color' | 'mobilePhone'> => {
   const $ = cheerio.load(html)
-  const rawColor = $('img.avatar[data-color]').first().attr('data-color')?.trim() || ''
+  const normalizeMemberName = (value: string) => value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase('fr')
+  const expectedName = normalizeMemberName(expectedMemberName)
+  const avatars = $('img.avatar[data-color]').toArray()
+  const isNavigationAvatar = (element: Parameters<typeof $>[0]) => $(element)
+    .closest('nav, header, .navbar, .nav-profile, .nav-submenu')
+    .length > 0
+  const matchingProfileAvatar = expectedName
+    ? avatars.find(element => !isNavigationAvatar(element)
+      && normalizeMemberName($(element).attr('name') || '') === expectedName)
+    : undefined
+  const matchingAvatar = expectedName
+    ? avatars.find(element => normalizeMemberName($(element).attr('name') || '') === expectedName)
+    : undefined
+  const profileAvatar = matchingProfileAvatar
+    || matchingAvatar
+    || avatars.find(element => !isNavigationAvatar(element))
+  const rawColor = profileAvatar ? $(profileAvatar).attr('data-color')?.trim() || '' : ''
   const color = /^#[0-9a-f]+$/i.test(rawColor) && [4, 5, 7, 9].includes(rawColor.length)
     ? rawColor.toUpperCase()
     : null
@@ -796,7 +817,7 @@ const extractIconUrls = (event: UnknownRecord) => {
   const urls = new Set<string>()
   const visited = new Set<unknown>()
   const mediaKeyPattern = /(?:^|_)(?:photo|photos|image|images|picture|pictures|media|medias|attachment|attachments|thumbnail|thumbnails)(?:$|_)/
-  const excludedContextKeys = new Set(['avatar', 'avatars', 'logo', 'logos', 'room', 'rooms', 'premise', 'premises', 'member', 'members', 'gamemaster', 'gamemasters', 'game_master', 'game_masters'])
+  const excludedContextKeys = new Set(['attachment', 'attachments', 'avatar', 'avatars', 'logo', 'logos', 'room', 'rooms', 'premise', 'premises', 'member', 'members', 'gamemaster', 'gamemasters', 'game_master', 'game_masters'])
 
   // Normalize object keys so camelCase, snake_case and kebab-case metadata are treated consistently.
   const normalizeKey = (value: string) => value
@@ -915,6 +936,21 @@ const extractIconUrls = (event: UnknownRecord) => {
 
   walk(event)
   return [...urls]
+}
+
+// Build the group-photo URL exclusively from booking.attachments[0].path, independently from booking icons.
+const extractGroupPhotoUrl = (event: UnknownRecord) => {
+  const booking = getRecord(event, 'booking')
+  const attachments = booking?.attachments
+  const firstAttachment = Array.isArray(attachments) && isRecord(attachments[0]) ? attachments[0] : null
+  const rawPath = (firstAttachment ? getString(firstAttachment, 'path') : null)
+    || getString(event, 'booking-attachments-0-path')
+    || (booking ? getString(booking, 'attachments-0-path') : null)
+  const path = rawPath?.trim().replace(/^\/+/, '')
+
+  if (!path) return null
+  if (/^https?:\/\//i.test(path)) return path
+  return `https://res.cloudinary.com/forescape/image/upload/c_scale,w_400,q_80/${path}`
 }
 
 // Read the start date from the shapes observed in 4escape planning data.
@@ -2020,7 +2056,7 @@ export const normalizePlanningSnapshotItems = (
       isSessionRecorded: sessionRecorded,
       sessionStatus: session ? getString(session, 'status') : null,
       iconUrls,
-      groupPhotoUrl: sessionRecorded === true ? iconUrls[0] ?? null : null,
+      groupPhotoUrl: extractGroupPhotoUrl(rawEvent),
       isClosing
     }
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
@@ -2701,7 +2737,7 @@ export class FourEscapeClient {
           return {
             externalId: member.externalId,
             name: member.name,
-            ...parseMemberProfileHtml(html)
+            ...parseMemberProfileHtml(html, member.name)
           }
         } catch {
           return { externalId: member.externalId, name: member.name }
@@ -2718,11 +2754,10 @@ export class FourEscapeClient {
 
       for (const member of parseMembersFromPlanningHtml(planningHtml)) {
         const existing = members.get(member.externalId)
-        members.set(member.externalId, {
-          ...member,
-          color: existing?.color ?? null,
-          mobilePhone: existing?.mobilePhone ?? null
-        })
+        const mergedMember: GmMember = { ...member }
+        if (existing && Object.prototype.hasOwnProperty.call(existing, 'color')) mergedMember.color = existing.color ?? null
+        if (existing && Object.prototype.hasOwnProperty.call(existing, 'mobilePhone')) mergedMember.mobilePhone = existing.mobilePhone ?? null
+        members.set(member.externalId, mergedMember)
       }
     } catch {
       // The dedicated members page remains a valid fallback when planning metadata is unavailable.

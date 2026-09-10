@@ -46,14 +46,27 @@ const maskUsername = (username: string) => {
 const mergeMembers = (memberGroups: GmMember[][]) => {
   const members = new Map<string, GmMember>()
 
+  const mergeProfileField = (member: GmMember, existing: GmMember | undefined, key: 'color' | 'mobilePhone') => {
+    const currentValue = member[key]
+    const existingValue = existing?.[key]
+    if (currentValue) return currentValue
+    if (existingValue) return existingValue
+    if (Object.prototype.hasOwnProperty.call(member, key) || existing && Object.prototype.hasOwnProperty.call(existing, key)) return null
+    return undefined
+  }
+
   for (const group of memberGroups) {
     for (const member of group) {
       const existing = members.get(member.externalId)
-      members.set(member.externalId, {
+      const color = mergeProfileField(member, existing, 'color')
+      const mobilePhone = mergeProfileField(member, existing, 'mobilePhone')
+      const mergedMember: GmMember = {
         ...member,
-        color: member.color ?? existing?.color ?? null,
-        mobilePhone: member.mobilePhone ?? existing?.mobilePhone ?? null
-      })
+        name: member.name || existing?.name || ''
+      }
+      if (color !== undefined) mergedMember.color = color
+      if (mobilePhone !== undefined) mergedMember.mobilePhone = mobilePhone
+      members.set(member.externalId, mergedMember)
     }
   }
 
