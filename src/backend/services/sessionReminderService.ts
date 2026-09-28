@@ -53,7 +53,7 @@ const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminde
   return item.paymentStatus === 'paid' || item.paymentStatus === 'unpaid'
 }
 
-// Return the next matching session once its configured lead time has elapsed and before it starts.
+// Select the first daily astreinte, or the first reserved game of each block separated by an astreinte.
 export const getDueSessionReminderCandidates = (
   items: PlanningItem[],
   now: Date,
@@ -65,8 +65,7 @@ export const getDueSessionReminderCandidates = (
 
   if (!Number.isFinite(nowValue)) return []
 
-  const nextCandidate = items
-    .filter(item => sessionMatchesReminderTarget(item, target))
+  const chronologicalItems = items
     .map(item => {
       const startsAt = parseSessionReminderInstant(item.start, timezone)?.getTime() ?? Number.NaN
       return {
@@ -76,11 +75,38 @@ export const getDueSessionReminderCandidates = (
         reminderAt: startsAt - leadMinutes * 60 * 1000
       }
     })
-    .filter(candidate => Number.isFinite(candidate.startsAt) && nowValue < candidate.startsAt)
+    .filter(candidate => Number.isFinite(candidate.startsAt))
     .sort((left, right) => left.startsAt - right.startsAt)
-    .at(0)
+  const dailyItems = new Map<string, typeof chronologicalItems>()
 
-  return nextCandidate && nowValue >= nextCandidate.reminderAt ? [nextCandidate] : []
+  for (const candidate of chronologicalItems) {
+    const entries = dailyItems.get(candidate.operationalDayKey) ?? []
+    entries.push(candidate)
+    dailyItems.set(candidate.operationalDayKey, entries)
+  }
+
+  const eligibleCandidates: SessionReminderCandidate[] = []
+
+  for (const entries of dailyItems.values()) {
+    if (target === 'on_call') {
+      const firstOnCall = entries.find(candidate => sessionMatchesReminderTarget(candidate.item, target))
+      if (firstOnCall) eligibleCandidates.push(firstOnCall)
+      continue
+    }
+
+    let mayStartBookedBlock = true
+    for (const candidate of entries) {
+      if (sessionMatchesReminderTarget(candidate.item, target)) {
+        if (mayStartBookedBlock) eligibleCandidates.push(candidate)
+        mayStartBookedBlock = false
+        continue
+      }
+
+      if (candidate.item.availableOnCall === true) mayStartBookedBlock = true
+    }
+  }
+
+  return eligibleCandidates.filter(candidate => nowValue >= candidate.reminderAt && nowValue < candidate.startsAt)
 }
 
 // Render the administrator placeholder that explains the configured lead duration.
@@ -162,7 +188,7 @@ const listSessionReminderPreferences = (database: AppDatabase) => {
   }) satisfies SessionReminderPreferenceRow[]
 }
 
-// Atomically reserve one delivery attempt while allowing new booked games, but never a second delivered astreinte target on the same operational day.
+// Atomically reserve one delivery attempt while serializing concurrent work for the same daily rule.
 const claimSessionReminderAttempt = (
   database: AppDatabase,
   input: {
@@ -176,42 +202,38 @@ const claimSessionReminderAttempt = (
     retryCutoff: string
   }
   ) => database.prepare(`
-  INSERT INTO session_reminder_deliveries_v2 (
+  INSERT INTO session_reminder_deliveries_v3 (
     user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key,
     attempts, last_attempt_at, delivered_at, last_error
-  ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, NULL, NULL)
-  ON CONFLICT(user_id, location_id, target, lead_minutes, operational_day_key) DO UPDATE SET
-    session_cache_key = excluded.session_cache_key,
-    attempts = CASE
-      WHEN session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key THEN 1
-      ELSE session_reminder_deliveries_v2.attempts + 1
-    END,
+  )
+  SELECT ?, ?, ?, ?, ?, ?, 1, ?, NULL, NULL
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM session_reminder_deliveries_v3 AS existing
+    WHERE existing.user_id = ?
+      AND existing.location_id = ?
+      AND existing.target = ?
+      AND existing.lead_minutes = ?
+      AND existing.operational_day_key = ?
+      AND (
+        (? = 'on_call' AND existing.delivered_at IS NOT NULL)
+        OR (existing.session_cache_key = ? AND existing.delivered_at IS NOT NULL)
+        OR (
+          existing.delivered_at IS NULL
+          AND existing.last_error IS NULL
+          AND existing.last_attempt_at > ?
+        )
+      )
+  )
+  ON CONFLICT(user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key) DO UPDATE SET
+    attempts = session_reminder_deliveries_v3.attempts + 1,
     last_attempt_at = excluded.last_attempt_at,
-    delivered_at = CASE
-      WHEN session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key THEN NULL
-      ELSE session_reminder_deliveries_v2.delivered_at
-    END,
     last_error = NULL
-  WHERE (
-      session_reminder_deliveries_v2.session_cache_key <> excluded.session_cache_key
-      AND (
-        session_reminder_deliveries_v2.target <> 'on_call'
-        OR session_reminder_deliveries_v2.delivered_at IS NULL
-      )
-      AND (
-        session_reminder_deliveries_v2.delivered_at IS NOT NULL
-        OR session_reminder_deliveries_v2.last_error IS NOT NULL
-        OR session_reminder_deliveries_v2.last_attempt_at <= ?
-      )
-    )
-    OR (
-      session_reminder_deliveries_v2.session_cache_key = excluded.session_cache_key
-      AND session_reminder_deliveries_v2.delivered_at IS NULL
-      AND session_reminder_deliveries_v2.attempts < ?
-      AND (
-        session_reminder_deliveries_v2.last_attempt_at IS NULL
-        OR session_reminder_deliveries_v2.last_attempt_at <= ?
-      )
+  WHERE session_reminder_deliveries_v3.delivered_at IS NULL
+    AND session_reminder_deliveries_v3.attempts < ?
+    AND (
+      session_reminder_deliveries_v3.last_attempt_at IS NULL
+      OR session_reminder_deliveries_v3.last_attempt_at <= ?
     )
 `).run(
   input.userId,
@@ -221,6 +243,13 @@ const claimSessionReminderAttempt = (
   input.operationalDayKey,
   input.cacheKey,
   input.attemptedAt,
+  input.userId,
+  input.locationId,
+  input.target,
+  input.leadMinutes,
+  input.operationalDayKey,
+  input.target,
+  input.cacheKey,
   input.retryCutoff,
   MAX_SESSION_REMINDER_ATTEMPTS,
   input.retryCutoff
@@ -239,7 +268,7 @@ const completeSessionReminderAttempt = (
   deliveredAt: string | null,
   error: string | null
 ) => database.prepare(`
-  UPDATE session_reminder_deliveries_v2
+  UPDATE session_reminder_deliveries_v3
   SET delivered_at = ?, last_error = ?
   WHERE user_id = ?
     AND location_id = ?
@@ -267,7 +296,7 @@ export const purgeSessionReminderDeliveries = (
 ) => {
   const cutoff = new Date(now.getTime() - SESSION_REMINDER_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
   return database.prepare(`
-    DELETE FROM session_reminder_deliveries_v2
+    DELETE FROM session_reminder_deliveries_v3
     WHERE COALESCE(delivered_at, last_attempt_at) < ?
   `).run(cutoff).changes
 }
@@ -286,7 +315,7 @@ export const getSessionReminderDelivery = (
     attempts,
     last_attempt_at AS lastAttemptAt,
     delivered_at AS deliveredAt
-  FROM session_reminder_deliveries_v2
+  FROM session_reminder_deliveries_v3
   WHERE user_id = ? AND location_id = ? AND operational_day_key = ? AND target = ?
     AND (? IS NULL OR lead_minutes = ?)
   ORDER BY lead_minutes DESC, last_attempt_at DESC

@@ -66,6 +66,7 @@ export interface AdminUserNotificationPreference {
   reservationCancellationEnabled: boolean
   reservationAnonymousEnabled: boolean
   reservationUnfinalizedEnabled: boolean
+  reservationClosureEnabled: boolean
   sessionReminderEnabled: boolean
   sessionReminderLeadMinutes: number
   sessionReminders: SessionReminderPreference[]
@@ -109,6 +110,7 @@ export interface AdminNotificationHistoryEntry {
   title: string
   body: string
   errorMessage: string | null
+  isRetry: boolean
   createdAt: string
 }
 

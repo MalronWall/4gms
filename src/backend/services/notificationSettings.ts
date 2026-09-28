@@ -31,7 +31,7 @@ const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
-  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'heure', 'salle']),
+  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle']),
   planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
   sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
@@ -69,7 +69,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
   },
   planningClosure: {
     source: '',
-    title: 'Créneau fermé · {salle}',
+    title: 'Créneau {statut} · {salle}',
     body: 'Le {date} à {heure}',
     requireInteraction: false,
     clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningClosure
@@ -210,6 +210,17 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
   return { source, title, body, requireInteraction, clickPath }
 }
 
+// Upgrade the former closure default so reopening alerts cannot keep saying "Créneau fermé".
+const migrateLegacyPlanningClosureTemplate = (template: NotificationTemplate): NotificationTemplate => (
+  template.source === ''
+  && template.title === 'Créneau fermé · {salle}'
+  && template.body === 'Le {date} à {heure}'
+  && template.requireInteraction === false
+  && template.clickPath === DEFAULT_NOTIFICATION_CLICK_PATHS.planningClosure
+)
+  ? { ...template, title: DEFAULT_NOTIFICATION_TEMPLATES.planningClosure.title }
+  : template
+
 // Validate one unsaved template independently for administrator test notifications.
 export const parseNotificationTemplate = (kind: NotificationTemplateKind, value: unknown) => parseTemplate(kind, value)
 
@@ -225,7 +236,7 @@ export const parseNotificationTemplates = (value: unknown): NotificationTemplate
     planningReservation: parseTemplate('planningReservation', record.planningReservation),
     planningClosure: record.planningClosure === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).planningClosure
-      : parseTemplate('planningClosure', record.planningClosure),
+      : migrateLegacyPlanningClosureTemplate(parseTemplate('planningClosure', record.planningClosure)),
     planningAssignment: record.planningAssignment === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).planningAssignment
       : parseTemplate('planningAssignment', record.planningAssignment),

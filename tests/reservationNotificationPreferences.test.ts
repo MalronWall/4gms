@@ -256,7 +256,7 @@ describe('reservation notification category preferences', () => {
     }
   })
 
-  it('shows four disabled-by-master sub-checkboxes and wires every category to sync filtering', () => {
+  it('shows five disabled-by-master sub-checkboxes and wires every category to sync filtering', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const sync = read('src/backend/services/planningSyncService.ts')
 
@@ -264,11 +264,13 @@ describe('reservation notification category preferences', () => {
     expect(settings).toContain('<strong>Annulation</strong>')
     expect(settings).toContain('<strong>Anonymous</strong>')
     expect(settings).toContain('<strong>Non finalisée</strong>')
-    expect(settings.match(/:disabled="!location\.notificationsEnabled \|\|/g)).toHaveLength(4)
+    expect(settings).toContain('<strong>Créneau fermé/ouvert</strong>')
+    expect(settings.match(/:disabled="!location\.notificationsEnabled \|\|/g)).toHaveLength(5)
     expect(sync).toContain('booked: preference.reservationBookedEnabled')
     expect(sync).toContain('cancellation: preference.reservationCancellationEnabled')
     expect(sync).toContain('anonymous: preference.reservationAnonymousEnabled')
     expect(sync).toContain('unfinalized: preference.reservationUnfinalizedEnabled')
+    expect(sync).toContain('preference.reservationClosureEnabled')
   })
 
   it('shows two addable reminder sections between reservations and GM alerts with bounded HH:mm durations', () => {

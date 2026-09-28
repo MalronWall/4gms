@@ -1897,7 +1897,36 @@ const mergePlanningObservations = (primary: string | null | undefined, secondary
   }).join('\n') || null
 }
 
-const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningItem): PlanningItem => ({
+// A 4escape closure may retain a stale booking-shaped object. Keep only slot data that remains meaningful.
+const sanitizeClosingPlanningItem = (item: PlanningItem): PlanningItem => item.isClosing === true
+  ? {
+      ...item,
+      isBooked: false,
+      playerCount: null,
+      teamCount: null,
+      customerName: null,
+      phoneNumber: null,
+      customerEmail: null,
+      bookingObservation: null,
+      clientObservation: null,
+      orderId: null,
+      orderComments: [],
+      observations: null,
+      paymentStatus: 'not_applicable',
+      remainingDue: null,
+      amountPaid: null,
+      amountTotal: null,
+      bookingId: null,
+      bookingReference: null,
+      bookingSource: null,
+      isSessionRecorded: null,
+      sessionStatus: null,
+      iconUrls: [],
+      groupPhotoUrl: null
+    }
+  : item
+
+const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningItem): PlanningItem => sanitizeClosingPlanningItem({
   ...primary,
   isBooked: primary.isClosing === true || secondary.isClosing === true ? false : primary.isBooked,
   phoneNumber: primary.phoneNumber || secondary.phoneNumber || null,
@@ -2027,7 +2056,7 @@ export const normalizePlanningSnapshotItems = (
     const iconUrls = extractIconUrls(rawEvent)
     const sessionRecorded = extractSessionRecordedState(session)
     const stableId = eventId || cacheKey
-    const item: PlanningItem = {
+    const item: PlanningItem = sanitizeClosingPlanningItem({
       id: stableId,
       cacheKey,
       start,
@@ -2058,7 +2087,7 @@ export const normalizePlanningSnapshotItems = (
       iconUrls,
       groupPhotoUrl: extractGroupPhotoUrl(rawEvent),
       isClosing
-    }
+    })
     const score = getPlanningItemRichness(item) + getRawEventRichness(rawEvent)
     const existing = items.get(cacheKey)
     const existingScore = itemScores.get(cacheKey)

@@ -9,6 +9,7 @@ import {
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
 import { LogService } from './logService.js'
+import { realtimeService } from './realtimeService.js'
 import {
   getNotificationTemplates,
   renderNotificationPath,
@@ -23,7 +24,7 @@ interface VapidKeys {
   privateKey: string
 }
 
-interface PushPayload {
+export interface PushPayload {
   title: string
   body: string
   url?: string
@@ -39,9 +40,10 @@ interface TemplatePayloadOptions {
   tag: string
 }
 
-interface NotificationSendOptions {
+export interface NotificationSendOptions {
   senderUserId?: number | null
   historyBatchId?: string | null
+  isRetry?: boolean
 }
 
 export type PushDeviceDeliveryStatus = 'accepted' | 'expired' | 'failed'
@@ -212,7 +214,9 @@ export class NotificationService {
         title: payload.title,
         body: payload.body,
         errorMessage: status === 'error' ? lastErrorMessage : null,
-        batchId: options.historyBatchId ?? null
+        batchId: options.historyBatchId ?? null,
+        url: payload.url ?? null,
+        isRetry: options.isRetry
       })
 
       if (options.senderUserId) {
@@ -224,9 +228,12 @@ export class NotificationService {
           title: payload.title,
           body: payload.body,
           errorMessage: status === 'error' ? lastErrorMessage : null,
-          batchId: options.historyBatchId ?? null
+          batchId: options.historyBatchId ?? null,
+          url: payload.url ?? null,
+          isRetry: options.isRetry
         })
       }
+      realtimeService.publish({ type: 'notification-history-updated' })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Erreur d’historique inconnue'
       this.logService.write('warning', 'push', 'Impossible d’enregistrer l’historique de notification', { userId, message })
@@ -305,13 +312,16 @@ export class NotificationService {
     previousStatus: ReservationStatusKey,
     currentStatus: ReservationStatusKey
   ) {
-    const payload = this.buildTemplatePayload('planningClosure', this.getPlanningVariables(
+    const variables = this.getPlanningVariables(
       locationId,
       locationLabel,
       item,
       previousStatus,
       currentStatus
-    ), {
+    )
+    variables.statut = item.isClosing ? 'FERMÉ' : 'OUVERT'
+    variables.statut_precedent = item.isClosing ? 'OUVERT' : 'FERMÉ'
+    const payload = this.buildTemplatePayload('planningClosure', variables, {
       tag: `planning-closure-${item.cacheKey}-${Date.now()}`
     })
 

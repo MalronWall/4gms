@@ -2,16 +2,19 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { hashSessionToken, requireAdmin, SESSION_COOKIE_NAME } from '../lib/auth.js'
 import {
   countAdmins,
+  countUnreadNotificationHistoryErrors,
   deleteLocation,
   deleteUser,
   deleteUserGmProfile,
   findLocationById,
   gmMemberExists,
+  getNotificationHistoryRetryTarget,
   listAdminUsers,
   listGmMembers,
   listLocations,
   listNotificationHistory,
   listNotificationHistoryUsers,
+  markNotificationHistoryErrorsRead,
   replaceUserLocationAffiliations,
   setLocationRegistrationCode,
   setUserAdmin,
@@ -362,6 +365,63 @@ export const registerAdminRoutes = (
       total,
       totalPages
     }
+  })
+
+  app.get('/api/admin/notifications/history/unread-errors', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+    return { count: countUnreadNotificationHistoryErrors(database, admin.id) }
+  })
+
+  app.post('/api/admin/notifications/history/read-errors', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+    markNotificationHistoryErrorsRead(database, admin.id)
+    return { success: true, count: 0 }
+  })
+
+  app.post<{ Params: { direction: string; id: string } }>('/api/admin/notifications/history/:direction/:id/retry', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    const direction = request.params.direction
+    const id = Number.parseInt(request.params.id, 10)
+    if ((direction !== 'sent' && direction !== 'received') || !Number.isInteger(id) || id <= 0) {
+      return reply.code(400).send({ message: 'Notification invalide' })
+    }
+
+    const target = getNotificationHistoryRetryTarget(database, direction, id)
+    if (!target) return reply.code(404).send({ message: 'Notification introuvable' })
+    if (target.recipientUserIds.length === 0) {
+      return reply.code(409).send({ message: 'Cette notification ne possède aucun destinataire relançable' })
+    }
+
+    const historyBatchId = `retry-${Date.now()}-${admin.id}-${direction}-${id}`
+    const reports = []
+    for (const recipientUserId of target.recipientUserIds) {
+      if (!userExists(database, recipientUserId)) continue
+      reports.push(await notificationService.sendToUserDetailed(recipientUserId, {
+        title: target.title,
+        body: target.body,
+        url: target.url || '/planning',
+        tag: historyBatchId,
+        clickHandler: { behavior: 'navigate', url: target.url || '/planning' }
+      }, {
+        senderUserId: admin.id,
+        historyBatchId,
+        isRetry: true
+      }))
+    }
+
+    const acceptedDevices = reports.reduce((sum, report) => sum + report.acceptedDevices, 0)
+    logService.write(acceptedDevices > 0 ? 'ok' : 'warning', 'push', 'Notification relancée depuis l’historique', {
+      adminUserId: admin.id,
+      sourceHistoryId: id,
+      direction,
+      recipients: reports.length,
+      acceptedDevices
+    })
+    return { success: true, recipients: reports.length, acceptedDevices }
   })
 
   app.post('/api/admin/notifications/custom', async (request, reply) => {

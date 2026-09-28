@@ -156,6 +156,21 @@ describe('Planning navigation, focus and visibility', () => {
     ])
   })
 
+  it('keeps remaining time for an active closed slot without restoring booking data', () => {
+    const closed = item({
+      cacheKey: 'closed',
+      isBooked: false,
+      isClosing: true,
+      paymentStatus: 'not_applicable',
+      startInstant: '2026-08-25T08:00:00.000Z',
+      endInstant: '2026-08-25T09:30:00.000Z'
+    })
+
+    expect([...resolvePlanningCountdownDisplays([closed], '2026-08-25T08:30:00.000Z', true, true)]).toEqual([
+      ['closed', { label: 'Temps restant :', value: '1h00m00s' }]
+    ])
+  })
+
   it('does not treat an active Anonymous booking as payment-incomplete or reserved', () => {
     const now = '2026-08-25T08:30:00.000Z'
     const anonymous = item({

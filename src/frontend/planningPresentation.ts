@@ -141,6 +141,7 @@ export const isAnonymousPlanningReservation = (item: PlanningItem) => item.isBoo
   item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
   || item.playerCount === 0
   || item.amountPaid === 0
+  || item.paymentStatus === 'unknown'
 )
 
 // A non-anonymous booking is displayed either as payment-incomplete or reserved.
@@ -159,7 +160,7 @@ export const resolvePlanningCountdownDisplays = (
   const activeConfirmedItems = showRemainingCountdown
     ? items.filter(item => (
       !item.isNotificationTombstone
-      && hasConfirmedPlanningReservationStatus(item)
+      && (item.isClosing === true || hasConfirmedPlanningReservationStatus(item))
       && isPlanningSessionCurrent(item.startInstant, item.endInstant, currentInstant)
     ))
     : []

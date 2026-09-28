@@ -145,6 +145,7 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled: notificationPreferences.get(location.id)?.reservationCancellationEnabled ?? true,
         reservationAnonymousEnabled: notificationPreferences.get(location.id)?.reservationAnonymousEnabled ?? true,
         reservationUnfinalizedEnabled: notificationPreferences.get(location.id)?.reservationUnfinalizedEnabled ?? true,
+        reservationClosureEnabled: notificationPreferences.get(location.id)?.reservationClosureEnabled ?? true,
         sessionReminderEnabled: notificationPreferences.get(location.id)?.sessionReminderEnabled ?? false,
         sessionReminderLeadMinutes: notificationPreferences.get(location.id)?.sessionReminderLeadMinutes ?? 120,
         sessionReminders: notificationPreferences.get(location.id)?.sessionReminders ?? [],
@@ -304,6 +305,7 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled?: unknown
         reservationAnonymousEnabled?: unknown
         reservationUnfinalizedEnabled?: unknown
+        reservationClosureEnabled?: unknown
         sessionReminderEnabled?: unknown
         sessionReminderLeadMinutes?: unknown
         sessionReminders?: unknown
@@ -335,6 +337,9 @@ export const registerSettingsRoutes = (
       const reservationUnfinalizedEnabled = typeof body.reservationUnfinalizedEnabled === 'boolean'
         ? body.reservationUnfinalizedEnabled
         : current.reservationUnfinalizedEnabled
+      const reservationClosureEnabled = typeof body.reservationClosureEnabled === 'boolean'
+        ? body.reservationClosureEnabled
+        : current.reservationClosureEnabled
       const hasLegacySessionReminderPayload = body.sessionReminderEnabled !== undefined
         || body.sessionReminderLeadMinutes !== undefined
       const canApplyLegacySessionReminder = current.sessionReminders.length === 0
@@ -367,6 +372,7 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
+        reservationClosureEnabled,
         sessionReminders,
         alertsOnShiftEnabled,
         supportAlertEnabled,
@@ -385,6 +391,7 @@ export const registerSettingsRoutes = (
         reservationCancellationEnabled,
         reservationAnonymousEnabled,
         reservationUnfinalizedEnabled,
+        reservationClosureEnabled,
         sessionReminderEnabled: sessionReminders.length > 0,
         sessionReminderLeadMinutes: sessionReminders[0]?.leadMinutes ?? 120,
         sessionReminders,

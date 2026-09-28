@@ -100,7 +100,7 @@ describe('session reminder scheduling', () => {
     expect(events).not.toContain('closing-reminders')
   })
 
-  it('selects the next astreinte regardless of booking status and only after its lead boundary', () => {
+  it('selects only the first astreinte of the day and only after its lead boundary', () => {
     const items = [
       createBookedItem('regular-earlier', '2026-08-08 07:30:00'),
       createItem('next-on-call', '2026-08-08 08:00:00'),
@@ -122,7 +122,7 @@ describe('session reminder scheduling', () => {
       'on_call'
     ).map(candidate => candidate.item.cacheKey)).toEqual(['next-on-call'])
     expect(getDueSessionReminderCandidates(
-      [items[1]!],
+      items,
       new Date('2026-08-08T06:00:00.000Z'),
       120,
       'Europe/Paris',
@@ -130,7 +130,7 @@ describe('session reminder scheduling', () => {
     )).toEqual([])
   })
 
-  it('selects only the next reserved or payment-incomplete game', () => {
+  it('selects only the first reserved game of each block separated by an astreinte', () => {
     const items = [
       createItem('open', '2026-08-08 07:00:00', { availableOnCall: false }),
       createBookedItem('anonymous', '2026-08-08 07:15:00', 'paid', { customerName: 'ANONYMOUS' }),
@@ -143,8 +143,11 @@ describe('session reminder scheduling', () => {
         bookingReference: null
       }),
       createBookedItem('unknown-payment', '2026-08-08 07:45:00', 'unknown'),
-      createBookedItem('unpaid', '2026-08-08 08:00:00', 'unpaid'),
-      createBookedItem('booked', '2026-08-08 09:00:00', 'paid')
+      createBookedItem('first-booked', '2026-08-08 08:00:00', 'unpaid'),
+      createBookedItem('consecutive-booked', '2026-08-08 09:00:00', 'paid'),
+      createItem('separator-on-call', '2026-08-08 10:00:00'),
+      createBookedItem('separated-booked', '2026-08-08 11:00:00', 'paid'),
+      createBookedItem('second-consecutive', '2026-08-08 12:00:00', 'paid')
     ]
 
     expect(getDueSessionReminderCandidates(
@@ -153,15 +156,15 @@ describe('session reminder scheduling', () => {
       60,
       'Europe/Paris',
       'booked'
-    ).map(candidate => candidate.item.cacheKey)).toEqual(['unpaid'])
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['first-booked'])
 
     expect(getDueSessionReminderCandidates(
       items,
-      new Date('2026-08-08T06:00:00.000Z'),
+      new Date('2026-08-08T08:00:00.000Z'),
       60,
       'Europe/Paris',
       'booked'
-    ).map(candidate => candidate.item.cacheKey)).toEqual(['booked'])
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['separated-booked'])
   })
 
   it('converts wall clocks to real instants and uses elapsed time across Europe/Paris DST changes', () => {
@@ -427,7 +430,7 @@ describe('session reminder scheduling', () => {
     }
   })
 
-  it('migrates the legacy single reminder and purges v2 delivery claims after ninety days', () => {
+  it('migrates the legacy single reminder and purges v3 delivery claims after ninety days', () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-purge-'))
     const database = createDatabase(dataDir)
 
@@ -449,7 +452,7 @@ describe('session reminder scheduling', () => {
       const oldTimestamp = new Date(now.getTime() - 91 * 24 * 60 * 60 * 1000).toISOString()
       const boundaryTimestamp = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString()
       const insertDelivery = database.prepare(`
-        INSERT INTO session_reminder_deliveries_v2 (
+        INSERT INTO session_reminder_deliveries_v3 (
           user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key,
           attempts, last_attempt_at, delivered_at, last_error
         ) VALUES (?, ?, 'on_call', 95, ?, ?, 1, ?, ?, NULL)

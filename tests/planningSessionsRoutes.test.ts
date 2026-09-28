@@ -60,11 +60,12 @@ const createFixture = async (isAdmin = false) => {
     username: 'client@example.com',
     password: 'personal-password'
   })
+  const planningDay = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const item: PlanningItem = {
     id: 'event-1',
     cacheKey: 'event-1',
-    start: '2026-08-30 21:35:00',
-    end: '2026-08-30 22:35:00',
+    start: `${planningDay} 21:35:00`,
+    end: `${planningDay} 22:35:00`,
     roomId: 'room-1',
     roomName: 'Le Labyrinthe',
     gmExternalIds: ['gm-client'],

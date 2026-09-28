@@ -89,6 +89,7 @@ describe('planning reservation transitions', () => {
     expect(getReservationStatusKey(item(true, 'paid', { customerName: 'ANONYMOUS' }))).toBe('in_progress')
     expect(getReservationStatusKey(item(true, 'paid', { playerCount: 0 }))).toBe('in_progress')
     expect(getReservationStatusKey(item(true, 'unpaid', { amountPaid: 0 }))).toBe('in_progress')
+    expect(getReservationStatusKey(item(true, 'unknown', { amountPaid: null }))).toBe('in_progress')
     expect(getReservationStatusKey(item(false, 'not_applicable', { playerCount: 0, amountPaid: 0 }))).toBe('open')
   })
 
@@ -137,6 +138,20 @@ describe('planning reservation transitions', () => {
     )[0]
     expect(closure).toBeDefined()
     expect(classifyPlanningTransitionTemplate(closure!, new Set(['gm-a']))).toBe('closure')
+
+    const reopening = findReservationTransitions(
+      [item(false, 'not_applicable', { isClosing: true })],
+      [item(false, 'not_applicable', { isClosing: false })]
+    )[0]
+    expect(reopening).toBeDefined()
+    expect(classifyPlanningTransitionTemplate(reopening!, new Set(['gm-a']))).toBe('closure')
+
+    const removedClosure = findReservationTransitions(
+      [item(false, 'not_applicable', { isClosing: true })],
+      []
+    )[0]
+    expect(removedClosure).toBeDefined()
+    expect(classifyPlanningTransitionTemplate(removedClosure!, new Set(['gm-a']))).toBe('closure')
 
     const assignment = findReservationTransitions(
       [item(true, 'paid', { gmExternalIds: [] })],

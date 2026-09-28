@@ -218,12 +218,21 @@ export interface FullPlanningGridPosition {
 const getGridStepMs = (stepMinutes: number) => stepMinutes * 60 * 1000
 
 // Parse 4GMs local wall-clock timestamps without applying the browser timezone.
-const parsePlanningWallClock = (value: string | null | undefined) => {
+export const parsePlanningWallClock = (value: string | null | undefined) => {
   const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/)
   if (!match) return null
 
   const [, year, month, day, hour, minute, second = '0'] = match
   return Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second))
+}
+
+// Advance the backend-provided local wall clock by browser elapsed time without timezone conversion.
+export const advanceFullPlanningLocalTimestamp = (value: string, elapsedMs: number) => {
+  const parsed = parsePlanningWallClock(value)
+  if (parsed === null) return value
+  const date = new Date(parsed + Math.max(0, elapsedMs))
+  const part = (number: number) => String(number).padStart(2, '0')
+  return `${date.getUTCFullYear()}-${part(date.getUTCMonth() + 1)}-${part(date.getUTCDate())} ${part(date.getUTCHours())}:${part(date.getUTCMinutes())}:${part(date.getUTCSeconds())}`
 }
 
 // Format one wall-clock timestamp as a compact French hour marker.
@@ -300,6 +309,14 @@ export const getFullPlanningGridPosition = (item: PlanningItem, grid: FullPlanni
     leftPercent: ((start - grid.startTimestamp) / total) * 100,
     widthPercent: ((end - start) / total) * 100
   }
+}
+
+// Position the real current time on the grid, hiding it when the viewed day is outside the grid.
+export const getFullPlanningCurrentTimePosition = (currentLocalTimestamp: string, grid: FullPlanningGrid) => {
+  if (grid.durationMinutes <= 0 || grid.endTimestamp <= grid.startTimestamp) return null
+  const current = parsePlanningWallClock(currentLocalTimestamp)
+  if (current === null || current < grid.startTimestamp || current > grid.endTimestamp) return null
+  return { leftPercent: ((current - grid.startTimestamp) / (grid.endTimestamp - grid.startTimestamp)) * 100 }
 }
 
 

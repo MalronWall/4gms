@@ -57,6 +57,7 @@ const bookingAccessMessage = ref('')
 const loadingInitial = ref(true)
 const loadingSchedule = ref(false)
 const syncing = ref(false)
+const syncingScope = ref<'today' | 'all' | null>(null)
 const savingProfile = ref(false)
 const verifyingAffiliation = ref(false)
 const credentialUsername = ref('')
@@ -259,6 +260,18 @@ const orderedVisibleFields = computed<PlanningField[]>(() => {
 const tableFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'comments'].includes(field)))
 
 const cardDetailFields = computed(() => orderedVisibleFields.value.filter(field => !['date', 'start', 'room', 'status', 'comments'].includes(field)))
+
+// A closure keeps only its scheduling context; reservation, player and payment cells stay empty.
+const shouldDisplayPlanningField = (item: PlanningItem, field: PlanningField) => !item.isClosing || [
+  'date',
+  'start',
+  'end',
+  'room',
+  'status',
+  'onCall',
+  'launchCountdown',
+  'remainingCountdown'
+].includes(field)
 
 // Keep the current session outlined from its exact start through its exact end without styling notification tombstones.
 const isPlanningItemCurrent = (item: PlanningItem) => !item.isNotificationTombstone
@@ -794,21 +807,24 @@ const loadPlanningCache = async () => {
 }
 
 // Force a fresh 4escape synchronization for administrators while leaving the current cache visible.
-const refreshPlanning = async () => {
+const refreshPlanning = async (scope: 'today' | 'all') => {
   if (!props.isAdmin || !selectedLocation.value || syncing.value) {
     return
   }
 
   syncing.value = true
+  syncingScope.value = scope
   error.value = ''
 
   try {
-    await apiRequest(`/api/admin/locations/${selectedLocation.value.id}/sync-planning`, { method: 'POST' })
+    const endpoint = scope === 'today' ? 'sync-planning-today' : 'sync-planning'
+    await apiRequest(`/api/admin/locations/${selectedLocation.value.id}/${endpoint}`, { method: 'POST' })
     await loadPlanningCache()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’actualiser le planning')
   } finally {
     syncing.value = false
+    syncingScope.value = null
   }
 }
 
@@ -1620,6 +1636,10 @@ const formatReservationStatus = (item: PlanningItem) => {
     return 'Créneau retiré'
   }
 
+  if (item.isClosing) {
+    return 'FERMÉ'
+  }
+
   if (!item.isBooked) {
     return 'Non réservé'
   }
@@ -1637,6 +1657,10 @@ const formatReservationStatus = (item: PlanningItem) => {
 
 // Map a reservation state to a compact CSS class.
 const reservationStatusClass = (item: PlanningItem) => {
+  if (item.isClosing) {
+    return 'status-danger'
+  }
+
   if (!item.isBooked) {
     return 'status-open'
   }
@@ -2283,15 +2307,24 @@ onUnmounted(() => {
                 @select="saveProfile"
               />
 
-              <button
-                v-if="isAdmin"
-                class="button button-secondary button-small refresh-button"
-                type="button"
-                :disabled="syncing"
-                @click="refreshPlanning"
-              >
-                {{ syncing ? 'Actualisation…' : 'Actualiser' }}
-              </button>
+              <div v-if="isAdmin" class="planning-refresh-actions">
+                <button
+                  class="button button-secondary button-small refresh-button"
+                  type="button"
+                  :disabled="syncing"
+                  @click="refreshPlanning('today')"
+                >
+                  {{ syncingScope === 'today' ? 'Actualisation…' : 'Jour J' }}
+                </button>
+                <button
+                  class="button button-secondary button-small refresh-button"
+                  type="button"
+                  :disabled="syncing"
+                  @click="refreshPlanning('all')"
+                >
+                  {{ syncingScope === 'all' ? 'Actualisation…' : 'Tout actualiser' }}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -2430,7 +2463,7 @@ onUnmounted(() => {
 
                 <dl class="schedule-details dynamic-details">
                   <template v-for="field in cardDetailFields" :key="field">
-                    <div v-if="field !== 'icons' || item.iconUrls?.length">
+                    <div v-if="shouldDisplayPlanningField(item, field) && (field !== 'icons' || item.iconUrls?.length)">
                       <dt>{{ getFieldLabel(field) }}</dt>
                       <dd :class="field === 'payment' ? paymentClass(item) : ''">
                         <a v-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">
@@ -2492,7 +2525,8 @@ onUnmounted(() => {
                     >
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                       <td v-for="field in tableFields" :key="field">
-                        <span v-if="field === 'status'" class="planning-status-with-on-call">
+                        <template v-if="!shouldDisplayPlanningField(item, field)"></template>
+                        <span v-else-if="field === 'status'" class="planning-status-with-on-call">
                           <span class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
                           <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
                             <PhoneCall :size="15" aria-hidden="true" />
@@ -2579,7 +2613,7 @@ onUnmounted(() => {
                   <div class="timeline-secondary">
                     <template v-for="field in cardDetailFields" :key="field">
                       <span
-                        v-if="field !== 'icons' || item.iconUrls?.length"
+                        v-if="shouldDisplayPlanningField(item, field) && (field !== 'icons' || item.iconUrls?.length)"
                         :class="{ 'timeline-icon-field': field === 'icons' }"
                       >
                         <b>{{ getFieldLabel(field) }} :</b>

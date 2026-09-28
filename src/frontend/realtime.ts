@@ -1,5 +1,5 @@
 interface RealtimeEventPayload {
-  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated'
+  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated' | 'notification-history-updated'
   locationId?: number
   userId?: number
   syncedAt?: string

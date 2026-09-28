@@ -48,6 +48,8 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
   planningClosure: {
     etablissement: 'Escape démo',
     date: '24/08/2026',
+    statut: 'FERMÉ',
+    statut_precedent: 'OUVERT',
     heure: '18:30',
     salle: 'Salle démo',
     location_id: '1',

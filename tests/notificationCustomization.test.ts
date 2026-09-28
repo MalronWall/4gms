@@ -9,6 +9,7 @@ import {
   DEFAULT_NOTIFICATION_CLICK_PATHS,
   DEFAULT_NOTIFICATION_TEMPLATES,
   getNotificationTemplates,
+  parseNotificationTemplates,
   renderNotificationPath,
   renderNotificationText,
   setNotificationTemplates
@@ -207,7 +208,7 @@ describe('administrator notification customization', () => {
 
   it('ships the requested closure and assignment wording as editable defaults', () => {
     expect(DEFAULT_NOTIFICATION_TEMPLATES.planningClosure).toMatchObject({
-      title: 'Créneau fermé · {salle}',
+      title: 'Créneau {statut} · {salle}',
       body: 'Le {date} à {heure}'
     })
     expect(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment).toMatchObject({
@@ -221,5 +222,18 @@ describe('administrator notification customization', () => {
       nb_joueurs: '4',
       statut: 'Réservé'
     })).toBe('Le 24/08/2026 à 18:30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
+  })
+
+  it('upgrades only the former untouched closure default to the closed/open wording', () => {
+    const legacyDefaults = structuredClone(DEFAULT_NOTIFICATION_TEMPLATES)
+    legacyDefaults.planningClosure.title = 'Créneau fermé · {salle}'
+
+    expect(parseNotificationTemplates(legacyDefaults).planningClosure.title).toBe('Créneau {statut} · {salle}')
+
+    legacyDefaults.planningClosure.source = 'Personnalisé'
+    expect(parseNotificationTemplates(legacyDefaults).planningClosure).toMatchObject({
+      source: 'Personnalisé',
+      title: 'Créneau fermé · {salle}'
+    })
   })
 })

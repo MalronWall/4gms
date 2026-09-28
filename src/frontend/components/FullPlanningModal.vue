@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import {
   FULL_PLANNING_GRID_STEP_MINUTES,
   FULL_PLANNING_PORTRAIT_GRID_STEP_MINUTES,
+  advanceFullPlanningLocalTimestamp,
   buildFullPlanningGrid,
   buildFullPlanningList,
   buildFullPlanningRoomLayout,
+  getFullPlanningCurrentTimePosition,
   getFullPlanningGridPosition,
   getFullPlanningSlotState,
   getFullPlanningTemporalState,
@@ -131,7 +133,28 @@ const roomLayouts = computed(() => new Map(grid.value.rooms.map(room => {
   return [room.id, buildFullPlanningRoomLayout(roomItems)]
 })))
 const listGroups = computed(() => buildFullPlanningList(items.value, members.value, listMode.value))
-const currentLocalTimestamp = computed(() => props.schedule?.currentLocalTimestamp || '')
+const liveCurrentLocalTimestamp = ref('')
+let planningClockSource = ''
+let planningClockBrowserAnchor = 0
+let planningClockTimer: ReturnType<typeof setInterval> | null = null
+
+const refreshPlanningClock = () => {
+  liveCurrentLocalTimestamp.value = planningClockSource
+    ? advanceFullPlanningLocalTimestamp(planningClockSource, Date.now() - planningClockBrowserAnchor)
+    : ''
+}
+
+watch(() => props.schedule?.currentLocalTimestamp || '', source => {
+  planningClockSource = source
+  planningClockBrowserAnchor = Date.now()
+  refreshPlanningClock()
+}, { immediate: true })
+
+const currentLocalTimestamp = computed(() => liveCurrentLocalTimestamp.value)
+const currentTimeLineStyle = computed(() => {
+  const position = getFullPlanningCurrentTimePosition(currentLocalTimestamp.value, grid.value)
+  return position ? { left: `${position.leftPercent}%` } : null
+})
 const gridStyle = computed(() => ({
   '--full-planning-time-count': String(Math.max(1, grid.value.times.length)),
   '--full-planning-room-count': String(Math.max(1, grid.value.rooms.length))
@@ -217,7 +240,7 @@ const detailIdentityRows = computed(() => {
 
 const detailCustomerRows = computed(() => {
   const item = props.selectedItem
-  if (!item) return []
+  if (!item || item.isClosing) return []
 
   return [
     ['Client', item.customerName || '—'],
@@ -230,7 +253,7 @@ const detailCustomerRows = computed(() => {
 
 const detailPaymentRows = computed(() => {
   const item = props.selectedItem
-  if (!item) return []
+  if (!item || item.isClosing) return []
 
   return [
     ['Payé / total', `${formatMoney(item.amountPaid)} / ${formatMoney(item.amountTotal)}`],
@@ -242,6 +265,8 @@ const detailPaymentRows = computed(() => {
 const detailStatusRows = computed(() => {
   const item = props.selectedItem
   if (!item) return []
+
+  if (item.isClosing) return [['Réservation', 'FERMÉ']]
 
   return [
     ['Réservation', item.isBooked ? 'Oui' : 'Non'],
@@ -338,6 +363,7 @@ onMounted(() => {
   updateViewportModes()
   portraitMediaQuery.addEventListener('change', updateViewportModes)
   compactPortraitMediaQuery.addEventListener('change', updateViewportModes)
+  planningClockTimer = setInterval(refreshPlanningClock, 30_000)
 })
 
 onBeforeUnmount(() => {
@@ -346,6 +372,8 @@ onBeforeUnmount(() => {
   compactPortraitMediaQuery?.removeEventListener('change', updateViewportModes)
   portraitMediaQuery = null
   compactPortraitMediaQuery = null
+  if (planningClockTimer) clearInterval(planningClockTimer)
+  planningClockTimer = null
   unlockBackgroundScroll()
 })
 </script>
@@ -431,6 +459,7 @@ onBeforeUnmount(() => {
                   </th>
                   <td class="full-planning-room-timeline-cell" :colspan="Math.max(1, grid.times.length)">
                     <div class="full-planning-room-timeline" :style="getGridTimelineStyle(room.id)">
+                      <span v-if="currentTimeLineStyle" class="full-planning-current-time-line" :style="currentTimeLineStyle" aria-hidden="true"></span>
                       <span v-for="time in grid.times" :key="`${room.id}-background-${time.key}`" class="full-planning-grid-empty-cell" aria-hidden="true"></span>
                       <button
                         v-for="laneItem in getGridRoomLayout(room.id).items"
@@ -542,7 +571,7 @@ onBeforeUnmount(() => {
         <div class="full-planning-detail-groups">
           <section class="full-planning-detail-group full-planning-detail-identity" aria-label="Créneau">
             <span class="full-planning-detail-zone-emoji" aria-hidden="true">🗓️</span>
-            <div class="full-planning-detail-reference-row">
+            <div v-if="!selectedItem.isClosing" class="full-planning-detail-reference-row">
               <div class="full-planning-detail-reference">
                 <span>Référence</span>
                 <strong>{{ selectedItem.bookingReference || '—' }}</strong>
@@ -559,7 +588,7 @@ onBeforeUnmount(() => {
             </dl>
           </section>
 
-          <section class="full-planning-detail-group" aria-label="Client et joueurs">
+          <section v-if="detailCustomerRows.length" class="full-planning-detail-group" aria-label="Client et joueurs">
             <span class="full-planning-detail-zone-emoji" aria-hidden="true">🙋‍♂️</span>
             <dl>
               <div v-for="([label, value], index) in detailCustomerRows" :key="`${label}-${index}`">
@@ -569,7 +598,7 @@ onBeforeUnmount(() => {
             </dl>
           </section>
 
-          <section class="full-planning-detail-group" aria-label="Paiement">
+          <section v-if="detailPaymentRows.length" class="full-planning-detail-group" aria-label="Paiement">
             <span class="full-planning-detail-zone-emoji" aria-hidden="true">💵</span>
             <dl>
               <div v-for="([label, value], index) in detailPaymentRows" :key="`${label}-${index}`">

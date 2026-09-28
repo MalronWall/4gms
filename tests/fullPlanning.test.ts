@@ -3,8 +3,10 @@ import {
   buildFullPlanningGrid,
   buildFullPlanningList,
   buildFullPlanningRoomLayout,
+  advanceFullPlanningLocalTimestamp,
   filterGmMembers,
   getFullPlanningGridPosition,
+  getFullPlanningCurrentTimePosition,
   getFullPlanningSlotState,
   getFullPlanningTemporalState,
   getPlanningGmBadgeStyle,
@@ -122,6 +124,13 @@ describe('full planning presentation', () => {
     expect(landscapePosition?.widthPercent).toBeCloseTo(50, 3)
     expect(portraitPosition?.leftPercent).toBeCloseTo(8.3333, 3)
     expect(portraitPosition?.widthPercent).toBeCloseTo(50, 3)
+  })
+
+  it('positions and advances the real-time line only inside the displayed grid', () => {
+    const grid = buildFullPlanningGrid([createItem({ start: '2026-09-03 10:00:00', end: '2026-09-03 12:00:00' })])
+    expect(getFullPlanningCurrentTimePosition('2026-09-03 11:00:00', grid)?.leftPercent).toBeCloseTo(50)
+    expect(getFullPlanningCurrentTimePosition('2026-09-04 11:00:00', grid)).toBeNull()
+    expect(advanceFullPlanningLocalTimestamp('2026-09-03 10:59:30', 90_000)).toBe('2026-09-03 11:01:00')
   })
 
   it('stacks overlapping games into the minimum number of room lanes', () => {

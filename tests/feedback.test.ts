@@ -6,6 +6,7 @@ import {
   createDatabase,
   createUser,
   createUserFeedback,
+  countFeedbackByStatus,
   countOpenFeedback,
   deleteFeedback,
   listFeedback,
@@ -90,6 +91,18 @@ describe('user feedback', () => {
       expect(listFeedbackPage(database, { status: 'resolved' }).entries).toHaveLength(1)
       expect(listFeedbackPage(database, { search: 'Nouveau message' }).entries.map(entry => entry.id)).toEqual([newestId])
       expect(listFeedbackPage(database, { search: 'beta@example.com' }).entries).toHaveLength(1)
+      expect(countFeedbackByStatus(database, { userId: firstUserId })).toEqual({
+        pending: 0,
+        backlog: 2,
+        in_progress: 0,
+        resolved: 1
+      })
+      expect(countFeedbackByStatus(database, { search: 'beta@example.com' })).toEqual({
+        pending: 0,
+        backlog: 1,
+        in_progress: 0,
+        resolved: 0
+      })
       expect(updateFeedback(database, newestId, {
         title: 'Titre modifié',
         message: 'Message modifié'

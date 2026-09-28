@@ -343,6 +343,7 @@ export const createDatabase = (dataDir: string) => {
       reservation_cancellation_enabled INTEGER NOT NULL DEFAULT 1,
       reservation_anonymous_enabled INTEGER NOT NULL DEFAULT 1,
       reservation_unfinalized_enabled INTEGER NOT NULL DEFAULT 1,
+      reservation_closure_enabled INTEGER NOT NULL DEFAULT 1,
       session_reminder_enabled INTEGER NOT NULL DEFAULT 0,
       session_reminder_lead_minutes INTEGER NOT NULL DEFAULT 120,
       session_reminders_json TEXT NOT NULL DEFAULT '[]',
@@ -391,6 +392,25 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_v2_cleanup
       ON session_reminder_deliveries_v2(COALESCE(delivered_at, last_attempt_at));
 
+    CREATE TABLE IF NOT EXISTS session_reminder_deliveries_v3 (
+      user_id INTEGER NOT NULL,
+      location_id INTEGER NOT NULL,
+      target TEXT NOT NULL,
+      lead_minutes INTEGER NOT NULL,
+      operational_day_key TEXT NOT NULL,
+      session_cache_key TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_attempt_at TEXT,
+      delivered_at TEXT,
+      last_error TEXT,
+      PRIMARY KEY (user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (location_id) REFERENCES escape_locations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_v3_cleanup
+      ON session_reminder_deliveries_v3(COALESCE(delivered_at, last_attempt_at));
+
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -417,6 +437,8 @@ export const createDatabase = (dataDir: string) => {
       body TEXT NOT NULL,
       error_message TEXT,
       batch_id TEXT,
+      url TEXT,
+      is_retry INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (counterpart_user_id) REFERENCES users(id) ON DELETE SET NULL
@@ -427,6 +449,13 @@ export const createDatabase = (dataDir: string) => {
 
     CREATE INDEX IF NOT EXISTS idx_notification_history_filters
       ON notification_history(direction, status, created_at DESC, id DESC);
+
+    CREATE TABLE IF NOT EXISTS notification_history_admin_state (
+      user_id INTEGER PRIMARY KEY,
+      last_seen_error_id INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
 
     CREATE TABLE IF NOT EXISTS availability_catalog_cache (
       location_id INTEGER PRIMARY KEY,
@@ -632,6 +661,7 @@ export const createDatabase = (dataDir: string) => {
     ['reservation_cancellation_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['reservation_anonymous_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['reservation_unfinalized_enabled', 'INTEGER NOT NULL DEFAULT 1'],
+    ['reservation_closure_enabled', 'INTEGER NOT NULL DEFAULT 1'],
     ['session_reminder_enabled', 'INTEGER NOT NULL DEFAULT 0'],
     ['session_reminder_lead_minutes', 'INTEGER NOT NULL DEFAULT 120'],
     ['session_reminders_json', "TEXT NOT NULL DEFAULT '[]'"],
@@ -650,6 +680,14 @@ export const createDatabase = (dataDir: string) => {
 
   if (!notificationHistoryColumns.some(column => column.name === 'batch_id')) {
     database.exec('ALTER TABLE notification_history ADD COLUMN batch_id TEXT')
+  }
+
+  if (!notificationHistoryColumns.some(column => column.name === 'url')) {
+    database.exec('ALTER TABLE notification_history ADD COLUMN url TEXT')
+  }
+
+  if (!notificationHistoryColumns.some(column => column.name === 'is_retry')) {
+    database.exec('ALTER TABLE notification_history ADD COLUMN is_retry INTEGER NOT NULL DEFAULT 0')
   }
 
   database.exec(`
@@ -845,6 +883,31 @@ export const createDatabase = (dataDir: string) => {
     migrateSessionReminderDeliveries()
   }
 
+  const sessionReminderDeliveriesV3MigrationKey = 'migration_session_reminder_deliveries_v3'
+  const sessionReminderDeliveriesV3Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?')
+    .get(sessionReminderDeliveriesV3MigrationKey) as { value: string } | undefined
+
+  if (!sessionReminderDeliveriesV3Migration) {
+    // Preserve every delivery already known by the former one-row-per-day model once.
+    // The v3 key adds the session itself so distinct reserved-game blocks can each be reminded.
+    const migrateSessionReminderDeliveriesV3 = database.transaction(() => {
+      database.prepare(`
+        INSERT OR IGNORE INTO session_reminder_deliveries_v3 (
+          user_id, location_id, target, lead_minutes, operational_day_key,
+          session_cache_key, attempts, last_attempt_at, delivered_at, last_error
+        )
+        SELECT user_id, location_id, target, lead_minutes, operational_day_key,
+               session_cache_key, attempts, last_attempt_at, delivered_at, last_error
+        FROM session_reminder_deliveries_v2
+      `).run()
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, 'done', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(sessionReminderDeliveriesV3MigrationKey, new Date().toISOString())
+    })
+    migrateSessionReminderDeliveriesV3()
+  }
+
   const statsSyncV10MigrationKey = 'migration_stats_sync_v10'
   const statsSyncV10Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsSyncV10MigrationKey) as { value: string } | undefined
 
@@ -1034,6 +1097,29 @@ export const createDatabase = (dataDir: string) => {
     database.exec('ALTER TABLE user_feedback ADD COLUMN title TEXT')
   }
 
+  const notificationHistoryUnreadV1MigrationKey = 'migration_notification_history_unread_v1'
+  const notificationHistoryUnreadV1Migration = database.prepare('SELECT value FROM app_settings WHERE key = ?')
+    .get(notificationHistoryUnreadV1MigrationKey) as { value: string } | undefined
+
+  if (!notificationHistoryUnreadV1Migration) {
+    const initializeNotificationHistoryCursors = database.transaction(() => {
+      const now = new Date().toISOString()
+      database.prepare(`
+        INSERT OR IGNORE INTO notification_history_admin_state (user_id, last_seen_error_id, updated_at)
+        SELECT users.id,
+               COALESCE((SELECT MAX(history.id) FROM notification_history AS history WHERE history.status = 'error'), 0),
+               ?
+        FROM users
+        WHERE users.is_admin = 1
+      `).run(now)
+      database.prepare(`
+        INSERT INTO app_settings (key, value, updated_at) VALUES (?, 'done', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run(notificationHistoryUnreadV1MigrationKey, now)
+    })
+    initializeNotificationHistoryCursors()
+  }
+
   // Migrate any location created by an earlier schema to the multi-premise table.
   database.prepare(`
     INSERT OR IGNORE INTO escape_premises (location_id, external_id, name, updated_at)
@@ -1087,6 +1173,45 @@ export const listFeedbackUsers = (database: AppDatabase) => database.prepare(`
   INNER JOIN users ON users.id = feedback.user_id
   ORDER BY users.email COLLATE NOCASE ASC
 `).all() as Array<{ id: number; email: string }>
+
+// Count every workflow state with the same sender/text filters as the list, independently of the active status filter.
+export const countFeedbackByStatus = (
+  database: AppDatabase,
+  filters: { userId?: number | null; search?: string } = {}
+): Record<FeedbackStatus, number> => {
+  const clauses: string[] = []
+  const values: Array<string | number> = []
+  const userId = Number.isInteger(filters.userId) && Number(filters.userId) > 0 ? Number(filters.userId) : null
+  const search = filters.search?.trim().slice(0, 200) || ''
+
+  if (userId !== null) {
+    clauses.push('feedback.user_id = ?')
+    values.push(userId)
+  }
+
+  if (search) {
+    const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    clauses.push(`(
+      COALESCE(feedback.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE
+      OR feedback.message LIKE ? ESCAPE '\\' COLLATE NOCASE
+      OR users.email LIKE ? ESCAPE '\\' COLLATE NOCASE
+    )`)
+    values.push(pattern, pattern, pattern)
+  }
+
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const rows = database.prepare(`
+    SELECT feedback.status, COUNT(*) AS count
+    FROM user_feedback AS feedback
+    INNER JOIN users ON users.id = feedback.user_id
+    ${where}
+    GROUP BY feedback.status
+  `).all(...values) as Array<{ status: FeedbackStatus; count: number }>
+  const counts: Record<FeedbackStatus, number> = { pending: 0, backlog: 0, in_progress: 0, resolved: 0 }
+
+  for (const row of rows) counts[row.status] = row.count
+  return counts
+}
 
 // Page feedback with safe server-side filters and a stable date order.
 export const listFeedbackPage = (
@@ -1215,7 +1340,15 @@ export const createUser = (
     VALUES (?, ?, ?, ?, ?)
   `).run(email, passwordHash, isAdmin ? 1 : 0, now, now)
 
-  return Number(result.lastInsertRowid)
+  const userId = Number(result.lastInsertRowid)
+  if (isAdmin) {
+    database.prepare(`
+      INSERT OR IGNORE INTO notification_history_admin_state (user_id, last_seen_error_id, updated_at)
+      VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM notification_history WHERE status = 'error'), ?)
+    `).run(userId, now)
+  }
+
+  return userId
 }
 
 // Find a user by email for authentication.
@@ -1767,6 +1900,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservation_cancellation_enabled AS reservationCancellationEnabled,
       reservation_anonymous_enabled AS reservationAnonymousEnabled,
       reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
+      reservation_closure_enabled AS reservationClosureEnabled,
       session_reminder_enabled AS sessionReminderEnabled,
       session_reminder_lead_minutes AS sessionReminderLeadMinutes,
       session_reminders_json AS sessionRemindersJson,
@@ -1792,6 +1926,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
       reservationCancellationEnabled: number
       reservationAnonymousEnabled: number
       reservationUnfinalizedEnabled: number
+      reservationClosureEnabled: number
       sessionReminderEnabled: number
       sessionReminderLeadMinutes: number
       sessionRemindersJson: string
@@ -1828,6 +1963,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
         reservationCancellationEnabled: row.reservationCancellationEnabled === 1,
         reservationAnonymousEnabled: row.reservationAnonymousEnabled === 1,
         reservationUnfinalizedEnabled: row.reservationUnfinalizedEnabled === 1,
+        reservationClosureEnabled: row.reservationClosureEnabled === 1,
         sessionReminderEnabled: row.sessionReminderEnabled === 1,
         sessionReminderLeadMinutes: row.sessionReminderLeadMinutes,
         sessionReminders,
@@ -1868,7 +2004,22 @@ export const countAdmins = (database: AppDatabase) => {
 // Change the administrator role of an existing account.
 export const setUserAdmin = (database: AppDatabase, userId: number, isAdmin: boolean) => {
   const now = new Date().toISOString()
+  const previousUser = database.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId) as
+    | { is_admin: number }
+    | undefined
   database.prepare('UPDATE users SET is_admin = ?, updated_at = ? WHERE id = ?').run(isAdmin ? 1 : 0, now, userId)
+  if (isAdmin && previousUser) {
+    const conflictClause = previousUser.is_admin === 1
+      ? 'DO NOTHING'
+      : `DO UPDATE SET
+          last_seen_error_id = excluded.last_seen_error_id,
+          updated_at = excluded.updated_at`
+    database.prepare(`
+      INSERT INTO notification_history_admin_state (user_id, last_seen_error_id, updated_at)
+      VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM notification_history WHERE status = 'error'), ?)
+      ON CONFLICT(user_id) ${conflictClause}
+    `).run(userId, now)
+  }
 }
 
 // Remove one selected Game Master identity from an account.
@@ -2371,6 +2522,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
            reservation_cancellation_enabled AS reservationCancellationEnabled,
            reservation_anonymous_enabled AS reservationAnonymousEnabled,
            reservation_unfinalized_enabled AS reservationUnfinalizedEnabled,
+           reservation_closure_enabled AS reservationClosureEnabled,
            session_reminder_enabled AS sessionReminderEnabled,
            session_reminder_lead_minutes AS sessionReminderLeadMinutes,
            session_reminders_json AS sessionRemindersJson,
@@ -2384,6 +2536,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationCancellationEnabled: number
     reservationAnonymousEnabled: number
     reservationUnfinalizedEnabled: number
+    reservationClosureEnabled: number
     sessionReminderEnabled: number
     sessionReminderLeadMinutes: number
     sessionRemindersJson: string
@@ -2422,6 +2575,7 @@ export const getUserNotificationPreference = (database: AppDatabase, userId: num
     reservationCancellationEnabled: row ? row.reservationCancellationEnabled === 1 : true,
     reservationAnonymousEnabled: row ? row.reservationAnonymousEnabled === 1 : true,
     reservationUnfinalizedEnabled: row ? row.reservationUnfinalizedEnabled === 1 : true,
+    reservationClosureEnabled: row ? row.reservationClosureEnabled === 1 : true,
     sessionReminderEnabled: row?.sessionReminderEnabled === 1,
     sessionReminderLeadMinutes: row?.sessionReminderLeadMinutes ?? DEFAULT_SESSION_REMINDER_LEAD_MINUTES,
     sessionReminders,
@@ -2453,6 +2607,7 @@ export const setUserNotificationOptions = (
     reservationCancellationEnabled?: boolean
     reservationAnonymousEnabled?: boolean
     reservationUnfinalizedEnabled?: boolean
+    reservationClosureEnabled?: boolean
     sessionReminderEnabled?: boolean
     sessionReminderLeadMinutes?: number
     sessionReminders?: SessionReminderPreference[]
@@ -2466,6 +2621,7 @@ export const setUserNotificationOptions = (
   const reservationCancellationEnabled = options.reservationCancellationEnabled ?? current.reservationCancellationEnabled
   const reservationAnonymousEnabled = options.reservationAnonymousEnabled ?? current.reservationAnonymousEnabled
   const reservationUnfinalizedEnabled = options.reservationUnfinalizedEnabled ?? current.reservationUnfinalizedEnabled
+  const reservationClosureEnabled = options.reservationClosureEnabled ?? current.reservationClosureEnabled
   const requestedLegacyLead = options.sessionReminderLeadMinutes ?? current.sessionReminderLeadMinutes
   const sessionReminders = options.sessionReminders !== undefined
     ? parseSessionReminderPreferences(options.sessionReminders)
@@ -2481,16 +2637,17 @@ export const setUserNotificationOptions = (
     INSERT INTO user_notification_preferences (
       user_id, location_id, enabled,
       reservation_booked_enabled, reservation_cancellation_enabled,
-      reservation_anonymous_enabled, reservation_unfinalized_enabled,
+      reservation_anonymous_enabled, reservation_unfinalized_enabled, reservation_closure_enabled,
       session_reminder_enabled, session_reminder_lead_minutes,
       session_reminders_json, alerts_on_shift_enabled, support_alert_enabled, support_days_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(user_id, location_id) DO UPDATE SET
       enabled = excluded.enabled,
       reservation_booked_enabled = excluded.reservation_booked_enabled,
       reservation_cancellation_enabled = excluded.reservation_cancellation_enabled,
       reservation_anonymous_enabled = excluded.reservation_anonymous_enabled,
       reservation_unfinalized_enabled = excluded.reservation_unfinalized_enabled,
+      reservation_closure_enabled = excluded.reservation_closure_enabled,
       session_reminder_enabled = excluded.session_reminder_enabled,
       session_reminder_lead_minutes = excluded.session_reminder_lead_minutes,
       session_reminders_json = excluded.session_reminders_json,
@@ -2506,6 +2663,7 @@ export const setUserNotificationOptions = (
     reservationCancellationEnabled ? 1 : 0,
     reservationAnonymousEnabled ? 1 : 0,
     reservationUnfinalizedEnabled ? 1 : 0,
+    reservationClosureEnabled ? 1 : 0,
     sessionReminderEnabled ? 1 : 0,
     sessionReminderLeadMinutes,
     JSON.stringify(sessionReminders),
@@ -2557,11 +2715,13 @@ export const createNotificationHistoryEntry = (
     body: string
     errorMessage?: string | null
     batchId?: string | null
+    url?: string | null
+    isRetry?: boolean
   }
 ) => database.prepare(`
   INSERT INTO notification_history (
-    user_id, direction, status, counterpart_user_id, title, body, error_message, batch_id, created_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    user_id, direction, status, counterpart_user_id, title, body, error_message, batch_id, url, is_retry, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `).run(
   entry.userId,
   entry.direction,
@@ -2571,8 +2731,115 @@ export const createNotificationHistoryEntry = (
   entry.body,
   entry.errorMessage ?? null,
   entry.batchId ?? null,
+  entry.url ?? null,
+  entry.isRetry ? 1 : 0,
   new Date().toISOString()
 ).lastInsertRowid
+
+// Count errors created since this administrator last opened the history tab.
+export const countUnreadNotificationHistoryErrors = (database: AppDatabase, adminUserId: number) => {
+  const row = database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM (
+      SELECT history.id
+      FROM notification_history AS history
+      WHERE history.direction = 'received'
+        AND history.status = 'error'
+        AND history.id > COALESCE((
+          SELECT last_seen_error_id
+          FROM notification_history_admin_state
+          WHERE user_id = ?
+        ), 0)
+      UNION ALL
+      SELECT MAX(history.id)
+      FROM notification_history AS history
+      WHERE history.direction = 'sent'
+        AND history.status = 'error'
+        AND history.id > COALESCE((
+        SELECT last_seen_error_id
+        FROM notification_history_admin_state
+        WHERE user_id = ?
+        ), 0)
+      GROUP BY history.user_id, COALESCE(history.batch_id, 'legacy-' || history.id)
+    ) AS unread_errors
+  `).get(adminUserId, adminUserId) as { count: number }
+  return row.count
+}
+
+// Advance the per-administrator error cursor when the history tab is opened.
+export const markNotificationHistoryErrorsRead = (database: AppDatabase, adminUserId: number) => {
+  const latest = database.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM notification_history WHERE status = 'error'")
+    .get() as { id: number }
+  database.prepare(`
+    INSERT INTO notification_history_admin_state (user_id, last_seen_error_id, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      last_seen_error_id = excluded.last_seen_error_id,
+      updated_at = excluded.updated_at
+  `).run(adminUserId, latest.id, new Date().toISOString())
+  return latest.id
+}
+
+export interface NotificationHistoryRetryTarget {
+  senderUserId: number | null
+  recipientUserIds: number[]
+  title: string
+  body: string
+  url: string | null
+}
+
+// Resolve the original audience and payload represented by one rendered history card.
+export const getNotificationHistoryRetryTarget = (
+  database: AppDatabase,
+  direction: NotificationHistoryDirection,
+  id: number
+): NotificationHistoryRetryTarget | null => {
+  const row = database.prepare(`
+    SELECT id, user_id AS userId, counterpart_user_id AS counterpartUserId,
+           title, body, batch_id AS batchId, url
+    FROM notification_history
+    WHERE id = ? AND direction = ?
+  `).get(id, direction) as {
+    id: number
+    userId: number
+    counterpartUserId: number | null
+    title: string
+    body: string
+    batchId: string | null
+    url: string | null
+  } | undefined
+
+  if (!row) return null
+
+  if (direction === 'received') {
+    return {
+      senderUserId: row.counterpartUserId,
+      recipientUserIds: [row.userId],
+      title: row.title,
+      body: row.body,
+      url: row.url
+    }
+  }
+
+  const recipients = row.batchId
+    ? database.prepare(`
+        SELECT DISTINCT counterpart_user_id AS userId
+        FROM notification_history
+        WHERE direction = 'sent' AND user_id = ? AND batch_id = ? AND counterpart_user_id IS NOT NULL
+        ORDER BY counterpart_user_id ASC
+      `).all(row.userId, row.batchId) as Array<{ userId: number }>
+    : row.counterpartUserId
+      ? [{ userId: row.counterpartUserId }]
+      : []
+
+  return {
+    senderUserId: row.userId,
+    recipientUserIds: recipients.map(recipient => recipient.userId),
+    title: row.title,
+    body: row.body,
+    url: row.url
+  }
+}
 
 // Return lightweight account choices for the administrator notification-history filter.
 export const listNotificationHistoryUsers = (database: AppDatabase) => database
@@ -2603,6 +2870,7 @@ export const listNotificationHistory = (
     title: string
     body: string
     errorMessage: string | null
+    isRetry: number
     createdAt: string
   }
 
@@ -2640,6 +2908,7 @@ export const listNotificationHistory = (
         history.title,
         history.body,
         history.error_message AS errorMessage,
+        history.is_retry AS isRetry,
         history.created_at AS createdAt
       FROM notification_history AS history
       INNER JOIN users ON users.id = history.user_id
@@ -2660,6 +2929,7 @@ export const listNotificationHistory = (
       title: row.title,
       body: row.body,
       errorMessage: row.errorMessage,
+      isRetry: row.isRetry === 1,
       createdAt: row.createdAt
     })))
   }
@@ -2686,6 +2956,7 @@ export const listNotificationHistory = (
         history.title,
         history.body,
         history.error_message AS errorMessage,
+        history.is_retry AS isRetry,
         history.created_at AS createdAt
       FROM notification_history AS history
       INNER JOIN users ON users.id = history.user_id
@@ -2713,6 +2984,7 @@ export const listNotificationHistory = (
           title: row.title,
           body: row.body,
           errorMessage: row.errorMessage,
+          isRetry: row.isRetry === 1,
           createdAt: row.createdAt
         }
         grouped.set(groupKey, group)
@@ -2730,6 +3002,8 @@ export const listNotificationHistory = (
       if (row.status === 'error') {
         group.status = 'error'
       }
+
+      if (row.isRetry === 1) group.isRetry = true
     }
 
     const sentEntries = [...grouped.values()]

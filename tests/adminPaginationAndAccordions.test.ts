@@ -23,6 +23,7 @@ describe('administrator pagination and compact accordions', () => {
     expect(admin).toContain('@update:model-value="feedbackUserId = Number(Array.isArray($event) ? $event[0] : $event) || 0"')
     expect(admin).toContain("const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'in_progress'])")
     expect(admin).toContain('class="log-filters admin-feedback-status-filters"')
+    expect(admin).toContain('feedbackStatusCounts[option.value]')
     expect(admin).toContain('v-model="feedbackSearch"')
     expect(admin).toContain('@click="openFeedbackDetails(entry)"')
     expect(admin).toContain('v-model="feedbackEditMessage"')
@@ -65,6 +66,6 @@ describe('administrator pagination and compact accordions', () => {
 
     expect(styles).toMatch(/\.admin-feedback-filters\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-wrap:\s*wrap;/)
     expect(styles).toMatch(/@media \(max-width: 640px\)[\s\S]*?\.admin-feedback-status-control\s*\{[\s\S]*?grid-column:\s*1 \/ -1;/)
-    expect(styles).toMatch(/\.admin-feedback-status-filters\s*\{[\s\S]*?min-height:\s*48px;/)
+    expect(styles).toMatch(/\.admin-feedback-status-filters\s*\{[\s\S]*?min-height:\s*54px;/)
   })
 })

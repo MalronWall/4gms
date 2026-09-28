@@ -4778,8 +4778,32 @@ h3 {
 }
 
 .admin-feedback-status-filters {
-  min-height: 48px;
+  min-height: 54px;
+  padding-top: 8px;
   align-content: center;
+}
+
+.admin-feedback-status-filters .log-filter {
+  position: relative;
+  overflow: visible;
+}
+
+.feedback-status-filter-count {
+  position: absolute;
+  top: -10px;
+  right: 8px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 0.68rem;
+  font-weight: 850;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 .admin-feedback-sort-filter {
@@ -5516,6 +5540,13 @@ h3 {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.planning-refresh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .planning-primary-row {
@@ -6485,6 +6516,25 @@ h3 {
   flex-wrap: wrap;
 }
 
+.notification-history-entry-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notification-history-retry-button {
+  width: 32px;
+  height: 32px;
+  color: var(--blue);
+}
+
+.notification-history-retry-chip {
+  min-width: 28px;
+  justify-content: center;
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+
 .admin-notification-history-users {
   justify-content: flex-start;
   font-size: 0.86rem;
@@ -7088,6 +7138,18 @@ h3 {
 
 .full-planning-grid-empty-cell:last-of-type {
   border-right: 0;
+}
+
+.full-planning-current-time-line {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: #ef4444;
+  box-shadow: 0 0 5px rgba(239, 68, 68, 0.8);
+  pointer-events: none;
 }
 
 .state-empty {

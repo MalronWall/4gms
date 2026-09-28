@@ -71,12 +71,24 @@ describe('4escape parsing', () => {
           roomId: 'room-closed',
           slotId: 'slot-closed',
           className: 'booked-event closing-event slot-slot-closed',
-          slot: { _id: 'slot-closed', game_master: [] },
+          nbPlayers: 6,
+          customerName: 'Ancien client',
+          availableOnCall: true,
+          slot: { _id: 'slot-closed', game_master: ['gm-closed'] },
           booking: {
             _id: 'booking-closed',
             is_closing: true,
             is_closing_holiday: false,
-            game_master: []
+            game_master: ['gm-closed'],
+            teams: 2,
+            customer: { user: { name: { full: 'Ancien client' }, phone: '+33600000000', email: 'ancien@example.com' } },
+            order: {
+              aggregate_amount_due: 2500,
+              amount_charged: 7500,
+              reference: 'ANCIENNE-REF',
+              source: 'public'
+            },
+            session: { status: 'finished' }
           }
         },
         {
@@ -86,11 +98,11 @@ describe('4escape parsing', () => {
           roomId: 'room-closed',
           slotId: 'slot-closed',
           className: 'booked-event slot-slot-closed',
-          slot: { _id: 'slot-closed', game_master: [] },
+          slot: { _id: 'slot-closed', game_master: ['gm-closed'] },
           booking: {
             _id: 'booking-closed',
             is_closing: false,
-            game_master: []
+            game_master: ['gm-closed']
           }
         }
       ]
@@ -101,7 +113,17 @@ describe('4escape parsing', () => {
       roomName: 'Salle fermée',
       isBooked: false,
       isClosing: true,
-      gmExternalIds: []
+      gmExternalIds: ['gm-closed'],
+      availableOnCall: true,
+      customerName: null,
+      playerCount: null,
+      paymentStatus: 'not_applicable',
+      remainingDue: null,
+      amountPaid: null,
+      amountTotal: null,
+      bookingId: null,
+      bookingReference: null,
+      bookingSource: null
     })
   })
 

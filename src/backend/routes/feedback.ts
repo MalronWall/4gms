@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { requireAdmin, requireUser } from '../lib/auth.js'
 import {
   countOpenFeedback,
+  countFeedbackByStatus,
   createUserFeedback,
   deleteFeedback,
   listAdminUsers,
@@ -106,6 +107,10 @@ export const registerFeedbackRoutes = (
       feedback: page.entries,
       users: listFeedbackUsers(database),
       pendingCount: countOpenFeedback(database),
+      statusCounts: countFeedbackByStatus(database, {
+        userId: Number.isInteger(parsedUserId) && parsedUserId > 0 ? parsedUserId : null,
+        search: typeof query.search === 'string' ? query.search : ''
+      }),
       page: page.page,
       pageSize: page.pageSize,
       total: page.total,

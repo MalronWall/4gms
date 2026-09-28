@@ -94,7 +94,7 @@ const sessionReminderSections: Array<{ target: SessionReminderTarget; title: str
   {
     target: 'booked',
     title: 'Parties tombées',
-    description: 'Prochaine partie réservée ou en paiement incomplet qui t’est attribuée.'
+    description: 'Première partie réservée de la journée, puis chaque nouvelle série séparée par au moins une astreinte.'
   }
 ]
 
@@ -460,6 +460,7 @@ const saveNotificationOptions = async (location: SettingsLocation, enablePush = 
         reservationCancellationEnabled: location.reservationCancellationEnabled,
         reservationAnonymousEnabled: location.reservationAnonymousEnabled,
         reservationUnfinalizedEnabled: location.reservationUnfinalizedEnabled,
+        reservationClosureEnabled: location.reservationClosureEnabled,
         sessionReminders: location.sessionReminders,
         alertsOnShiftEnabled: location.alertsOnShiftEnabled,
         supportAlertEnabled: location.supportAlertEnabled,
@@ -491,6 +492,7 @@ type ReservationNotificationPreferenceKey =
   | 'reservationCancellationEnabled'
   | 'reservationAnonymousEnabled'
   | 'reservationUnfinalizedEnabled'
+  | 'reservationClosureEnabled'
 
 // Persist one reservation event category without changing the master notification switch.
 const updateReservationNotification = (
@@ -954,12 +956,21 @@ onUnmounted(() => {
                     @change="updateReservationNotification(location, 'reservationUnfinalizedEnabled', ($event.target as HTMLInputElement).checked)"
                   >
                 </label>
+                <label class="reservation-notification-option">
+                  <span><strong>Créneau fermé/ouvert</strong><small>Un créneau qui t’est attribué est fermé ou rouvert.</small></span>
+                  <input
+                    type="checkbox"
+                    :checked="location.reservationClosureEnabled"
+                    :disabled="!location.notificationsEnabled || busyLocationId === location.id || !location.selectedGmId || !location.verifiedAt"
+                    @change="updateReservationNotification(location, 'reservationClosureEnabled', ($event.target as HTMLInputElement).checked)"
+                  >
+                </label>
               </div>
 
               <section class="session-reminders-settings" :aria-labelledby="`session-reminders-title-${location.id}`">
                 <div>
                   <strong :id="`session-reminders-title-${location.id}`">Rappels de session</strong>
-                  <small>Ajoute jusqu’à trois délais par catégorie. Les délais Astreintes restent tous attachés à une seule prochaine astreinte de la journée.</small>
+                  <small>Ajoute jusqu’à trois délais par catégorie. Chaque délai respecte les règles anti-spam de la catégorie.</small>
                 </div>
 
                 <div v-for="section in sessionReminderSections" :key="section.target" class="session-reminder-section">

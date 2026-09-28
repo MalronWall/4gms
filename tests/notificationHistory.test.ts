@@ -7,8 +7,12 @@ import {
   createDatabase,
   createNotificationHistoryEntry,
   createUser,
+  countUnreadNotificationHistoryErrors,
+  getNotificationHistoryRetryTarget,
   listNotificationHistory,
   listPushSubscriptionsForUser,
+  markNotificationHistoryErrorsRead,
+  setUserAdmin,
   upsertPushSubscription
 } from '../src/backend/lib/database.js'
 import type { LogService } from '../src/backend/services/logService.js'
@@ -158,6 +162,121 @@ describe('administrator notification history', () => {
     }
   })
 
+  it('tracks unseen errors per administrator and preserves retry payloads and markers', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-retry-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const adminUserId = createUser(database, 'admin-history@example.com', 'hash', true)
+      const recipientUserId = createUser(database, 'retry-target@example.com', 'hash', false)
+      const historyId = Number(createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        counterpartUserId: adminUserId,
+        title: 'Notification à relancer',
+        body: 'Corps identique',
+        url: '/planning?locationId=1',
+        isRetry: true
+      }))
+
+      expect(countUnreadNotificationHistoryErrors(database, adminUserId)).toBe(1)
+      expect(getNotificationHistoryRetryTarget(database, 'received', historyId)).toEqual({
+        senderUserId: adminUserId,
+        recipientUserIds: [recipientUserId],
+        title: 'Notification à relancer',
+        body: 'Corps identique',
+        url: '/planning?locationId=1'
+      })
+      expect(listNotificationHistory(database, { direction: 'received' })[0]).toMatchObject({ isRetry: true })
+
+      markNotificationHistoryErrorsRead(database, adminUserId)
+      expect(countUnreadNotificationHistoryErrors(database, adminUserId)).toBe(0)
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        title: 'Nouvelle erreur',
+        body: 'Après lecture'
+      })
+      expect(countUnreadNotificationHistoryErrors(database, adminUserId)).toBe(1)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('starts the unread error counter after an administrator is created or promoted', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-cursor-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const recipientUserId = createUser(database, 'cursor-target@example.com', 'hash', false)
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        title: 'Erreur historique',
+        body: 'Déjà présente'
+      })
+
+      const newAdminUserId = createUser(database, 'new-admin@example.com', 'hash', true)
+      const promotedAdminUserId = createUser(database, 'promoted-admin@example.com', 'hash', false)
+      setUserAdmin(database, promotedAdminUserId, true)
+
+      expect(countUnreadNotificationHistoryErrors(database, newAdminUserId)).toBe(0)
+      expect(countUnreadNotificationHistoryErrors(database, promotedAdminUserId)).toBe(0)
+
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        title: 'Nouvelle erreur',
+        body: 'Après attribution du rôle'
+      })
+      expect(countUnreadNotificationHistoryErrors(database, newAdminUserId)).toBe(1)
+      expect(countUnreadNotificationHistoryErrors(database, promotedAdminUserId)).toBe(1)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('marks errors from before the unread-counter migration as already seen', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-migration-'))
+    let database = createDatabase(dataDir)
+
+    try {
+      const adminUserId = createUser(database, 'existing-admin@example.com', 'hash', true)
+      const recipientUserId = createUser(database, 'existing-target@example.com', 'hash', false)
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        title: 'Erreur antérieure',
+        body: 'Ne doit pas créer de bulle au déploiement'
+      })
+      database.prepare('DELETE FROM notification_history_admin_state').run()
+      database.prepare("DELETE FROM app_settings WHERE key = 'migration_notification_history_unread_v1'").run()
+      database.close()
+
+      database = createDatabase(dataDir)
+      expect(countUnreadNotificationHistoryErrors(database, adminUserId)).toBe(0)
+
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'error',
+        title: 'Erreur postérieure',
+        body: 'Doit être signalée'
+      })
+      expect(countUnreadNotificationHistoryErrors(database, adminUserId)).toBe(1)
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   it('returns up to ten sent actions and ten received notifications for the same user', () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-filter-'))
     const database = createDatabase(dataDir)
@@ -250,6 +369,7 @@ describe('administrator notification history', () => {
     const notificationService = read('src/backend/services/notificationService.ts')
 
     expect(adminRoutes).toContain("'/api/admin/notifications/history'")
+    expect(adminRoutes).toContain("'/api/admin/notifications/history/:direction/:id/retry'")
     expect(admin).toContain('🕘 Historique')
     expect(admin).toContain('<span>Type de notification</span>')
     expect(admin).toContain('<span>Par utilisateur et par type</span>')
@@ -262,6 +382,9 @@ describe('administrator notification history', () => {
     expect(admin).toContain("entry.counterpartEmail || 'Serveur'")
     expect(admin).toContain('Plusieurs utilisateurs')
     expect(admin).toContain('Utilisateurs concernés')
+    expect(admin).toContain('notificationHistoryUnreadErrors')
+    expect(admin).toContain('notification-history-retry-chip')
+    expect(admin).toContain('aria-label="Relancer cette notification"')
     expect(styles).toMatch(/\.notification-direction-sent\s*\{[\s\S]*?background:\s*var\(--blue-bg\);[\s\S]*?color:\s*var\(--blue\);/)
     expect(styles).toMatch(/\.notification-direction-received\s*\{[\s\S]*?background:\s*var\(--success-bg\);[\s\S]*?color:\s*var\(--success\);/)
     expect(notificationService).toContain('if (options.senderUserId)')

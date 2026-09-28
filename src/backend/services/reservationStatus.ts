@@ -7,6 +7,7 @@ export const isAnonymousReservation = (item: PlanningItem) => item.isBooked && (
   item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
   || item.playerCount === 0
   || item.amountPaid === 0
+  || item.paymentStatus === 'unknown'
 )
 
 // Return the canonical reservation state shared by the planning UI and Push transition detection.

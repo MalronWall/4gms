@@ -218,6 +218,7 @@ const feedbackPageSize = ref(10)
 const feedbackTotal = ref(0)
 const feedbackTotalPages = ref(1)
 const pendingFeedbackCount = ref(0)
+const feedbackStatusCounts = ref<Record<FeedbackStatus, number>>({ pending: 0, backlog: 0, in_progress: 0, resolved: 0 })
 let feedbackSearchTimer: number | null = null
 const notificationHistoryEntries = ref<AdminNotificationHistoryEntry[]>([])
 const notificationHistoryUsers = ref<Array<{ id: number; email: string }>>([])
@@ -232,6 +233,8 @@ const notificationHistoryPageSize = ref(20)
 const notificationHistoryTotal = ref(0)
 const notificationHistoryTotalPages = ref(1)
 const notificationHistoryRecipientsEntry = ref<AdminNotificationHistoryEntry | null>(null)
+const notificationHistoryUnreadErrors = ref(0)
+const retryingNotificationHistoryKey = ref('')
 let notificationHistorySearchTimer: number | null = null
 const openAdminLocationPanel = ref<string | null>(null)
 const openAccountsPanel = ref<string | null>(null)
@@ -250,9 +253,9 @@ const notificationTemplateMeta = [
   },
   {
     key: 'planningClosure' as const,
-    title: 'Créneau fermé',
-    description: 'Notification envoyée lorsqu’un créneau attribué devient une fermeture 4escape.',
-    variables: ['{etablissement}', '{date}', '{heure}', '{salle}'],
+    title: 'Créneau fermé/ouvert',
+    description: 'Notification envoyée lorsqu’un créneau attribué est fermé ou rouvert dans 4escape.',
+    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -267,7 +270,7 @@ const notificationTemplateMeta = [
   {
     key: 'sessionReminder' as const,
     title: 'Rappel de session',
-    description: 'Notification envoyée selon chaque délai configuré pour la prochaine astreinte ou la prochaine partie réservée.',
+    description: 'Notification envoyée selon chaque délai configuré pour la première astreinte ou le début d’une série de parties réservées.',
     variables: ['{etablissement}', '{type_rappel}', '{statut}', '{jour}', '{date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
@@ -1001,6 +1004,7 @@ const loadFeedback = async () => {
       feedback: FeedbackEntry[]
       users: Array<{ id: number; email: string }>
       pendingCount: number
+      statusCounts: Record<FeedbackStatus, number>
       page: number
       pageSize: number
       total: number
@@ -1009,6 +1013,7 @@ const loadFeedback = async () => {
     feedbackEntries.value = response.feedback
     feedbackUsers.value = response.users
     pendingFeedbackCount.value = response.pendingCount
+    feedbackStatusCounts.value = response.statusCounts
     feedbackPage.value = response.page
     feedbackPageSize.value = response.pageSize
     feedbackTotal.value = response.total
@@ -1201,6 +1206,56 @@ const loadNotificationHistory = async () => {
     error.value = getApiErrorMessage(caughtError, 'Impossible de charger l’historique des notifications')
   } finally {
     loadingNotificationHistory.value = false
+  }
+}
+
+const loadNotificationHistoryUnreadErrors = async () => {
+  try {
+    const response = await apiRequest<{ count: number }>('/api/admin/notifications/history/unread-errors')
+    notificationHistoryUnreadErrors.value = response.count
+  } catch {
+    // The badge is auxiliary; the history itself remains usable if its counter cannot be loaded.
+  }
+}
+
+// Opening a badge prefilters unseen errors once; a normal opening restores the complete history.
+const prepareNotificationHistoryForOpen = async () => {
+  const hasUnreadErrors = notificationHistoryUnreadErrors.value > 0
+  notificationHistoryStatus.value = hasUnreadErrors ? 'error' : 'all'
+  notificationHistoryPage.value = 1
+
+  if (hasUnreadErrors) {
+    try {
+      await apiRequest('/api/admin/notifications/history/read-errors', { method: 'POST' })
+      notificationHistoryUnreadErrors.value = 0
+    } catch {
+      // Loading the requested error list remains more useful than blocking on the read cursor.
+    }
+  }
+
+  await loadNotificationHistory()
+}
+
+const retryNotificationHistoryEntry = async (entry: AdminNotificationHistoryEntry) => {
+  const key = `${entry.direction}-${entry.id}`
+  if (retryingNotificationHistoryKey.value) return
+  retryingNotificationHistoryKey.value = key
+  error.value = ''
+  message.value = ''
+
+  try {
+    const response = await apiRequest<{ recipients: number; acceptedDevices: number }>(
+      `/api/admin/notifications/history/${entry.direction}/${entry.id}/retry`,
+      { method: 'POST' }
+    )
+    await loadNotificationHistory()
+    message.value = response.acceptedDevices > 0
+      ? `Notification relancée sur ${response.acceptedDevices} appareil${response.acceptedDevices > 1 ? 's' : ''}.`
+      : 'Relance enregistrée, mais aucun appareil Push ne l’a acceptée.'
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de relancer cette notification')
+  } finally {
+    retryingNotificationHistoryKey.value = ''
   }
 }
 
@@ -1493,13 +1548,17 @@ const formatOtherSyncDefaultScope = (setting: AdminOtherSyncSetting) => {
 const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
 
 // Render a compact browser-like preview from the editable placeholders.
-const renderNotificationPreview = (template: NotificationTemplate, field: 'source' | 'title' | 'body') => {
+const renderNotificationPreview = (
+  kind: keyof NotificationTemplates,
+  template: NotificationTemplate,
+  field: 'source' | 'title' | 'body'
+) => {
   const sampleValues: Record<string, string> = {
     etablissement: 'The Hostel',
     date: '11/08/2026',
     jour: 'mar.',
-    statut: 'Réservé',
-    statut_precedent: 'Paiement incomplet',
+    statut: kind === 'planningClosure' ? 'FERMÉ' : 'Réservé',
+    statut_precedent: kind === 'planningClosure' ? 'OUVERT' : 'Paiement incomplet',
     heure: '18:30',
     salle: 'La Chambre',
     client: 'Jean DUPONT',
@@ -1822,7 +1881,7 @@ const loadAdminTab = async (tab: AdminTab) => {
   } else if (tab === 'feedback') {
     await loadFeedback()
   } else if (tab === 'history') {
-    await loadNotificationHistory()
+    await prepareNotificationHistoryForOpen()
   } else if (tab === 'logs') {
     await loadLogs()
   }
@@ -1956,12 +2015,14 @@ const formatPremises = (premises: Premise[]) => premises.length
 const getUserNotificationLocationLabel = (locationId: number) => userLocations.value
   .find(location => location.id === locationId)?.label || `Établissement #${locationId}`
 
-// Refresh the feedback table when another user submits or an administrator triages a return.
-const handleRealtimeFeedback = (event: Event) => {
+// Refresh administrator badges when feedback or notification delivery changes elsewhere.
+const handleRealtimeAdmin = (event: Event) => {
   const detail = (event as CustomEvent<{ type?: string }>).detail
 
   if (detail?.type === 'feedback-updated') {
     void loadFeedback()
+  } else if (detail?.type === 'notification-history-updated') {
+    void loadNotificationHistoryUnreadErrors()
   }
 }
 
@@ -2082,14 +2143,14 @@ const handleAdminRouteChanged = async (event?: Event, forceLoad = false) => {
 }
 
 onMounted(async () => {
-  window.addEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.addEventListener('4gms-realtime', handleRealtimeAdmin)
   window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleAdminRouteChanged)
-  await Promise.all([loadLocations(), loadFeedback()])
+  await Promise.all([loadLocations(), loadFeedback(), loadNotificationHistoryUnreadErrors()])
   await handleAdminRouteChanged(undefined, true)
 })
 
 onUnmounted(() => {
-  window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.removeEventListener('4gms-realtime', handleRealtimeAdmin)
   window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleAdminRouteChanged)
   if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
   if (feedbackSearchTimer !== null) window.clearTimeout(feedbackSearchTimer)
@@ -2148,12 +2209,12 @@ onUnmounted(() => {
         💬 Retours <span v-if="pendingFeedbackCount" class="admin-tab-count">{{ pendingFeedbackCount }}</span>
       </button>
       <button
-        class="admin-tab"
+        class="admin-tab admin-tab-feedback"
         :class="{ 'admin-tab-active': activeAdminTab === 'history' }"
         type="button"
         @click="selectAdminTab('history')"
       >
-        🕘 Historique
+        🕘 Historique <span v-if="notificationHistoryUnreadErrors" class="admin-tab-count">{{ notificationHistoryUnreadErrors }}</span>
       </button>
       <button
         class="admin-tab"
@@ -2882,12 +2943,12 @@ onUnmounted(() => {
             <div class="admin-notification-preview" aria-label="Aperçu de la notification">
               <span class="eyebrow compact">Aperçu</span>
               <strong>
-                <template v-if="renderNotificationPreview(notificationTemplates[meta.key], 'source')">
-                  {{ renderNotificationPreview(notificationTemplates[meta.key], 'source') }} ·
+                <template v-if="renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source')">
+                  {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source') }} ·
                 </template>
-                {{ renderNotificationPreview(notificationTemplates[meta.key], 'title') }}
+                {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'title') }}
               </strong>
-              <p>{{ renderNotificationPreview(notificationTemplates[meta.key], 'body') }}</p>
+              <p>{{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'body') }}</p>
             </div>
             </div>
           </details>
@@ -3127,7 +3188,8 @@ onUnmounted(() => {
                 :aria-pressed="feedbackStatusFilters.includes(option.value)"
                 @click="toggleFeedbackStatusFilter(option.value)"
               >
-                {{ option.label }}
+                <span class="feedback-status-filter-count">{{ feedbackStatusCounts[option.value] }}</span>
+                <span>{{ option.label }}</span>
               </button>
             </div>
           </div>
@@ -3324,8 +3386,21 @@ onUnmounted(() => {
               <div class="admin-notification-history-badges">
                 <span class="status-pill" :class="entry.direction === 'sent' ? 'notification-direction-sent' : 'notification-direction-received'">{{ formatNotificationHistoryDirection(entry.direction) }}</span>
                 <span class="status-pill" :class="entry.status === 'ok' ? 'status-ok' : 'status-danger'">{{ entry.status === 'ok' ? 'OK' : 'Error' }}</span>
+                <span v-if="entry.isRetry" class="status-pill notification-history-retry-chip" title="Notification relancée"><RotateCcw :size="13" aria-hidden="true" /></span>
               </div>
-              <time :datetime="entry.createdAt">{{ formatDateTime(entry.createdAt) }}</time>
+              <div class="notification-history-entry-actions">
+                <time :datetime="entry.createdAt">{{ formatDateTime(entry.createdAt) }}</time>
+                <button
+                  class="icon-button notification-history-retry-button"
+                  type="button"
+                  :disabled="Boolean(retryingNotificationHistoryKey)"
+                  aria-label="Relancer cette notification"
+                  title="Relancer cette notification"
+                  @click="retryNotificationHistoryEntry(entry)"
+                >
+                  <RotateCcw :size="17" :class="{ spinning: retryingNotificationHistoryKey === `${entry.direction}-${entry.id}` }" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <div class="admin-notification-history-users">
               <template v-if="entry.direction === 'sent'">

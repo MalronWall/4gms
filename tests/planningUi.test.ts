@@ -11,7 +11,10 @@ describe('planning UI structure', () => {
     expect(source).toContain('class="view-switcher"')
     expect(source).toContain('class="sync-meta"')
     expect(source).toContain('v-if="isAdmin"')
-    expect(source).toContain("'Actualiser'")
+    expect(source).toContain("refreshPlanning('today')")
+    expect(source).toContain("refreshPlanning('all')")
+    expect(source).toContain('Jour J')
+    expect(source).toContain('Tout actualiser')
     expect(source).not.toContain('Accès 4escape')
   })
 
