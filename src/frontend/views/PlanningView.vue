@@ -2439,7 +2439,7 @@ onUnmounted(() => {
               <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
             </summary>
 
-            <div class="day-cards-grid planning-day-content planning-cards-grid" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
+            <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
               <article
                 v-for="item in group.visibleSchedule"
                 :key="item.cacheKey"
@@ -2449,6 +2449,14 @@ onUnmounted(() => {
               >
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
+                  <span v-if="visibleFieldSet.has('status') || shouldShowOnCall(item)" class="schedule-status-group">
+                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
+                      {{ formatReservationStatus(item) }}
+                    </span>
+                    <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
+                      <PhoneCall :size="15" aria-hidden="true" />
+                    </span>
+                  </span>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
                     <span v-if="item.isNotificationTombstone">{{ item.roomName }}</span>
                     <a
@@ -2459,14 +2467,6 @@ onUnmounted(() => {
                       @click="handleBookingClick(item, $event)"
                     ><RoomTitle :name="item.roomName" /></a>
                   </div>
-                  <span v-if="visibleFieldSet.has('status') || shouldShowOnCall(item)" class="schedule-status-group">
-                    <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
-                      {{ formatReservationStatus(item) }}
-                    </span>
-                    <span v-if="shouldShowOnCall(item)" class="planning-on-call-icon" role="img" aria-label="En appel" title="En appel">
-                      <PhoneCall :size="15" aria-hidden="true" />
-                    </span>
-                  </span>
                 </div>
 
                 <dl class="schedule-details dynamic-details">

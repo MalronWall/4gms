@@ -47,14 +47,43 @@ describe('v1.0 UX regressions', () => {
     expect(settings).not.toContain('/4gms-4escape-helper.user.js')
   })
 
-  it('floats planning status chips so room names retain the available width', () => {
+  it('stacks card room names below time and status while keeping timeline status chips floating', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
     const styles = read('src/frontend/styles.css')
+    const cardsStart = planning.indexOf('class="day-cards-grid planning-day-content"')
+    const timeIndex = planning.indexOf('class="schedule-time"', cardsStart)
+    const statusIndex = planning.indexOf('class="schedule-status-group"', cardsStart)
+    const roomIndex = planning.indexOf('class="schedule-room"', cardsStart)
 
+    expect(cardsStart).toBeGreaterThan(-1)
+    expect(timeIndex).toBeLessThan(statusIndex)
+    expect(statusIndex).toBeLessThan(roomIndex)
     expect(styles).toMatch(/\.schedule-room \.booking-link \{[\s\S]*?overflow: hidden;[\s\S]*?text-overflow: ellipsis;[\s\S]*?white-space: nowrap;/)
     expect(styles).toMatch(/\.timeline-main > \.booking-link \{[\s\S]*?flex: 1 1 auto;[\s\S]*?text-overflow: ellipsis;/)
-    expect(styles).toMatch(/\.schedule-card:not\(\.unrecorded-schedule-card\) \.schedule-card-top \.schedule-status-group \{[\s\S]*?position: absolute;[\s\S]*?top: -13px;[\s\S]*?right: -1px;/)
+    expect(styles).toMatch(/\.schedule-card:not\(\.unrecorded-schedule-card\) \.schedule-card-top \{[^}]*grid-template-areas:\s*"time status"\s*"room room";[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto;/s)
+    expect(styles).toMatch(/\.schedule-card:not\(\.unrecorded-schedule-card\) \.schedule-card-top > \.schedule-room \{[^}]*grid-area:\s*room;[^}]*width:\s*100%;/s)
     expect(styles).toMatch(/\.timeline-main \.status-pill \{[\s\S]*?position: absolute;[\s\S]*?top: -13px;[\s\S]*?right: -1px;/)
     expect(styles).toMatch(/@media \(max-width: 460px\)[\s\S]*?\.planning-table \.booking-link \{[\s\S]*?max-width: 38vw;[\s\S]*?text-overflow: ellipsis;/)
+  })
+
+  it('uses opaque backgrounds for every status pill variant', () => {
+    const styles = read('src/frontend/styles.css')
+    const statusBlocks = [...styles.matchAll(/\.(status-(?:admin|booked|ok|danger|open|warning))\s*\{([^}]*)\}/g)]
+    const backgroundBlocks = statusBlocks.filter(([, , declarations]) => declarations.includes('background:'))
+
+    expect(styles).toMatch(/\.status-pill\s*\{[^}]*background:\s*var\(--surface-muted\);/s)
+    expect(new Set(backgroundBlocks.map(([, className]) => className))).toEqual(new Set([
+      'status-admin',
+      'status-booked',
+      'status-ok',
+      'status-danger',
+      'status-open',
+      'status-warning'
+    ]))
+    for (const [, , declarations] of backgroundBlocks) {
+      expect(declarations).toMatch(/background:\s*color-mix\([^;]*var\(--surface-raised\)[^;]*\)/)
+      expect(declarations).not.toMatch(/background:\s*(?:rgba|var\(--(?:blue|success|danger|warning)-bg\))/)
+    }
   })
 
   it('styles estimation inputs as unified focusable controls', () => {
@@ -287,7 +316,7 @@ describe('v1.0 UX regressions', () => {
     expect(app).not.toMatch(/notification-device-warning-overlay[^>]*@click\.self/)
   })
 
-  it('uses the selected primary color for room links and truncates their end normally', () => {
+  it('keeps room links in a contrast-adjusted primary color and truncates their end normally', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
     const roomTitle = read('src/frontend/components/RoomTitle.vue')
     const styles = read('src/frontend/styles.css')
@@ -295,7 +324,11 @@ describe('v1.0 UX regressions', () => {
     expect(planning).toContain('<RoomTitle :name="item.roomName" />')
     expect(roomTitle).toContain('<span class="planning-room-title">{{ name }}</span>')
     expect(roomTitle).not.toContain('roomNameParts')
-    expect(styles).toMatch(/\.booking-link\s*\{[^}]*color:\s*var\(--primary\)/s)
+    expect(styles).toMatch(/\.booking-link\s*\{[^}]*color:\s*var\(--planning-room-link\)/s)
+    expect(styles).toMatch(/:root\[data-theme-background='dark'\]\s*\{[^}]*--planning-room-link:\s*color-mix\(in srgb, var\(--primary\) 65%, white\)/s)
+    expect(styles).toMatch(/:root\[data-theme-background='gray'\]\s*\{[^}]*--planning-room-link:\s*color-mix\(in srgb, var\(--primary\) 52%, white\)/s)
+    expect(styles).toMatch(/:root\[data-theme-background='light'\]\s*\{[^}]*--planning-room-link:\s*var\(--primary\)/s)
+    expect(styles).toMatch(/:root\[data-theme-background='light'\]\[data-primary-color='orange'\]\s*\{[^}]*--planning-room-link:\s*color-mix\(in srgb, var\(--primary\) 90%, black\)/s)
     expect(styles).toMatch(/\.planning-room-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s)
   })
 

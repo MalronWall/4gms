@@ -18,6 +18,8 @@
   --primary: #981b2b;
   --primary-hover: #b32236;
   --primary-soft: rgba(152, 27, 43, 0.16);
+  --planning-room-link: color-mix(in srgb, var(--primary) 65%, white);
+  --planning-room-link-hover: color-mix(in srgb, var(--primary) 55%, white);
   --success: #5ee0a0;
   --success-bg: rgba(27, 163, 98, 0.14);
   --danger: #ff8b82;
@@ -889,27 +891,27 @@ h3 {
 
 .status-admin {
   border: 1px solid rgba(245, 197, 24, 0.2);
-  background: rgba(245, 197, 24, 0.08);
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface-raised));
   color: #f5d95f;
 }
 
 .status-booked {
-  background: var(--blue-bg);
+  background: color-mix(in srgb, var(--blue) 18%, var(--surface-raised));
   color: var(--blue);
 }
 
 .status-ok {
-  background: var(--success-bg);
+  background: color-mix(in srgb, var(--success) 16%, var(--surface-raised));
   color: var(--success);
 }
 
 .status-danger {
-  background: var(--danger-bg);
+  background: color-mix(in srgb, var(--danger) 16%, var(--surface-raised));
   color: var(--danger);
 }
 
 .status-open {
-  background: var(--warning-bg);
+  background: color-mix(in srgb, var(--warning) 16%, var(--surface-raised));
   color: var(--warning);
 }
 
@@ -1576,7 +1578,7 @@ h3 {
 
 .status-warning {
   border: 1px solid rgba(242, 201, 76, 0.18);
-  background: rgba(242, 201, 76, 0.1);
+  background: color-mix(in srgb, var(--warning) 16%, var(--surface-raised));
   color: #f2cf68;
 }
 
@@ -2078,11 +2080,6 @@ h3 {
   gap: 10px;
 }
 
-.planning-cards-grid {
-  row-gap: 18px;
-  padding-top: 3px;
-}
-
 .day-cards-grid .schedule-card {
   min-width: 0;
   height: 100%;
@@ -2117,7 +2114,7 @@ h3 {
 }
 
 .booking-link {
-  color: var(--primary);
+  color: var(--planning-room-link);
   font-weight: 750;
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--primary) 55%, transparent);
@@ -2126,7 +2123,7 @@ h3 {
 
 .booking-link:hover,
 .booking-link:focus-visible {
-  color: var(--primary-hover);
+  color: var(--planning-room-link-hover);
   text-decoration-color: currentColor;
   outline: none;
 }
@@ -2247,10 +2244,6 @@ h3 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
   }
-
-  .planning-cards-grid {
-    row-gap: 18px;
-  }
 }
 
 @media (min-width: 1100px) {
@@ -2268,7 +2261,7 @@ h3 {
 /* v0.6 verified affiliations, operational days and live planning preferences */
 .status-open {
   border-color: rgba(255, 67, 88, 0.34) !important;
-  background: rgba(177, 18, 43, 0.2) !important;
+  background: color-mix(in srgb, #b1122b 24%, var(--surface-raised)) !important;
   color: #ff697a !important;
 }
 
@@ -3629,6 +3622,8 @@ h3 {
 /* v0.10.2 background palettes keep the accent independent from the overall surface theme. */
 :root[data-theme-background='dark'] {
   color-scheme: dark;
+  --planning-room-link: color-mix(in srgb, var(--primary) 65%, white);
+  --planning-room-link-hover: color-mix(in srgb, var(--primary) 55%, white);
   --background: #0b0b0c;
   --surface: #141416;
   --surface-raised: #1a1a1d;
@@ -3644,6 +3639,8 @@ h3 {
 
 :root[data-theme-background='gray'] {
   color-scheme: dark;
+  --planning-room-link: color-mix(in srgb, var(--primary) 52%, white);
+  --planning-room-link-hover: color-mix(in srgb, var(--primary) 44%, white);
   --background: #202124;
   --surface: #292a2e;
   --surface-raised: #313238;
@@ -3660,6 +3657,8 @@ h3 {
 :root[data-theme-background='light'] {
   color: #16181c;
   color-scheme: light;
+  --planning-room-link: var(--primary);
+  --planning-room-link-hover: color-mix(in srgb, var(--primary) 85%, black);
   --background: #f6f7f9;
   --surface: #ffffff;
   --surface-raised: #f8f9fb;
@@ -3679,6 +3678,11 @@ h3 {
   --blue: #245f9e;
   --blue-bg: rgba(36, 95, 158, 0.1);
   --shadow: 0 18px 45px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme-background='light'][data-primary-color='orange'] {
+  --planning-room-link: color-mix(in srgb, var(--primary) 90%, black);
+  --planning-room-link-hover: color-mix(in srgb, var(--primary) 80%, black);
 }
 
 :root[data-theme-background='light'] body {
@@ -4045,7 +4049,6 @@ h3 {
 :root[data-theme-background='light'] .planning-table .table-day-row th,
 :root[data-theme-background='light'] .day-title,
 :root[data-theme-background='light'] .stats-card-heading > span,
-:root[data-theme-background='light'] .booking-link,
 :root[data-theme-background='light'] .planning-day-summary,
 :root[data-theme-background='light'] .planning-day-summary > span,
 :root[data-theme-background='light'] .planning-day-summary > strong,
@@ -4117,7 +4120,7 @@ h3 {
 
 :root[data-theme-background='light'] .status-open {
   border-color: color-mix(in srgb, var(--danger) 34%, var(--border)) !important;
-  background: var(--danger-bg) !important;
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface-raised)) !important;
   color: var(--danger) !important;
 }
 
@@ -4186,21 +4189,41 @@ h3 {
   white-space: nowrap;
 }
 
-.schedule-card:not(.unrecorded-schedule-card) {
-  position: relative;
-  overflow: visible;
-}
-
 .schedule-card:not(.unrecorded-schedule-card) .schedule-card-top {
-  grid-template-columns: auto minmax(0, 1fr);
-  border-radius: 14px 14px 0 0;
+  grid-template-areas:
+    "time status"
+    "room room";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 8px;
 }
 
-.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top .schedule-status-group {
-  position: absolute;
-  z-index: 2;
-  top: -13px;
-  right: -1px;
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top > .schedule-time {
+  grid-area: time;
+  min-width: 0;
+  font-size: clamp(0.78rem, 3.8vw, 1.05rem);
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top > .schedule-status-group {
+  grid-area: status;
+  min-width: 0;
+  justify-self: end;
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top > .schedule-room {
+  grid-area: room;
+  width: 100%;
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top .status-pill {
+  min-height: clamp(20px, 6vw, 26px);
+  padding: 3px clamp(4px, 1.5vw, 8px);
+  font-size: clamp(0.48rem, 2vw, 0.72rem);
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top .planning-on-call-icon {
+  width: clamp(18px, 5.5vw, 25px);
+  height: clamp(18px, 5.5vw, 25px);
 }
 
 .timeline-content {
