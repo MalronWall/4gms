@@ -371,7 +371,7 @@ export interface AppLogEntry {
   details?: Record<string, string | number | boolean | null>
 }
 
-export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
+export type FeedbackStatus = 'pending' | 'backlog' | 'to_check' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number

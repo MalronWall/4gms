@@ -8,19 +8,23 @@ const props = withDefaults(defineProps<{
   message?: string
   compact?: boolean
   persistent?: boolean
+  autoDismiss?: boolean
 }>(), {
   type: 'warning',
   message: '',
   compact: false,
-  persistent: true
+  persistent: true,
+  autoDismiss: true
 })
 
 const dismissed = ref(false)
 let dismissTimer: number | null = null
 
-// Automatically remove every interface alert after the shared five-second display window.
+// Automatically remove ordinary alerts after five seconds while allowing explicit progress alerts to remain visible.
 const scheduleDismiss = () => {
   if (dismissTimer !== null) window.clearTimeout(dismissTimer)
+  dismissTimer = null
+  if (!props.autoDismiss) return
   dismissTimer = window.setTimeout(() => {
     dismissed.value = true
     dismissTimer = null
@@ -28,7 +32,7 @@ const scheduleDismiss = () => {
 }
 
 // Show a new message even if the previous alert was dismissed manually.
-watch(() => props.message, () => {
+watch([() => props.message, () => props.autoDismiss], () => {
   dismissed.value = false
   scheduleDismiss()
 })

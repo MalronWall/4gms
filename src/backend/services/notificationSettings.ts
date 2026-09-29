@@ -32,7 +32,7 @@ const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
   planningClosure: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle']),
-  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
+  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'type_attribution']),
   sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
@@ -76,7 +76,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
   },
   planningAssignment: {
     source: '',
-    title: 'Attribution · {salle}',
+    title: '{type_attribution} · {salle}',
     body: 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}',
     requireInteraction: false,
     clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.planningAssignment
@@ -84,7 +84,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
   sessionReminder: {
     source: '',
     title: 'Rappel · {type_rappel}',
-    body: 'Prépare-toi : ta prochaine game ({statut}) est le {jour} {date} à {heure}.',
+    body: 'Dans {delai}, ta prochaine game ({statut}) commence le {jour} {date} à {heure}.',
     requireInteraction: false,
     clickPath: DEFAULT_NOTIFICATION_CLICK_PATHS.sessionReminder
   },
@@ -221,6 +221,28 @@ const migrateLegacyPlanningClosureTemplate = (template: NotificationTemplate): N
   ? { ...template, title: DEFAULT_NOTIFICATION_TEMPLATES.planningClosure.title }
   : template
 
+// Upgrade only the former untouched assignment default so removals name the action explicitly.
+const migrateLegacyPlanningAssignmentTemplate = (template: NotificationTemplate): NotificationTemplate => (
+  template.source === ''
+  && template.title === 'Attribution · {salle}'
+  && template.body === 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}'
+  && template.requireInteraction === false
+  && template.clickPath === DEFAULT_NOTIFICATION_CLICK_PATHS.planningAssignment
+)
+  ? { ...template, title: DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment.title }
+  : template
+
+// Add the configured lead time to installations that still use the former untouched reminder default.
+const migrateLegacySessionReminderTemplate = (template: NotificationTemplate): NotificationTemplate => (
+  template.source === ''
+  && template.title === 'Rappel · {type_rappel}'
+  && template.body === 'Prépare-toi : ta prochaine game ({statut}) est le {jour} {date} à {heure}.'
+  && template.requireInteraction === false
+  && template.clickPath === DEFAULT_NOTIFICATION_CLICK_PATHS.sessionReminder
+)
+  ? { ...template, body: DEFAULT_NOTIFICATION_TEMPLATES.sessionReminder.body }
+  : template
+
 // Validate one unsaved template independently for administrator test notifications.
 export const parseNotificationTemplate = (kind: NotificationTemplateKind, value: unknown) => parseTemplate(kind, value)
 
@@ -239,10 +261,10 @@ export const parseNotificationTemplates = (value: unknown): NotificationTemplate
       : migrateLegacyPlanningClosureTemplate(parseTemplate('planningClosure', record.planningClosure)),
     planningAssignment: record.planningAssignment === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).planningAssignment
-      : parseTemplate('planningAssignment', record.planningAssignment),
+      : migrateLegacyPlanningAssignmentTemplate(parseTemplate('planningAssignment', record.planningAssignment)),
     sessionReminder: record.sessionReminder === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).sessionReminder
-      : parseTemplate('sessionReminder', record.sessionReminder),
+      : migrateLegacySessionReminderTemplate(parseTemplate('sessionReminder', record.sessionReminder)),
     gmAlert: parseTemplate('gmAlert', record.gmAlert),
     gmArrival: record.gmArrival === undefined
       ? cloneTemplates(DEFAULT_NOTIFICATION_TEMPLATES).gmArrival

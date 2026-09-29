@@ -27,9 +27,14 @@ const timeSeconds = ref('')
 const ratingGameMaster = ref(true)
 const videoUrl = ref('')
 const validationError = ref('')
+let pendingPreviewUrl = ''
+let previewRequestId = 0
 
 const revokePreview = () => {
+  previewRequestId += 1
+  if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl)
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  pendingPreviewUrl = ''
   previewUrl.value = ''
 }
 
@@ -50,11 +55,24 @@ const choosePhoto = (event: Event) => {
   const selected = input.files?.[0] ?? null
   if (!selected) return
 
-  revokePreview()
   photo.value = selected
-  previewUrl.value = URL.createObjectURL(selected)
   photoActionsOpen.value = false
   validationError.value = ''
+  if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl)
+  const nextPreviewUrl = URL.createObjectURL(selected)
+  pendingPreviewUrl = nextPreviewUrl
+  const requestId = ++previewRequestId
+  const image = new Image()
+  const applyPreview = () => {
+    if (requestId !== previewRequestId) return
+    const previousPreviewUrl = previewUrl.value
+    pendingPreviewUrl = ''
+    previewUrl.value = nextPreviewUrl
+    if (previousPreviewUrl) URL.revokeObjectURL(previousPreviewUrl)
+  }
+  image.addEventListener('load', applyPreview, { once: true })
+  image.addEventListener('error', applyPreview, { once: true })
+  image.src = nextPreviewUrl
 }
 
 const removePhoto = () => {

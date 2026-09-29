@@ -261,11 +261,37 @@ describe('v1.0 UX regressions', () => {
     expect(admin).toContain("activeAdminTab === 'feedback'")
     expect(admin).toContain('pendingFeedbackCount')
     expect(admin).toContain("updateFeedback(selectedFeedback, 'backlog')")
+    expect(admin).toContain("updateFeedback(selectedFeedback, 'to_check')")
     expect(admin).toContain("updateFeedback(selectedFeedback, 'in_progress')")
     expect(admin).toContain("updateFeedback(selectedFeedback, 'resolved')")
     expect(styles).toContain('.feedback-status-backlog')
+    expect(styles).toContain('.feedback-status-to_check')
     expect(styles).toContain('.feedback-status-in_progress')
     expect(styles).toContain('.feedback-status-resolved')
+  })
+
+  it('warns users about missing Push devices and refreshes the current device in the background', () => {
+    const app = read('src/frontend/App.vue')
+    const pushRoutes = read('src/backend/routes/push.ts')
+
+    expect(pushRoutes).toContain("app.get('/api/push/device-warning'")
+    expect(app).toContain('Avertissement notifications')
+    expect(app).toContain("Il semblerait qu'aucun appareil n'ait correctement reçu les dernières notifications envoyées")
+    expect(app).toContain('enablePushOnCurrentDevice(true)')
+    expect(app).toContain('NOTIFICATION_DEVICE_WARNING_SNOOZE_MS = 60 * 60 * 1000')
+    expect(app).toContain("navigateTo('/settings/notifications?modal=notification-guide')")
+    expect(app).not.toMatch(/notification-device-warning-overlay[^>]*@click\.self/)
+  })
+
+  it('uses the selected primary color for room links and preserves the final three characters when truncated', () => {
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const roomTitle = read('src/frontend/components/RoomTitle.vue')
+    const styles = read('src/frontend/styles.css')
+
+    expect(planning).toContain('<RoomTitle :name="item.roomName" />')
+    expect(roomTitle).toContain("characters.slice(-3).join('')")
+    expect(styles).toMatch(/\.booking-link\s*\{[^}]*color:\s*var\(--primary\)/s)
+    expect(styles).toMatch(/\.planning-room-title-start\s*\{[^}]*text-overflow:\s*ellipsis/s)
   })
 
 })

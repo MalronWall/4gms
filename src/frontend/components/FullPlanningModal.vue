@@ -32,6 +32,7 @@ const props = defineProps<{
   dayKey: string
   schedule: FullPlanningScheduleResponse | null
   selectedItem: PlanningItem | null
+  selectedGmId: string | null
 }>()
 
 const emit = defineEmits<{
@@ -119,6 +120,23 @@ const unlockBackgroundScroll = () => {
 
 const items = computed(() => props.schedule?.items ?? [])
 const members = computed(() => props.schedule?.gms ?? [])
+const normalizeGmName = (name: string) => name
+  .normalize('NFD')
+  .replace(/\p{Diacritic}/gu, '')
+  .toLocaleLowerCase('fr')
+  .match(/[a-z0-9]+/g)
+  ?.sort()
+  .join(' ') || ''
+const selectedGmExternalIds = computed(() => {
+  if (!props.selectedGmId) return new Set<string>()
+  const selectedMember = members.value.find(member => member.externalId === props.selectedGmId)
+  if (!selectedMember) return new Set([props.selectedGmId])
+  const selectedName = normalizeGmName(selectedMember.name)
+  return new Set(members.value
+    .filter(member => normalizeGmName(member.name) === selectedName)
+    .map(member => member.externalId))
+})
+const isSelectedGmSlot = (item: PlanningItem) => item.gmExternalIds.some(id => selectedGmExternalIds.value.has(id))
 const isPortraitViewport = ref(false)
 const isCompactPortraitViewport = ref(false)
 let portraitMediaQuery: MediaQueryList | null = null
@@ -466,7 +484,7 @@ onBeforeUnmount(() => {
                         :key="laneItem.item.cacheKey"
                         type="button"
                         class="full-planning-slot"
-                        :class="`state-${getFullPlanningSlotState(laneItem.item)}`"
+                        :class="[`state-${getFullPlanningSlotState(laneItem.item)}`, { 'is-selected-gm': isSelectedGmSlot(laneItem.item) }]"
                         :style="getGridItemStyle(laneItem.item, laneItem.lane)"
                         :title="`${laneItem.item.roomName} · ${formatTime(laneItem.item.start)} → ${formatTime(laneItem.item.end)}`"
                         @click="emit('select', laneItem.item)"

@@ -84,7 +84,7 @@ describe('settings feature reference', () => {
     expect(prompt).toContain('catalogue des fonctionnalités')
   })
 
-  it('documents every feature introduced in this release without inventing feedback states', () => {
+  it('documents every feature introduced in this release', () => {
     const searchableCatalog = FEATURE_CATALOG.flatMap(category => [
       category.title,
       category.description,
@@ -103,7 +103,13 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('créneaux fermés ou rouverts')
     expect(searchableCatalog).toContain('relancer chaque envoi')
     expect(searchableCatalog).toContain('nombre de retours au-dessus de chaque statut')
-    expect(searchableCatalog).toContain('Ouvrir manuellement le guide')
+    expect(searchableCatalog).toContain('À vérifier')
+    expect(searchableCatalog).toContain('resynchroniser en arrière-plan l’appareil')
+    expect(searchableCatalog).toContain('désattribution explicite')
+    expect(searchableCatalog).toContain('l’avance rappelée dans le message')
+    expect(searchableCatalog).toContain('bordure pointillée de la couleur principale')
+    expect(searchableCatalog).toContain('aperçu photo stable')
+    expect(searchableCatalog).toContain('détails par appareil')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')
     expect(searchableCatalog).toContain('Parties à enregistrer')
     expect(searchableCatalog).toContain('Planning entier')

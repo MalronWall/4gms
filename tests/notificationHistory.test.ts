@@ -8,10 +8,12 @@ import {
   createNotificationHistoryEntry,
   createUser,
   countUnreadNotificationHistoryErrors,
+  getLatestNotificationDeviceError,
   getNotificationHistoryRetryTarget,
   listNotificationHistory,
   listPushSubscriptionsForUser,
   markNotificationHistoryErrorsRead,
+  MISSING_PUSH_DEVICE_ERROR_MESSAGE,
   setUserAdmin,
   upsertPushSubscription
 } from '../src/backend/lib/database.js'
@@ -153,9 +155,57 @@ describe('administrator notification history', () => {
           userId: recipientUserId,
           direction: 'received',
           counterpartUserId: null,
-          counterpartEmail: null
+          counterpartEmail: null,
+          errorMessage: MISSING_PUSH_DEVICE_ERROR_MESSAGE
         })
       ])
+      expect(getLatestNotificationDeviceError(database, recipientUserId)).toEqual(expect.objectContaining({
+        id: expect.any(Number),
+        createdAt: expect.any(String)
+      }))
+
+      createNotificationHistoryEntry(database, {
+        userId: recipientUserId,
+        direction: 'received',
+        status: 'ok',
+        title: 'Notification réparée',
+        body: 'Livraison rétablie'
+      })
+      expect(getLatestNotificationDeviceError(database, recipientUserId)).toBeUndefined()
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('places received rows above sent rows displayed in the same minute', () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-history-order-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const userId = createUser(database, 'ordered-history@example.com', 'hash', false)
+      const counterpartUserId = createUser(database, 'ordered-target@example.com', 'hash', false)
+      createNotificationHistoryEntry(database, {
+        userId,
+        direction: 'sent',
+        status: 'ok',
+        counterpartUserId,
+        title: 'Envoyée',
+        body: 'Même minute',
+        createdAt: '2026-09-28T12:30:50.000Z'
+      })
+      createNotificationHistoryEntry(database, {
+        userId,
+        direction: 'received',
+        status: 'ok',
+        counterpartUserId,
+        title: 'Reçue',
+        body: 'Même minute',
+        createdAt: '2026-09-28T12:30:10.000Z'
+      })
+
+      expect(listNotificationHistory(database, { userSearch: 'ordered-history@' }).map(entry => entry.direction))
+        .toEqual(['received', 'sent'])
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

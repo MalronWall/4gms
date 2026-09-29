@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { Check, CheckCircle2, PhoneCall, Plus, X } from 'lucide-vue-next'
+import { Check, CheckCircle2, LoaderCircle, PhoneCall, Plus, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
@@ -8,6 +8,7 @@ import FullPlanningModal from '../components/FullPlanningModal.vue'
 import IdentityCompactSelector from '../components/IdentityCompactSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import RoomTitle from '../components/RoomTitle.vue'
 import SessionRecordingModal from '../components/SessionRecordingModal.vue'
 import {
   getCurrentPlanningDayKey as resolveCurrentPlanningDayKey,
@@ -1506,6 +1507,11 @@ const closeUnrecordedGames = () => {
 
 // Open the session form only when the effective user stored personal 4escape credentials.
 const openSessionRecording = (item: PlanningItem) => {
+  if (recordingSubmitting.value) {
+    void showRecordingNotice('warning', 'Un enregistrement de session est déjà en cours.')
+    return
+  }
+
   if (!selectedLocation.value?.hasStoredCredentials) {
     void showRecordingNotice('warning', 'Enregistre d’abord tes identifiants personnels 4escape dans Paramètres pour enregistrer cette session.')
     return
@@ -1532,40 +1538,42 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
   const item = selectedRecordingItem.value
 
   if (!location || !item?.bookingId || recordingSubmitting.value) return
+  const formData = buildSessionRecordingFormData(submission)
+  recordingNotice.value = null
   recordingSubmitting.value = true
+  selectedRecordingItem.value = null
+  unrecordedGamesModalOpen.value = false
+  closeRouteModal()
 
   try {
     const response = await apiRequest<{ sessionRecorded: true; thanksSent: boolean }>(
       `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}/session`,
       {
         method: 'POST',
-        body: buildSessionRecordingFormData(submission)
+        body: formData
       }
     )
-    unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
-    selectedRecordingItem.value = null
+    if (selectedLocationId.value === location.id) {
+      unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
+    }
+    recordingSubmitting.value = false
     await showRecordingNotice(
       'success',
       response.thanksSent
         ? 'Session enregistrée et emails de remerciement envoyés.'
         : 'Session enregistrée avec succès.'
     )
-    await loadUnrecordedGames(location.id)
-
-    if (unrecordedGames.value.length === 0) {
-      unrecordedGamesModalOpen.value = false
-      closeRouteModal()
-    } else {
-      openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
-    }
+    void loadUnrecordedGames(location.id)
   } catch (caughtError) {
     const sessionRecorded = caughtError instanceof ApiError && caughtError.data.sessionRecorded === true
 
     if (sessionRecorded) {
-      unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
+      if (selectedLocationId.value === location.id) {
+        unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
+      }
     }
 
-    selectedRecordingItem.value = null
+    recordingSubmitting.value = false
     await showRecordingNotice(
       sessionRecorded ? 'warning' : 'error',
       getApiErrorMessage(caughtError, sessionRecorded
@@ -1574,13 +1582,7 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
     )
 
     if (sessionRecorded) {
-      await loadUnrecordedGames(location.id)
-      if (unrecordedGames.value.length === 0) {
-        unrecordedGamesModalOpen.value = false
-        closeRouteModal()
-      } else {
-        openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
-      }
+      void loadUnrecordedGames(location.id)
     }
   } finally {
     recordingSubmitting.value = false
@@ -2188,6 +2190,12 @@ onUnmounted(() => {
     <AppAlert v-if="error" type="error" :message="error" />
     <AppAlert v-if="bookingAccessMessage" type="warning" :message="bookingAccessMessage" />
     <AppAlert v-if="recordingNotice" :type="recordingNotice.type" :message="recordingNotice.message" :persistent="false" />
+    <AppAlert v-if="recordingSubmitting" type="warning" :persistent="false" :auto-dismiss="false">
+      <span class="recording-progress-content">
+        <LoaderCircle class="spinning" :size="19" aria-hidden="true" />
+        <span>Enregistrement en cours</span>
+      </span>
+    </AppAlert>
 
     <div v-if="loadingInitial" class="location-selector location-selector-skeleton" aria-hidden="true">
       <div class="location-tile skeleton-tile"></div>
@@ -2449,7 +2457,7 @@ onUnmounted(() => {
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"
                       @click="handleBookingClick(item, $event)"
-                    >{{ item.roomName }}</a>
+                    ><RoomTitle :name="item.roomName" /></a>
                   </div>
                   <span v-if="visibleFieldSet.has('status') || shouldShowOnCall(item)" class="schedule-status-group">
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">
@@ -2539,7 +2547,7 @@ onUnmounted(() => {
                           :href="getBookingUrl(item)"
                           :title="getBookingTitle()"
                           @click="handleBookingClick(item, $event)"
-                        >{{ getFieldValue(item, field) }}</a>
+                        ><RoomTitle :name="item.roomName" /></a>
                         <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
                         <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
                         <span v-else-if="field === 'icons' && item.iconUrls?.length" class="planning-inline-icons">
@@ -2606,7 +2614,7 @@ onUnmounted(() => {
                       :href="getBookingUrl(item)"
                       :title="getBookingTitle()"
                       @click="handleBookingClick(item, $event)"
-                    ><strong>{{ item.roomName }}</strong></a>
+                    ><strong><RoomTitle :name="item.roomName" /></strong></a>
                     <strong v-else>{{ visibleFieldSet.has('room') ? item.roomName : formatReservationStatus(item) }}</strong>
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
                   </div>
@@ -2669,7 +2677,7 @@ onUnmounted(() => {
                 <div class="schedule-card-top">
                   <div v-if="visibleFieldSet.has('start')" class="schedule-time">{{ formatTime(item.start) }}</div>
                   <div v-if="visibleFieldSet.has('room')" class="schedule-room">
-                    <a class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)">{{ item.roomName }}</a>
+                    <a class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)"><RoomTitle :name="item.roomName" /></a>
                   </div>
                   <span class="schedule-status-group">
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
@@ -2732,7 +2740,7 @@ onUnmounted(() => {
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                       <td v-for="field in tableFields" :key="field">
                         <span v-if="field === 'status'" class="status-pill" :class="reservationStatusClass(item)">{{ getFieldValue(item, field) }}</span>
-                        <a v-else-if="field === 'room'" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)">{{ getFieldValue(item, field) }}</a>
+                        <a v-else-if="field === 'room'" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)"><RoomTitle :name="item.roomName" /></a>
                         <a v-else-if="field === 'phone' && item.phoneNumber" class="phone-link" :href="getPhoneHref(item.phoneNumber)">{{ item.phoneNumber }}</a>
                         <a v-else-if="field === 'email' && item.customerEmail" class="email-link" :href="getEmailHref(item.customerEmail)">{{ item.customerEmail }}</a>
                         <span v-else-if="field === 'icons' && item.iconUrls?.length" class="planning-inline-icons">
@@ -2770,7 +2778,7 @@ onUnmounted(() => {
                 </div>
                 <div class="timeline-content">
                   <div class="timeline-main">
-                    <a v-if="visibleFieldSet.has('room')" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)"><strong>{{ item.roomName }}</strong></a>
+                    <a v-if="visibleFieldSet.has('room')" class="booking-link" :href="getBookingUrl(item)" :title="getBookingTitle()" @click="handleBookingClick(item, $event)"><strong><RoomTitle :name="item.roomName" /></strong></a>
                     <strong v-else>{{ formatReservationStatus(item) }}</strong>
                     <span v-if="visibleFieldSet.has('status')" class="status-pill" :class="reservationStatusClass(item)">{{ formatReservationStatus(item) }}</span>
                   </div>
@@ -2811,6 +2819,7 @@ onUnmounted(() => {
       :day-key="fullPlanningDayKey"
       :schedule="fullPlanningSchedule"
       :selected-item="fullPlanningSelectedItem"
+      :selected-gm-id="selectedLocation?.selectedGmId || null"
       @close="closeFullPlanning"
       @select="openFullPlanningDetail"
       @close-detail="closeFullPlanningDetail"

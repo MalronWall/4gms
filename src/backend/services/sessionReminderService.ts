@@ -111,6 +111,8 @@ export const getDueSessionReminderCandidates = (
 
 // Render the administrator placeholder that explains the configured lead duration.
 export const formatSessionReminderLead = (leadMinutes: number) => {
+  if (leadMinutes < 60) return `${String(leadMinutes).padStart(2, '0')} min`
+
   const hours = Math.floor(leadMinutes / 60)
   const minutes = leadMinutes % 60
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`

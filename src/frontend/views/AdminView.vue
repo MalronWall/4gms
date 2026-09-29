@@ -205,10 +205,11 @@ const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const feedbackUserId = ref(0)
 const feedbackSearch = ref('')
-const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'in_progress'])
+const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'to_check', 'in_progress'])
 const feedbackStatusOptions: Array<{ value: FeedbackStatus; label: string; className: string }> = [
   { value: 'pending', label: 'Nouveau', className: 'log-filter-info' },
   { value: 'backlog', label: 'Backlog', className: 'feedback-filter-backlog' },
+  { value: 'to_check', label: 'À vérifier', className: 'feedback-filter-to-check' },
   { value: 'in_progress', label: 'En cours', className: 'log-filter-warning' },
   { value: 'resolved', label: 'Traité', className: 'log-filter-ok' }
 ]
@@ -218,7 +219,7 @@ const feedbackPageSize = ref(10)
 const feedbackTotal = ref(0)
 const feedbackTotalPages = ref(1)
 const pendingFeedbackCount = ref(0)
-const feedbackStatusCounts = ref<Record<FeedbackStatus, number>>({ pending: 0, backlog: 0, in_progress: 0, resolved: 0 })
+const feedbackStatusCounts = ref<Record<FeedbackStatus, number>>({ pending: 0, backlog: 0, to_check: 0, in_progress: 0, resolved: 0 })
 let feedbackSearchTimer: number | null = null
 const notificationHistoryEntries = ref<AdminNotificationHistoryEntry[]>([])
 const notificationHistoryUsers = ref<Array<{ id: number; email: string }>>([])
@@ -262,8 +263,8 @@ const notificationTemplateMeta = [
   {
     key: 'planningAssignment' as const,
     title: 'Attribution d’une réservation',
-    description: 'Notification envoyée lorsqu’une réservation déjà existante est nouvellement attribuée au GM.',
-    variables: ['{etablissement}', '{date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
+    description: 'Notification envoyée lorsqu’une réservation déjà existante est attribuée au GM ou ne lui appartient plus.',
+    variables: ['{etablissement}', '{type_attribution}', '{date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -1565,6 +1566,7 @@ const renderNotificationPreview = (
     reference: 'TH-12345',
     nb_joueurs: '5',
     delai: '02:00',
+    type_attribution: 'Attribution',
     type_rappel: 'Astreinte',
     type: 'Joueurs compliqués',
     gm: 'Alice GM',
@@ -2002,6 +2004,7 @@ const formatFeedbackDate = (value: string) => new Intl.DateTimeFormat('fr-FR', {
 const formatFeedbackStatus = (status: FeedbackStatus) => ({
   pending: 'Nouveau',
   backlog: 'Backlog',
+  to_check: 'À vérifier',
   in_progress: 'En cours',
   resolved: 'Traité'
 })[status]
@@ -3289,6 +3292,7 @@ onUnmounted(() => {
           </div>
           <div class="admin-feedback-modal-actions">
             <button class="button feedback-backlog-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'backlog')">Backlog</button>
+            <button class="button feedback-to-check-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'to_check')">À vérifier</button>
             <button class="button feedback-progress-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'in_progress')">En cours</button>
             <button class="button button-danger" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'delete')">Supprimer</button>
             <button class="button feedback-done-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'resolved')">Traité</button>
@@ -3416,7 +3420,10 @@ onUnmounted(() => {
             </div>
             <strong class="admin-notification-history-title">{{ entry.title }}</strong>
             <p class="admin-notification-history-body">{{ entry.body }}</p>
-            <p v-if="entry.errorMessage" class="admin-notification-history-error">{{ entry.errorMessage }}</p>
+            <p v-if="entry.errorMessage" class="admin-notification-history-error">
+              <strong>Détail de l’erreur</strong>
+              <span>{{ entry.errorMessage }}</span>
+            </p>
           </article>
         </div>
 
@@ -3450,6 +3457,7 @@ onUnmounted(() => {
             <div v-for="recipient in notificationHistoryRecipientsEntry.recipients" :key="recipient.userId" class="notification-history-recipient-row">
               <span>{{ recipient.email }}</span>
               <span class="status-pill" :class="recipient.status === 'ok' ? 'status-ok' : 'status-danger'">{{ recipient.status === 'ok' ? 'OK' : 'Error' }}</span>
+              <small v-if="recipient.errorMessage" class="admin-notification-history-error">{{ recipient.errorMessage }}</small>
             </div>
           </div>
         </section>

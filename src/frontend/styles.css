@@ -2112,18 +2112,38 @@ h3 {
 }
 
 .booking-link {
-  color: #e75a69;
+  color: var(--primary);
   font-weight: 750;
   text-decoration: underline;
-  text-decoration-color: rgba(231, 90, 105, 0.45);
+  text-decoration-color: color-mix(in srgb, var(--primary) 55%, transparent);
   text-underline-offset: 3px;
 }
 
 .booking-link:hover,
 .booking-link:focus-visible {
-  color: #ff7b89;
+  color: var(--primary-hover);
   text-decoration-color: currentColor;
   outline: none;
+}
+
+.planning-room-title {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.planning-room-title-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planning-room-title-end {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .phone-link,
@@ -4819,6 +4839,12 @@ h3 {
   background: rgba(128, 107, 136, 0.16);
 }
 
+.feedback-filter-to-check.log-filter-active {
+  border-color: var(--blue);
+  background: var(--blue-bg);
+  color: var(--blue);
+}
+
 .admin-feedback-list-title,
 .admin-feedback-list-meta {
   display: block;
@@ -4893,6 +4919,10 @@ h3 {
   background: rgba(245, 158, 11, 0.17);
 }
 
+.admin-feedback-table tr.feedback-status-to_check td {
+  background: var(--blue-bg);
+}
+
 .admin-feedback-table tr.feedback-status-resolved td {
   background: rgba(34, 197, 94, 0.15);
 }
@@ -4913,7 +4943,7 @@ h3 {
 
 .admin-feedback-modal-actions {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
 }
 
@@ -4927,6 +4957,12 @@ h3 {
   border: 1px solid #f59e0b;
   background: transparent;
   color: #fbbf24;
+}
+
+.feedback-to-check-button {
+  border: 1px solid var(--blue);
+  background: transparent;
+  color: var(--blue);
 }
 
 .feedback-done-button {
@@ -5772,6 +5808,12 @@ h3 {
   z-index: 1300;
 }
 
+.recording-progress-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
 .session-recording-modal {
   width: min(720px, calc(100vw - 24px));
   max-height: min(94dvh, 980px);
@@ -6558,9 +6600,26 @@ h3 {
 }
 
 .admin-notification-history-error {
+  display: grid;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
   color: var(--danger);
   font-size: 0.82rem;
-  font-weight: 700;
+  white-space: pre-line;
+}
+
+.admin-notification-history-error strong {
+  font-size: 0.74rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.notification-history-recipient-row .admin-notification-history-error {
+  flex: 1 0 100%;
+  width: 100%;
 }
 
 @media (max-width: 700px) {
@@ -6605,6 +6664,7 @@ h3 {
 
 .notification-history-recipient-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -6618,6 +6678,30 @@ h3 {
 .notification-history-recipient-row > span:first-child {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.notification-device-warning-overlay {
+  z-index: 1450;
+}
+
+.notification-device-warning-modal {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.notification-device-warning-modal > p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.notification-device-warning-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 520px) {
+  .notification-device-warning-actions > .button {
+    width: 100%;
+  }
 }
 
 /* Full planning modal and searchable compact identity. */
@@ -7072,6 +7156,10 @@ h3 {
 .full-planning-slot:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 1px;
+}
+
+.full-planning-slot.is-selected-gm {
+  border: 2px dashed var(--primary);
 }
 
 .full-planning-slot-time,

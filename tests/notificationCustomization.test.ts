@@ -170,6 +170,12 @@ describe('administrator notification customization', () => {
       expect(reminder).not.toHaveProperty('actions')
       expect(reminder.clickHandler).toEqual({ behavior: 'navigate', url: reminder.url })
 
+      const desassignment = service.buildTemplatePayload('planningAssignment', {
+        type_attribution: 'Désattribution',
+        salle: 'Salle démo'
+      }, { tag: 'desassignment-preview' })
+      expect(desassignment.title).toBe('Désattribution · Salle démo')
+
       const sendToUser = vi.spyOn(service, 'sendToUser').mockResolvedValue(1)
       await service.sendPlanningTransition(42, 7, 'Escape démo', {
         id: 'event-1',
@@ -212,7 +218,7 @@ describe('administrator notification customization', () => {
       body: 'Le {date} à {heure}'
     })
     expect(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment).toMatchObject({
-      title: 'Attribution · {salle}',
+      title: '{type_attribution} · {salle}',
       body: 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}'
     })
     expect(renderNotificationText(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment.body, {
@@ -235,5 +241,21 @@ describe('administrator notification customization', () => {
       source: 'Personnalisé',
       title: 'Créneau fermé · {salle}'
     })
+  })
+
+  it('upgrades untouched assignment and reminder defaults while preserving customized content', () => {
+    const legacyDefaults = structuredClone(DEFAULT_NOTIFICATION_TEMPLATES)
+    legacyDefaults.planningAssignment.title = 'Attribution · {salle}'
+    legacyDefaults.sessionReminder.body = 'Prépare-toi : ta prochaine game ({statut}) est le {jour} {date} à {heure}.'
+
+    const migrated = parseNotificationTemplates(legacyDefaults)
+    expect(migrated.planningAssignment.title).toBe('{type_attribution} · {salle}')
+    expect(migrated.sessionReminder.body).toContain('Dans {delai}')
+
+    legacyDefaults.planningAssignment.source = 'Personnalisé'
+    legacyDefaults.sessionReminder.source = 'Personnalisé'
+    const customized = parseNotificationTemplates(legacyDefaults)
+    expect(customized.planningAssignment.title).toBe('Attribution · {salle}')
+    expect(customized.sessionReminder.body).toBe('Prépare-toi : ta prochaine game ({statut}) est le {jour} {date} à {heure}.')
   })
 })

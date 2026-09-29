@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from './api'
 import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
@@ -29,6 +29,7 @@ import {
   readPendingInvitation
 } from './invitation'
 import { readLastPlanningLocationId } from './planningStorage'
+import { enablePushOnCurrentDevice } from './push'
 import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable, restorePwaUpdateRoute, setPwaInstallPromptCaptureEnabled } from './pwa'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
@@ -70,6 +71,10 @@ const buildDateShort = new Intl.DateTimeFormat('fr-FR', {
   year: '2-digit'
 }).format(new Date(__APP_BUILD_TIMESTAMP__))
 const adminFeedbackCount = ref(0)
+const notificationDeviceWarning = ref<{ id: number; createdAt: string } | null>(null)
+const notificationDeviceRefreshNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+let checkingNotificationDeviceWarning = false
+const NOTIFICATION_DEVICE_WARNING_SNOOZE_MS = 60 * 60 * 1000
 const alertModalOpen = ref(false)
 const alertLocations = ref<PlanningLocation[]>([])
 const alertLocationId = ref<number | null>(null)
@@ -174,6 +179,82 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
+const getNotificationDeviceWarningStorageKey = (suffix: 'handled' | 'snooze') => (
+  `4gms:notification-device-warning:${user.value?.id || 'anonymous'}:${suffix}`
+)
+
+const readNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze') => {
+  try {
+    const value = Number(window.localStorage.getItem(getNotificationDeviceWarningStorageKey(suffix)))
+    return Number.isFinite(value) ? value : 0
+  } catch {
+    return 0
+  }
+}
+
+const writeNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze', value: number) => {
+  try {
+    window.localStorage.setItem(getNotificationDeviceWarningStorageKey(suffix), String(value))
+  } catch {
+    // The warning remains usable for the current page when browser storage is unavailable.
+  }
+}
+
+// Detect the latest missing-device delivery failure without loading the administrator history.
+const checkNotificationDeviceWarning = async () => {
+  if (!user.value || checkingNotificationDeviceWarning || notificationDeviceWarning.value) return
+  if (readNotificationDeviceWarningNumber('snooze') > Date.now()) return
+
+  const checkedUserId = user.value.id
+  checkingNotificationDeviceWarning = true
+  try {
+    const response = await apiRequest<{ warning: { id: number; createdAt: string } | null }>('/api/push/device-warning')
+    if (user.value?.id !== checkedUserId) return
+    const handledId = readNotificationDeviceWarningNumber('handled')
+    notificationDeviceWarning.value = response.warning && response.warning.id > handledId
+      ? response.warning
+      : null
+  } catch {
+    // A warning check must never interrupt normal navigation.
+  } finally {
+    checkingNotificationDeviceWarning = false
+  }
+}
+
+const closeNotificationDeviceWarning = () => {
+  writeNotificationDeviceWarningNumber('snooze', Date.now() + NOTIFICATION_DEVICE_WARNING_SNOOZE_MS)
+  notificationDeviceWarning.value = null
+}
+
+const showNotificationDeviceRefreshNotice = async (type: 'success' | 'error', message: string) => {
+  notificationDeviceRefreshNotice.value = null
+  await nextTick()
+  notificationDeviceRefreshNotice.value = { type, message }
+}
+
+// Close immediately, then rebuild and persist the browser subscription without blocking the active view.
+const refreshNotificationDevice = (showGuide: boolean) => {
+  const warning = notificationDeviceWarning.value
+  closeNotificationDeviceWarning()
+
+  if (showGuide) navigateTo('/settings/notifications?modal=notification-guide')
+
+  void (async () => {
+    try {
+      await enablePushOnCurrentDevice(true)
+      if (warning) writeNotificationDeviceWarningNumber('handled', warning.id)
+      writeNotificationDeviceWarningNumber('snooze', 0)
+      await showNotificationDeviceRefreshNotice('success', 'Cet appareil est à nouveau synchronisé pour les notifications.')
+    } catch (caughtError) {
+      writeNotificationDeviceWarningNumber('snooze', Date.now() + NOTIFICATION_DEVICE_WARNING_SNOOZE_MS)
+      await showNotificationDeviceRefreshNotice(
+        'error',
+        getApiErrorMessage(caughtError, 'Impossible d’actualiser cet appareil pour les notifications')
+      )
+    }
+  })()
+}
+
 // Apply a remembered invitation after login/registration and open the personal 4escape verification route.
 const applyPendingInvitation = async () => {
   const routeCode = normalizeInvitationCode(getCurrentAppRoute().invitationCode || '')
@@ -232,6 +313,7 @@ const setAuthenticatedUser = (authenticatedUser: User) => {
   applyAuthenticatedRoute(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
+  void checkNotificationDeviceWarning()
   void applyPendingInvitation()
   startRealtimeUpdates()
   window.queueMicrotask(() => navigateTo(window.location.href, { replace: true }))
@@ -272,6 +354,7 @@ const refreshAuthenticatedUser = async () => {
   const response = await apiRequest<{ user: User }>('/api/auth/me')
   setApiAdminDebugMode(response.user.isAdmin || response.user.isImpersonating === true)
   user.value = response.user
+  notificationDeviceWarning.value = null
   applyAuthenticatedRoute(response.user)
   alertModalOpen.value = false
   alertLocations.value = []
@@ -287,6 +370,7 @@ const refreshAuthenticatedUser = async () => {
   }))
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
+  void checkNotificationDeviceWarning()
 }
 
 // Close the backend session, or return to the original administrator when impersonating another account.
@@ -303,6 +387,7 @@ const logout = async () => {
     stopRealtimeUpdates()
     setApiAdminDebugMode(false)
     user.value = null
+    notificationDeviceWarning.value = null
     brandTooltipOpen.value = false
     adminFeedbackCount.value = 0
     authScreen.value = 'login'
@@ -451,6 +536,8 @@ const handleRealtimeFeedback = (event: Event) => {
 
   if (detail?.type === 'feedback-updated') {
     void refreshAdminFeedbackCount()
+  } else if (detail?.type === 'notification-history-updated') {
+    void checkNotificationDeviceWarning()
   }
 }
 
@@ -463,6 +550,7 @@ const handleBrowserRouteChanged = (event?: Event) => {
   void checkForPwaUpdate()
 
   if (user.value) {
+    void checkNotificationDeviceWarning()
     const redirected = applyAuthenticatedRoute(user.value)
     if (invitationCode) void applyPendingInvitation()
     if (redirected) return
@@ -536,6 +624,12 @@ onUnmounted(() => {
       </button>
     </div>
   </div>
+  <AppAlert
+    v-if="notificationDeviceRefreshNotice"
+    :type="notificationDeviceRefreshNotice.type"
+    :message="notificationDeviceRefreshNotice.message"
+    :persistent="false"
+  />
 
   <div v-if="booting" class="boot-screen">
     <img class="brand-logo brand-logo-auth brand-logo-dark" src="/logo.svg" alt="4GMs">
@@ -763,6 +857,26 @@ onUnmounted(() => {
           <small>{{ option.description }}</small>
           <span>{{ sendingAlertType === option.type ? 'Envoi…' : 'Envoyer l’alerte' }}</span>
         </button>
+      </div>
+    </article>
+  </div>
+
+  <div
+    v-if="notificationDeviceWarning"
+    class="modal-overlay notification-device-warning-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="notification-device-warning-title"
+  >
+    <article class="modal-card notification-device-warning-modal">
+      <div class="modal-heading">
+        <h2 id="notification-device-warning-title">Avertissement notifications</h2>
+        <button class="icon-button" type="button" aria-label="Fermer" @click="closeNotificationDeviceWarning"><X :size="20" /></button>
+      </div>
+      <p>Il semblerait qu'aucun appareil n'ait correctement reçu les dernières notifications envoyées, cliquer ici pour actualiser l'appareil</p>
+      <div class="button-row notification-device-warning-actions">
+        <button class="button button-secondary" type="button" @click="refreshNotificationDevice(false)">Actualiser</button>
+        <button class="button button-primary" type="button" @click="refreshNotificationDevice(true)">Actualiser et voir conseils</button>
       </div>
     </article>
   </div>

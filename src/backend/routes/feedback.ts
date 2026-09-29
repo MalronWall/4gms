@@ -89,7 +89,7 @@ export const registerFeedbackRoutes = (
     const parsedUserId = typeof query.userId === 'string' ? Number.parseInt(query.userId, 10) : 0
     const parsedPage = typeof query.page === 'string' ? Number.parseInt(query.page, 10) : 1
     const parsedPageSize = typeof query.pageSize === 'string' ? Number.parseInt(query.pageSize, 10) : 10
-    const allowedStatuses = new Set<FeedbackStatus>(['pending', 'backlog', 'in_progress', 'resolved'])
+    const allowedStatuses = new Set<FeedbackStatus>(['pending', 'backlog', 'to_check', 'in_progress', 'resolved'])
     const status = typeof query.statuses === 'string'
       ? [...new Set(query.statuses.split(',').filter((value): value is FeedbackStatus => allowedStatuses.has(value as FeedbackStatus)))]
       : allowedStatuses.has(query.status as FeedbackStatus)
@@ -162,7 +162,7 @@ export const registerFeedbackRoutes = (
     const values: { status?: FeedbackStatus; title?: string | null; message?: string } = {}
 
     if (body.status !== undefined) {
-      if (!['pending', 'backlog', 'in_progress', 'resolved'].includes(String(body.status))) {
+      if (!['pending', 'backlog', 'to_check', 'in_progress', 'resolved'].includes(String(body.status))) {
         return reply.code(400).send({ message: 'Statut de retour invalide' })
       }
       values.status = body.status as FeedbackStatus

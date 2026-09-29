@@ -185,9 +185,11 @@ describe('session reminder scheduling', () => {
     ).map(candidate => candidate.item.cacheKey)).toEqual(['autumn'])
   })
 
-  it('validates at most three unique reminders per category and renders their HH:mm delay', () => {
+  it('validates at most three unique reminders per category and renders their readable delay', () => {
     expect(formatSessionReminderLead(120)).toBe('02:00')
     expect(formatSessionReminderLead(95)).toBe('01:35')
+    expect(formatSessionReminderLead(5)).toBe('05 min')
+    expect(formatSessionReminderLead(45)).toBe('45 min')
     expect(parseSessionReminderPreferences([
       { target: 'on_call', leadMinutes: 120 },
       { target: 'on_call', leadMinutes: 60 },

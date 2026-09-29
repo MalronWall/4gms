@@ -127,7 +127,7 @@ describe('planning reservation transitions', () => {
     expect(transitions).toHaveLength(1)
     expect(classifyReservationNotification(transitions[0]!, new Set(['gm-old']))).toBe('cancellation')
     expect(classifyReservationNotification(transitions[0]!, new Set(['gm-new']))).toBe('booked')
-    expect(classifyPlanningTransitionTemplate(transitions[0]!, new Set(['gm-old']))).toBe('reservation')
+    expect(classifyPlanningTransitionTemplate(transitions[0]!, new Set(['gm-old']))).toBe('assignment')
     expect(classifyPlanningTransitionTemplate(transitions[0]!, new Set(['gm-new']))).toBe('assignment')
   })
 
@@ -159,6 +159,13 @@ describe('planning reservation transitions', () => {
     )[0]
     expect(assignment).toBeDefined()
     expect(classifyPlanningTransitionTemplate(assignment!, new Set(['gm-a']))).toBe('assignment')
+
+    const desassignment = findReservationTransitions(
+      [item(true, 'paid', { gmExternalIds: ['gm-a'] })],
+      [item(true, 'paid', { gmExternalIds: [] })]
+    )[0]
+    expect(desassignment).toBeDefined()
+    expect(classifyPlanningTransitionTemplate(desassignment!, new Set(['gm-a']))).toBe('assignment')
   })
 
   it('matches moved bookings by stable id and reports truly missing booked sessions once', () => {

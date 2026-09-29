@@ -44,6 +44,7 @@ describe('service communication alerts', () => {
     expect(component).toContain('class="alert-close"')
     expect(component).toContain('@click="dismiss"')
     expect(component).toContain('}, 5_000)')
+    expect(component).toContain('if (!props.autoDismiss) return')
     expect(styles).toContain('.global-alert-layer {')
     expect(styles).toContain('z-index: 3200;')
     expect(styles).toContain('animation: global-alert-drop-in')

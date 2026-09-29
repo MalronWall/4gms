@@ -1131,7 +1131,7 @@ export const createDatabase = (dataDir: string) => {
   return database
 }
 
-export type FeedbackStatus = 'pending' | 'backlog' | 'in_progress' | 'resolved'
+export type FeedbackStatus = 'pending' | 'backlog' | 'to_check' | 'in_progress' | 'resolved'
 
 export interface FeedbackEntry {
   id: number
@@ -1207,7 +1207,7 @@ export const countFeedbackByStatus = (
     ${where}
     GROUP BY feedback.status
   `).all(...values) as Array<{ status: FeedbackStatus; count: number }>
-  const counts: Record<FeedbackStatus, number> = { pending: 0, backlog: 0, in_progress: 0, resolved: 0 }
+  const counts: Record<FeedbackStatus, number> = { pending: 0, backlog: 0, to_check: 0, in_progress: 0, resolved: 0 }
 
   for (const row of rows) counts[row.status] = row.count
   return counts
@@ -2703,6 +2703,8 @@ export const listLocationNotificationPreferences = (database: AppDatabase, locat
     return { userId, ...getUserNotificationPreference(database, userId, locationId) }
   })
 
+export const MISSING_PUSH_DEVICE_ERROR_MESSAGE = 'Aucun appareil Push actif pour ce compte'
+
 // Store one user-facing notification history entry without coupling delivery code to SQL details.
 export const createNotificationHistoryEntry = (
   database: AppDatabase,
@@ -2717,6 +2719,7 @@ export const createNotificationHistoryEntry = (
     batchId?: string | null
     url?: string | null
     isRetry?: boolean
+    createdAt?: string
   }
 ) => database.prepare(`
   INSERT INTO notification_history (
@@ -2733,8 +2736,23 @@ export const createNotificationHistoryEntry = (
   entry.batchId ?? null,
   entry.url ?? null,
   entry.isRetry ? 1 : 0,
-  new Date().toISOString()
+  entry.createdAt ?? new Date().toISOString()
 ).lastInsertRowid
+
+// Return the latest missing-device delivery error for the authenticated account.
+export const getLatestNotificationDeviceError = (database: AppDatabase, userId: number) => database.prepare(`
+  SELECT id, created_at AS createdAt
+  FROM notification_history
+  WHERE id = (
+    SELECT id
+    FROM notification_history
+    WHERE user_id = ? AND direction = 'received'
+    ORDER BY id DESC
+    LIMIT 1
+  )
+    AND status = 'error'
+    AND error_message = ?
+`).get(userId, MISSING_PUSH_DEVICE_ERROR_MESSAGE) as { id: number; createdAt: string } | undefined
 
 // Count errors created since this administrator last opened the history tab.
 export const countUnreadNotificationHistoryErrors = (database: AppDatabase, adminUserId: number) => {
@@ -3032,6 +3050,9 @@ export const listNotificationHistory = (
       ...entry.recipients.flatMap(recipient => [recipient.email, recipient.errorMessage || ''])
     ].some(value => value.toLocaleLowerCase('fr').includes(search)))
     .sort((left, right) => {
+      const displayedMinuteComparison = right.createdAt.slice(0, 16).localeCompare(left.createdAt.slice(0, 16))
+      if (displayedMinuteComparison !== 0) return displayedMinuteComparison
+      if (left.direction !== right.direction) return left.direction === 'received' ? -1 : 1
       const dateComparison = right.createdAt.localeCompare(left.createdAt)
       return dateComparison !== 0 ? dateComparison : right.id - left.id
     })

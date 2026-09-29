@@ -283,8 +283,7 @@ export const classifyPlanningTransitionTemplate = (
   }
 
   if (
-    !wasAssigned
-    && isAssigned
+    wasAssigned !== isAssigned
     && transition.previousItem.isBooked
     && transition.currentItem?.isBooked
   ) {
@@ -360,7 +359,10 @@ const notifyReservationTransitions = async (
       ] as const
 
       if (template === 'assignment') {
-        sent += await notificationService.sendPlanningAssignment(...parameters)
+        const assignmentType = transition.currentItem?.gmExternalIds.some(id => aliases.has(id))
+          ? 'Attribution'
+          : 'Désattribution'
+        sent += await notificationService.sendPlanningAssignment(...parameters, assignmentType)
       } else {
         sent += await notificationService.sendPlanningTransition(...parameters)
       }

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { requireAdmin, requireUser } from '../lib/auth.js'
 import {
   deletePushSubscription,
+  getLatestNotificationDeviceError,
   listAdminUsers,
   upsertPushSubscription,
   type AppDatabase
@@ -61,6 +62,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
   },
   planningAssignment: {
     etablissement: 'Escape démo',
+    type_attribution: 'Attribution',
     date: '24/08/2026',
     statut: 'Réservé',
     heure: '18:30',
@@ -231,6 +233,14 @@ export const registerPushRoutes = (
     }
 
     return { publicKey: notificationService.getPublicKey() }
+  })
+
+  app.get('/api/push/device-warning', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+    if (!user) return
+
+    const warning = getLatestNotificationDeviceError(database, user.id)
+    return { warning: warning ?? null }
   })
 
   app.post('/api/push/subscriptions', async (request, reply) => {

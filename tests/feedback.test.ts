@@ -34,6 +34,7 @@ describe('user feedback', () => {
       expect(listFeedback(database).find(entry => entry.id === firstId)?.status).toBe('pending')
       expect(listFeedback(database).find(entry => entry.id === adminNoteId)?.status).toBe('in_progress')
       expect(setFeedbackStatus(database, firstId, 'in_progress')).toMatchObject({ id: firstId, status: 'in_progress' })
+      expect(setFeedbackStatus(database, firstId, 'to_check')).toMatchObject({ id: firstId, status: 'to_check' })
       expect(setFeedbackStatus(database, firstId, 'resolved')).toMatchObject({ id: firstId, status: 'resolved' })
       expect(countOpenFeedback(database)).toBe(2)
       expect(deleteFeedback(database, secondId)).toBe(true)
@@ -94,12 +95,14 @@ describe('user feedback', () => {
       expect(countFeedbackByStatus(database, { userId: firstUserId })).toEqual({
         pending: 0,
         backlog: 2,
+        to_check: 0,
         in_progress: 0,
         resolved: 1
       })
       expect(countFeedbackByStatus(database, { search: 'beta@example.com' })).toEqual({
         pending: 0,
         backlog: 1,
+        to_check: 0,
         in_progress: 0,
         resolved: 0
       })

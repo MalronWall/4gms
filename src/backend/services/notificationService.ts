@@ -5,6 +5,7 @@ import {
   createNotificationHistoryEntry,
   deletePushSubscription,
   listPushSubscriptionsForUser,
+  MISSING_PUSH_DEVICE_ERROR_MESSAGE,
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
@@ -200,10 +201,16 @@ export class NotificationService {
 
     const acceptedDevices = devices.filter(device => device.status === 'accepted').length
     const failedDevices = subscriptions.length - acceptedDevices
+    const failedDeviceResults = devices.filter(device => device.status !== 'accepted')
     const lastErrorMessage = subscriptions.length === 0
-      ? 'Aucun appareil Push actif pour ce compte'
-      : devices.findLast(device => device.status !== 'accepted')?.message ?? null
+      ? MISSING_PUSH_DEVICE_ERROR_MESSAGE
+      : failedDeviceResults.length > 0
+        ? `Échec sur ${failedDeviceResults.length} appareil${failedDeviceResults.length > 1 ? 's' : ''} :\n${failedDeviceResults
+            .map(device => `• ${device.label} : ${device.message || 'le service Push a refusé la notification'}`)
+            .join('\n')}`
+        : null
     const status = acceptedDevices > 0 ? 'ok' : 'error'
+    const historyCreatedAt = new Date().toISOString()
 
     try {
       createNotificationHistoryEntry(this.database, {
@@ -216,7 +223,8 @@ export class NotificationService {
         errorMessage: status === 'error' ? lastErrorMessage : null,
         batchId: options.historyBatchId ?? null,
         url: payload.url ?? null,
-        isRetry: options.isRetry
+        isRetry: options.isRetry,
+        createdAt: historyCreatedAt
       })
 
       if (options.senderUserId) {
@@ -230,7 +238,8 @@ export class NotificationService {
           errorMessage: status === 'error' ? lastErrorMessage : null,
           batchId: options.historyBatchId ?? null,
           url: payload.url ?? null,
-          isRetry: options.isRetry
+          isRetry: options.isRetry,
+          createdAt: historyCreatedAt
         })
       }
       realtimeService.publish({ type: 'notification-history-updated' })
@@ -328,22 +337,27 @@ export class NotificationService {
     return this.sendToUser(userId, payload)
   }
 
-  // Send the dedicated notification when an existing booking is newly assigned to one GM.
+  // Send the dedicated notification when an existing booking is assigned to or removed from one GM.
   async sendPlanningAssignment(
     userId: number,
     locationId: number,
     locationLabel: string,
     item: PlanningItem,
     previousStatus: ReservationStatusKey,
-    currentStatus: ReservationStatusKey
+    currentStatus: ReservationStatusKey,
+    assignmentType: 'Attribution' | 'Désattribution' = 'Attribution'
   ) {
-    const payload = this.buildTemplatePayload('planningAssignment', this.getPlanningVariables(
-      locationId,
-      locationLabel,
-      item,
-      previousStatus,
-      currentStatus
-    ), {
+    const variables = {
+      ...this.getPlanningVariables(
+        locationId,
+        locationLabel,
+        item,
+        previousStatus,
+        currentStatus
+      ),
+      type_attribution: assignmentType
+    }
+    const payload = this.buildTemplatePayload('planningAssignment', variables, {
       tag: `planning-assignment-${item.cacheKey}-${Date.now()}`
     })
 
