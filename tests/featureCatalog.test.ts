@@ -95,9 +95,10 @@ describe('settings feature reference', () => {
       ])
     ]).join(' ')
 
-    expect(searchableCatalog).toContain('chaque créneau de la journée active configurée')
-    expect(searchableCatalog).toContain('temps restant lorsqu’il est en cours')
+    expect(searchableCatalog).toContain('chaque créneau chargé réservé ou non')
+    expect(searchableCatalog).toContain('chaque créneau en cours')
     expect(searchableCatalog).toContain('douze prochaines heures')
+    expect(searchableCatalog).toContain('traverse le changement de journée Planning')
     expect(searchableCatalog).toContain('trois délais pour la toute première astreinte de chaque journée opérationnelle')
     expect(searchableCatalog).toContain('chaque nouvelle série séparée par au moins une astreinte')
     expect(searchableCatalog).toContain('ligne rouge qui suit l’heure réelle')

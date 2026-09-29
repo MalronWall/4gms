@@ -228,8 +228,8 @@ En appel :
 Chronomètres Planning :
 - `Lancement dans :` et `Temps restant :` sont deux préférences activées par défaut une seule fois pour les comptes existants, puis librement désactivables ;
 - afficher les chronomètres sous la ligne de commentaire dans Cartes, Tableau et Timeline, même si le commentaire est vide, au format `xhYYmZZs` ;
-- limiter ces chronomètres aux créneaux de la journée Planning active définie par la préférence utilisateur (`00:00 → 00:00` ou `06:00 → 06:00`), même si le cache contient les jours suivants ;
-- afficher `Temps restant :` jusqu'à sa fin sur chaque créneau actuellement en cours, quel que soit son statut, et `Lancement dans :` sur chaque créneau futur de cette journée dont le début est à douze heures ou moins, borne de douze heures incluse, sans limite de nombre ou de statut ; les créneaux passés ou plus éloignés n'affichent aucun chronomètre ;
+- évaluer les chronomètres sur tous les créneaux chargés dans Planning, sans préfiltrage sur la journée active : la fenêtre glissante doit pouvoir traverser la limite utilisateur `00:00` ou `06:00` et atteindre la journée Planning suivante ;
+- afficher `Temps restant :` jusqu'à sa fin sur chaque créneau actuellement en cours, quel que soit son statut, et `Lancement dans :` sur chaque créneau futur réservé ou non dont le début est à douze heures ou moins, borne de douze heures incluse, sans limite de nombre ou de statut ; les créneaux passés ou plus éloignés n'affichent aucun chronomètre ;
 - calculer chaque seconde uniquement côté client depuis `startInstant`, `endInstant` et l'horloge Planning ancrée sur le serveur, sans nouvel appel backend ou 4escape.
 
 Action « A enregistrer » :

@@ -124,7 +124,7 @@ export const hasConfirmedPlanningReservationStatus = (item: PlanningItem) => (
   item.isBooked && !isAnonymousPlanningReservation(item)
 )
 
-// Show the appropriate timer on every current or future session supplied for the active planning day.
+// Show the appropriate timer on every loaded current session or future session within twelve hours.
 export const resolvePlanningCountdownDisplays = (
   items: PlanningItem[],
   currentInstant: PlanningInstant,

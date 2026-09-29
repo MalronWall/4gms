@@ -120,6 +120,23 @@ describe('Planning navigation, focus and visibility', () => {
     ])
   })
 
+  it('shows an unbooked on-call countdown across the 06:00 operational-day boundary', () => {
+    const now = '2026-09-29T01:40:00.000Z'
+    const onCall = item({
+      cacheKey: 'on-call-29-1430',
+      start: '2026-09-29 14:30:00',
+      end: '2026-09-29 15:30:00',
+      isBooked: false,
+      availableOnCall: true,
+      startInstant: '2026-09-29T12:30:00.000Z',
+      endInstant: '2026-09-29T13:30:00.000Z'
+    })
+
+    expect([...resolvePlanningCountdownDisplays([onCall], now, true, true)]).toEqual([
+      ['on-call-29-1430', { label: 'Lancement dans :', value: '10h50m00s' }]
+    ])
+  })
+
   it('shows remaining and launch timers together for every current and future session', () => {
     const now = '2026-08-25T08:30:00.000Z'
     const active = item({

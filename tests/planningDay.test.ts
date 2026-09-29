@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  filterPlanningItemsForDay,
   getCurrentPlanningDayKey,
   getPlanningDayKey,
   groupVisiblePlanningItems
@@ -15,27 +14,6 @@ describe('operational Game Master day', () => {
 
   it('keeps civil calendar days when the user selects midnight', () => {
     expect(getPlanningDayKey('2026-08-11 01:15:00', 0)).toBe('2026-08-11')
-  })
-
-  it('selects every session from the active configured day and no adjacent-day session', () => {
-    const items = [
-      { id: 'before', start: '2026-08-10 05:59:00' },
-      { id: 'start', start: '2026-08-10 06:00:00' },
-      { id: 'late', start: '2026-08-10 23:59:00' },
-      { id: 'early', start: '2026-08-11 05:59:00' },
-      { id: 'after', start: '2026-08-11 06:00:00' }
-    ]
-
-    expect(filterPlanningItemsForDay(items, 6, '2026-08-10').map(item => item.id)).toEqual([
-      'start',
-      'late',
-      'early'
-    ])
-    expect(filterPlanningItemsForDay(items, 0, '2026-08-10').map(item => item.id)).toEqual([
-      'before',
-      'start',
-      'late'
-    ])
   })
 
   it('starts at the active 06:00 GM day and keeps all of its sessions regardless of civil date', () => {

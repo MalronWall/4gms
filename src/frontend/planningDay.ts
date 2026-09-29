@@ -32,13 +32,6 @@ export const getCurrentPlanningDayKey = (now: Date, dayStartHour: 0 | 6) => {
   return `${year}-${month}-${day}`
 }
 
-// Keep countdowns and other live-only features scoped to the configured active planning day.
-export const filterPlanningItemsForDay = <T extends { start: string }>(
-  items: T[],
-  dayStartHour: 0 | 6,
-  dayKey: string
-) => items.filter(item => getPlanningDayKey(item.start, dayStartHour) === dayKey)
-
 export interface VisiblePlanningDayGroup<T> {
   date: string
   schedule: T[]

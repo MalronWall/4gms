@@ -11,7 +11,6 @@ import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import RoomTitle from '../components/RoomTitle.vue'
 import SessionRecordingModal from '../components/SessionRecordingModal.vue'
 import {
-  filterPlanningItemsForDay,
   getCurrentPlanningDayKey as resolveCurrentPlanningDayKey,
   getPlanningDayKey as resolvePlanningDayKey,
   groupVisiblePlanningItems
@@ -216,15 +215,9 @@ const displayedGroupedItems = computed(() => groupedItems.value
   }))
   .filter(group => group.visibleSchedule.length > 0))
 
-const currentPlanningDayItems = computed(() => filterPlanningItemsForDay(
-  items.value,
-  dayStartHour.value,
-  currentPlanningDayKey.value
-))
-
-// Recompute every current and future timer for the active planning day from the authoritative client-side clock.
+// Recompute timers across loaded operational days so the rolling twelve-hour window can cross a day boundary.
 const planningCountdowns = computed(() => resolvePlanningCountdownDisplays(
-  currentPlanningDayItems.value,
+  items.value,
   currentInstant.value,
   visibleFieldSet.value.has('launchCountdown'),
   visibleFieldSet.value.has('remainingCountdown')
