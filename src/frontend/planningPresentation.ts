@@ -109,6 +109,8 @@ export interface PlanningCountdownDisplay {
   value: string
 }
 
+const LAUNCH_COUNTDOWN_WINDOW_MS = 12 * 60 * 60 * 1_000
+
 // Match the shared Anonymous/En cours classification used by Planning and notifications.
 export const isAnonymousPlanningReservation = (item: PlanningItem) => item.isBooked && (
   item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
@@ -144,7 +146,12 @@ export const resolvePlanningCountdownDisplays = (
     }
 
     const itemStart = normalizePlanningInstant(item.startInstant)
-    if (!showLaunchCountdown || itemStart === null || itemStart <= normalizedCurrent) continue
+    if (
+      !showLaunchCountdown
+      || itemStart === null
+      || itemStart <= normalizedCurrent
+      || itemStart - normalizedCurrent > LAUNCH_COUNTDOWN_WINDOW_MS
+    ) continue
     const value = formatPlanningCountdown(item.startInstant, currentInstant)
     if (value) countdowns.set(item.cacheKey, { label: 'Lancement dans :', value })
   }

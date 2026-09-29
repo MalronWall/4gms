@@ -7210,6 +7210,18 @@ h3 {
   text-overflow: ellipsis;
 }
 
+.full-planning-closed-marker,
+.full-planning-list-closed-marker {
+  color: #dc2626;
+  font-size: 1.1em;
+  line-height: 1;
+}
+
+.full-planning-closed-marker {
+  min-height: 1.45em;
+  overflow: visible;
+}
+
 .full-planning-gm-badge {
   width: auto;
   min-width: 1.45em;
@@ -7652,7 +7664,9 @@ h3 {
   }
 
   .full-planning-legend-symbols {
-    flex-wrap: nowrap;
+    justify-content: center;
+    flex-wrap: wrap;
+    white-space: normal;
   }
 
   .full-planning-grid {

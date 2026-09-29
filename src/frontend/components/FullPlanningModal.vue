@@ -453,6 +453,7 @@ onBeforeUnmount(() => {
             <span class="full-planning-legend-symbols">
               <span><strong>📞</strong>En appel</span>
               <span><strong>💲</strong>Paiement incomplet</span>
+              <span><strong>❌</strong>Créneau fermé</span>
             </span>
           </div>
 
@@ -492,7 +493,8 @@ onBeforeUnmount(() => {
                         <template v-if="compactPortraitEnabled">
                           <span class="full-planning-slot-time full-planning-slot-hour">{{ formatCompactStartTime(laneItem.item.start).hours }}</span>
                           <span class="full-planning-slot-time full-planning-slot-minute">{{ formatCompactStartTime(laneItem.item.start).minutes }}</span>
-                          <span class="full-planning-slot-gm" :aria-label="getPlanningGmNames(laneItem.item, members).join(', ') || 'Sans GM'">
+                          <span v-if="laneItem.item.isClosing" class="full-planning-slot-gm full-planning-closed-marker" aria-label="Créneau fermé">❌</span>
+                          <span v-else class="full-planning-slot-gm" :aria-label="getPlanningGmNames(laneItem.item, members).join(', ') || 'Sans GM'">
                             <span
                               v-for="badge in getPlanningGmBadges(laneItem.item, members)"
                               :key="badge.externalId"
@@ -509,7 +511,8 @@ onBeforeUnmount(() => {
                         </template>
                         <template v-else>
                           <span class="full-planning-slot-time">{{ formatHorizontalStartTime(laneItem.item.start) }}</span>
-                          <span class="full-planning-slot-gm" :aria-label="getPlanningGmNames(laneItem.item, members).join(', ') || 'Sans GM'">
+                          <span v-if="laneItem.item.isClosing" class="full-planning-slot-gm full-planning-closed-marker" aria-label="Créneau fermé">❌</span>
+                          <span v-else class="full-planning-slot-gm" :aria-label="getPlanningGmNames(laneItem.item, members).join(', ') || 'Sans GM'">
                             <span
                               v-for="badge in getPlanningGmBadges(laneItem.item, members)"
                               :key="badge.externalId"
@@ -551,6 +554,7 @@ onBeforeUnmount(() => {
                     <button type="button" @click="emit('select', entry.item)">
                       <strong>{{ formatTime(entry.item.start) }}</strong>
                       <span>: {{ entry.counterpart }}</span>
+                      <span v-if="entry.item.isClosing" class="full-planning-list-closed-marker" aria-label="Créneau fermé"> ❌</span>
                       <span v-if="entry.item.availableOnCall === true" aria-label="En appel"> 📞</span>
                       <span v-if="isPlanningPaymentIncomplete(entry.item)" aria-label="Paiement incomplet"> 💲</span>
                     </button>

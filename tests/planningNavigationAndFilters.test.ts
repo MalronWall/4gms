@@ -102,18 +102,21 @@ describe('Planning navigation, focus and visibility', () => {
     expect(resolveNextOnCallPlanningItem([past, regular], now)).toBeNull()
   })
 
-  it('shows launch countdowns on every future session supplied for the active day', () => {
+  it('shows launch countdowns on every future session within the inclusive twelve-hour window', () => {
     const now = '2026-08-25T08:00:00.000Z'
     const past = item({ cacheKey: 'past', startInstant: '2026-08-25T06:00:00.000Z', endInstant: '2026-08-25T07:00:00.000Z' })
     const free = item({ cacheKey: 'free', isBooked: false, availableOnCall: false, startInstant: '2026-08-25T08:30:00.000Z' })
     const booked = item({ cacheKey: 'booked', availableOnCall: false, startInstant: '2026-08-25T12:15:00.000Z' })
     const onCall = item({ cacheKey: 'on-call', availableOnCall: true, startInstant: '2026-08-25T17:00:00.000Z' })
+    const boundary = item({ cacheKey: 'boundary', startInstant: '2026-08-25T20:00:00.000Z' })
+    const outside = item({ cacheKey: 'outside', startInstant: '2026-08-25T20:00:00.001Z' })
     const tombstone = item({ cacheKey: 'removed', isNotificationTombstone: true, startInstant: '2026-08-25T08:05:00.000Z' })
 
-    expect([...resolvePlanningCountdownDisplays([past, free, booked, onCall, tombstone], now, true, true)]).toEqual([
+    expect([...resolvePlanningCountdownDisplays([past, free, booked, onCall, boundary, outside, tombstone], now, true, true)]).toEqual([
       ['free', { label: 'Lancement dans :', value: '0h30m00s' }],
       ['booked', { label: 'Lancement dans :', value: '4h15m00s' }],
-      ['on-call', { label: 'Lancement dans :', value: '9h00m00s' }]
+      ['on-call', { label: 'Lancement dans :', value: '9h00m00s' }],
+      ['boundary', { label: 'Lancement dans :', value: '12h00m00s' }]
     ])
   })
 
