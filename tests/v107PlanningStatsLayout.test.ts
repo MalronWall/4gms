@@ -93,6 +93,8 @@ describe('current planning and Stats refinements', () => {
     expect(planning).toContain('class="planning-countdown-line timeline-countdown-line"')
     expect(planning.indexOf('class="planning-comment-field"')).toBeLessThan(planning.indexOf('class="planning-countdown-field"'))
     expect(styles).toContain('font-variant-numeric: tabular-nums;')
+    expect(styles).toMatch(/\.planning-countdown-field \{[^}]*white-space:\s*nowrap;/s)
+    expect(styles).toMatch(/\.planning-countdown-field dt,[\s\S]*?\.planning-countdown-field dd \{[^}]*font-size:\s*clamp\([^;]+\);[^}]*white-space:\s*nowrap;/s)
   })
 
   it('sorts Stats newest first and opens only the latest day by default', () => {

@@ -1338,11 +1338,11 @@ h3 {
     flex: 1;
   }
 
-  .schedule-card-top {
+  .unrecorded-schedule-card .schedule-card-top {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .schedule-card-top .schedule-status-group {
+  .unrecorded-schedule-card .schedule-card-top .schedule-status-group {
     grid-column: 1 / -1;
     width: fit-content;
   }
@@ -2078,6 +2078,11 @@ h3 {
   gap: 10px;
 }
 
+.planning-cards-grid {
+  row-gap: 18px;
+  padding-top: 3px;
+}
+
 .day-cards-grid .schedule-card {
   min-width: 0;
   height: 100%;
@@ -2127,22 +2132,12 @@ h3 {
 }
 
 .planning-room-title {
+  display: block;
   min-width: 0;
   max-width: 100%;
-  display: inline-flex;
-  vertical-align: bottom;
-  white-space: nowrap;
-}
-
-.planning-room-title-start {
-  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.planning-room-title-end {
-  flex: 0 0 auto;
+  vertical-align: bottom;
   white-space: nowrap;
 }
 
@@ -2251,6 +2246,10 @@ h3 {
   .day-cards-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px;
+  }
+
+  .planning-cards-grid {
+    row-gap: 18px;
   }
 }
 
@@ -4187,10 +4186,33 @@ h3 {
   white-space: nowrap;
 }
 
-.schedule-card-top .status-pill,
+.schedule-card:not(.unrecorded-schedule-card) {
+  position: relative;
+  overflow: visible;
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top {
+  grid-template-columns: auto minmax(0, 1fr);
+  border-radius: 14px 14px 0 0;
+}
+
+.schedule-card:not(.unrecorded-schedule-card) .schedule-card-top .schedule-status-group {
+  position: absolute;
+  z-index: 2;
+  top: -13px;
+  right: -1px;
+}
+
+.timeline-content {
+  position: relative;
+  padding-top: 14px;
+}
+
 .timeline-main .status-pill {
-  min-width: 0;
-  flex: 0 0 auto;
+  position: absolute;
+  z-index: 2;
+  top: -13px;
+  right: -1px;
 }
 
 .timeline-main > .booking-link {
@@ -5389,14 +5411,22 @@ h3 {
   grid-column: 1 / -1;
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: clamp(2px, 1.25vw, 6px);
+  min-width: 0;
+  overflow: hidden;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 .planning-countdown-field dt,
 .planning-countdown-field dd {
+  min-width: 0;
   margin: 0;
+  font-size: clamp(0.42rem, 2.3vw, 0.78rem);
+  line-height: 1.15;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .planning-countdown-field dd,

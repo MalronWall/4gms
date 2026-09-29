@@ -47,12 +47,13 @@ describe('v1.0 UX regressions', () => {
     expect(settings).not.toContain('/4gms-4escape-helper.user.js')
   })
 
-  it('truncates reservation links before they can push status chips off small planning layouts', () => {
+  it('floats planning status chips so room names retain the available width', () => {
     const styles = read('src/frontend/styles.css')
 
     expect(styles).toMatch(/\.schedule-room \.booking-link \{[\s\S]*?overflow: hidden;[\s\S]*?text-overflow: ellipsis;[\s\S]*?white-space: nowrap;/)
     expect(styles).toMatch(/\.timeline-main > \.booking-link \{[\s\S]*?flex: 1 1 auto;[\s\S]*?text-overflow: ellipsis;/)
-    expect(styles).toMatch(/\.schedule-card-top \.status-pill,[\s\S]*?flex: 0 0 auto;/)
+    expect(styles).toMatch(/\.schedule-card:not\(\.unrecorded-schedule-card\) \.schedule-card-top \.schedule-status-group \{[\s\S]*?position: absolute;[\s\S]*?top: -13px;[\s\S]*?right: -1px;/)
+    expect(styles).toMatch(/\.timeline-main \.status-pill \{[\s\S]*?position: absolute;[\s\S]*?top: -13px;[\s\S]*?right: -1px;/)
     expect(styles).toMatch(/@media \(max-width: 460px\)[\s\S]*?\.planning-table \.booking-link \{[\s\S]*?max-width: 38vw;[\s\S]*?text-overflow: ellipsis;/)
   })
 
@@ -286,15 +287,16 @@ describe('v1.0 UX regressions', () => {
     expect(app).not.toMatch(/notification-device-warning-overlay[^>]*@click\.self/)
   })
 
-  it('uses the selected primary color for room links and preserves the final three characters when truncated', () => {
+  it('uses the selected primary color for room links and truncates their end normally', () => {
     const planning = read('src/frontend/views/PlanningView.vue')
     const roomTitle = read('src/frontend/components/RoomTitle.vue')
     const styles = read('src/frontend/styles.css')
 
     expect(planning).toContain('<RoomTitle :name="item.roomName" />')
-    expect(roomTitle).toContain("characters.slice(-3).join('')")
+    expect(roomTitle).toContain('<span class="planning-room-title">{{ name }}</span>')
+    expect(roomTitle).not.toContain('roomNameParts')
     expect(styles).toMatch(/\.booking-link\s*\{[^}]*color:\s*var\(--primary\)/s)
-    expect(styles).toMatch(/\.planning-room-title-start\s*\{[^}]*text-overflow:\s*ellipsis/s)
+    expect(styles).toMatch(/\.planning-room-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s)
   })
 
 })

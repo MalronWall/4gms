@@ -2439,7 +2439,7 @@ onUnmounted(() => {
               <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
             </summary>
 
-            <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
+            <div class="day-cards-grid planning-day-content planning-cards-grid" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
               <article
                 v-for="item in group.visibleSchedule"
                 :key="item.cacheKey"
