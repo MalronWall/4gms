@@ -86,6 +86,8 @@ describe('current planning and Stats refinements', () => {
     expect(planning).toContain("visibleFieldSet.value.has('remainingCountdown')")
     expect(planning).toContain("visibleFieldSet.value.has('launchCountdown')")
     expect(planning).toContain('resolvePlanningCountdownDisplays(')
+    expect(planning).toContain('filterPlanningItemsForDay(')
+    expect(planning).toContain('currentPlanningDayItems.value')
     expect(planning).toContain('class="planning-countdown-field"')
     expect(planning).toContain('class="planning-countdown-line"')
     expect(planning).toContain('class="planning-countdown-line timeline-countdown-line"')

@@ -205,12 +205,12 @@ const creatingFeedback = ref(false)
 const updatingFeedbackId = ref<number | null>(null)
 const feedbackUserId = ref(0)
 const feedbackSearch = ref('')
-const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'to_check', 'in_progress'])
+const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'in_progress', 'to_check'])
 const feedbackStatusOptions: Array<{ value: FeedbackStatus; label: string; className: string }> = [
   { value: 'pending', label: 'Nouveau', className: 'log-filter-info' },
   { value: 'backlog', label: 'Backlog', className: 'feedback-filter-backlog' },
-  { value: 'to_check', label: 'À vérifier', className: 'feedback-filter-to-check' },
   { value: 'in_progress', label: 'En cours', className: 'log-filter-warning' },
+  { value: 'to_check', label: 'À vérifier', className: 'feedback-filter-to-check' },
   { value: 'resolved', label: 'Traité', className: 'log-filter-ok' }
 ]
 const feedbackSort = ref<'asc' | 'desc'>('desc')
@@ -3292,8 +3292,8 @@ onUnmounted(() => {
           </div>
           <div class="admin-feedback-modal-actions">
             <button class="button feedback-backlog-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'backlog')">Backlog</button>
-            <button class="button feedback-to-check-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'to_check')">À vérifier</button>
             <button class="button feedback-progress-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'in_progress')">En cours</button>
+            <button class="button feedback-to-check-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'to_check')">À vérifier</button>
             <button class="button button-danger" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'delete')">Supprimer</button>
             <button class="button feedback-done-button" type="button" :disabled="updatingFeedbackId === selectedFeedback.id" @click="updateFeedback(selectedFeedback, 'resolved')">Traité</button>
           </div>

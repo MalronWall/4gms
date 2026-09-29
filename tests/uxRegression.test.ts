@@ -273,6 +273,7 @@ describe('v1.0 UX regressions', () => {
   it('warns users about missing Push devices and refreshes the current device in the background', () => {
     const app = read('src/frontend/App.vue')
     const pushRoutes = read('src/backend/routes/push.ts')
+    const styles = read('src/frontend/styles.css')
 
     expect(pushRoutes).toContain("app.get('/api/push/device-warning'")
     expect(app).toContain('Avertissement notifications')
@@ -280,6 +281,8 @@ describe('v1.0 UX regressions', () => {
     expect(app).toContain('enablePushOnCurrentDevice(true)')
     expect(app).toContain('NOTIFICATION_DEVICE_WARNING_SNOOZE_MS = 60 * 60 * 1000')
     expect(app).toContain("navigateTo('/settings/notifications?modal=notification-guide')")
+    expect(app).toContain('@click="closeNotificationDeviceWarning">Me le rappeler plus tard</button>')
+    expect(styles).toMatch(/\.notification-device-warning-primary-actions\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/s)
     expect(app).not.toMatch(/notification-device-warning-overlay[^>]*@click\.self/)
   })
 

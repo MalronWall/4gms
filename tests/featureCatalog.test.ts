@@ -95,8 +95,8 @@ describe('settings feature reference', () => {
       ])
     ]).join(' ')
 
-    expect(searchableCatalog).toContain('deux prochaines astreintes')
-    expect(searchableCatalog).toContain('trois heures avant leur début')
+    expect(searchableCatalog).toContain('chaque créneau de la journée active configurée')
+    expect(searchableCatalog).toContain('temps restant lorsqu’il est en cours')
     expect(searchableCatalog).toContain('trois délais pour la toute première astreinte de chaque journée opérationnelle')
     expect(searchableCatalog).toContain('chaque nouvelle série séparée par au moins une astreinte')
     expect(searchableCatalog).toContain('ligne rouge qui suit l’heure réelle')
@@ -105,6 +105,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('nombre de retours au-dessus de chaque statut')
     expect(searchableCatalog).toContain('À vérifier')
     expect(searchableCatalog).toContain('resynchroniser en arrière-plan l’appareil')
+    expect(searchableCatalog).toContain('revoir cet avertissement plus tard')
     expect(searchableCatalog).toContain('désattribution explicite')
     expect(searchableCatalog).toContain('l’avance rappelée dans le message')
     expect(searchableCatalog).toContain('bordure pointillée de la couleur principale')

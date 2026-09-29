@@ -13,8 +13,7 @@ import {
   isPlanningSessionPast,
   resolveNextOnCallPlanningItem,
   resolvePlanningCountdownDisplays,
-  resolvePlanningFocusItem,
-  resolveUpcomingOnCallPlanningItems
+  resolvePlanningFocusItem
 } from '../src/frontend/planningPresentation.js'
 import type { AdminOtherSyncSchedule, PlanningItem } from '../src/frontend/types.js'
 
@@ -103,56 +102,44 @@ describe('Planning navigation, focus and visibility', () => {
     expect(resolveNextOnCallPlanningItem([past, regular], now)).toBeNull()
   })
 
-  it('selects only the next two on-call sessions within three hours, booked or not', () => {
+  it('shows launch countdowns on every future session supplied for the active day', () => {
     const now = '2026-08-25T08:00:00.000Z'
-    const nearest = item({ cacheKey: 'nearest', isBooked: false, availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
-    const second = item({ cacheKey: 'second', availableOnCall: true, startInstant: '2026-08-25T09:15:00.000Z' })
-    const third = item({ cacheKey: 'third', availableOnCall: true, startInstant: '2026-08-25T10:00:00.000Z' })
-    const boundary = item({ cacheKey: 'boundary', availableOnCall: true, startInstant: '2026-08-25T11:00:00.000Z' })
-    const tooLate = item({ cacheKey: 'too-late', availableOnCall: true, startInstant: '2026-08-25T11:00:00.001Z' })
-    const nowItem = item({ cacheKey: 'now', availableOnCall: true, startInstant: now })
-    const tombstone = item({ cacheKey: 'removed', availableOnCall: true, isNotificationTombstone: true, startInstant: '2026-08-25T08:05:00.000Z' })
+    const past = item({ cacheKey: 'past', startInstant: '2026-08-25T06:00:00.000Z', endInstant: '2026-08-25T07:00:00.000Z' })
+    const free = item({ cacheKey: 'free', isBooked: false, availableOnCall: false, startInstant: '2026-08-25T08:30:00.000Z' })
+    const booked = item({ cacheKey: 'booked', availableOnCall: false, startInstant: '2026-08-25T12:15:00.000Z' })
+    const onCall = item({ cacheKey: 'on-call', availableOnCall: true, startInstant: '2026-08-25T17:00:00.000Z' })
+    const tombstone = item({ cacheKey: 'removed', isNotificationTombstone: true, startInstant: '2026-08-25T08:05:00.000Z' })
 
-    expect(resolveUpcomingOnCallPlanningItems(
-      [boundary, tooLate, third, second, nowItem, tombstone, nearest],
-      now
-    )).toEqual([nearest, second])
-    expect(resolveUpcomingOnCallPlanningItems([tooLate, boundary], now)).toEqual([boundary])
-    expect(resolveUpcomingOnCallPlanningItems([nearest], 'invalid')).toEqual([])
-  })
-
-  it('shows launch countdowns on the next two on-call sessions within three hours', () => {
-    const now = '2026-08-25T08:00:00.000Z'
-    const first = item({ cacheKey: 'first', availableOnCall: true, startInstant: '2026-08-25T08:30:00.000Z' })
-    const second = item({ cacheKey: 'second', availableOnCall: true, startInstant: '2026-08-25T09:45:00.000Z' })
-    const third = item({ cacheKey: 'third', availableOnCall: true, startInstant: '2026-08-25T10:30:00.000Z' })
-    const outside = item({ cacheKey: 'outside', availableOnCall: true, startInstant: '2026-08-25T11:00:01.000Z' })
-
-    expect([...resolvePlanningCountdownDisplays([outside, third, second, first], now, true, true)]).toEqual([
-      ['first', { label: 'Lancement dans :', value: '0h30m00s' }],
-      ['second', { label: 'Lancement dans :', value: '1h45m00s' }]
+    expect([...resolvePlanningCountdownDisplays([past, free, booked, onCall, tombstone], now, true, true)]).toEqual([
+      ['free', { label: 'Lancement dans :', value: '0h30m00s' }],
+      ['booked', { label: 'Lancement dans :', value: '4h15m00s' }],
+      ['on-call', { label: 'Lancement dans :', value: '9h00m00s' }]
     ])
   })
 
-  it('replaces the next launch timer with remaining time during a confirmed active game', () => {
+  it('shows remaining and launch timers together for every current and future session', () => {
     const now = '2026-08-25T08:30:00.000Z'
     const active = item({
       cacheKey: 'active',
       startInstant: '2026-08-25T08:00:00.000Z',
       endInstant: '2026-08-25T09:30:00.000Z'
     })
-    const nextOnCall = item({
-      cacheKey: 'next-on-call',
-      availableOnCall: true,
-      startInstant: '2026-08-25T10:00:00.000Z',
-      endInstant: '2026-08-25T11:00:00.000Z'
+    const future = item({
+      cacheKey: 'future',
+      availableOnCall: false,
+      startInstant: '2026-08-25T14:00:00.000Z',
+      endInstant: '2026-08-25T15:00:00.000Z'
     })
 
-    expect([...resolvePlanningCountdownDisplays([nextOnCall, active], now, true, true)]).toEqual([
-      ['active', { label: 'Temps restant :', value: '1h00m00s' }]
+    expect([...resolvePlanningCountdownDisplays([active, future], now, true, true)]).toEqual([
+      ['active', { label: 'Temps restant :', value: '1h00m00s' }],
+      ['future', { label: 'Lancement dans :', value: '5h30m00s' }]
     ])
-    expect([...resolvePlanningCountdownDisplays([nextOnCall, active], now, true, false)]).toEqual([
-      ['next-on-call', { label: 'Lancement dans :', value: '1h30m00s' }]
+    expect([...resolvePlanningCountdownDisplays([active, future], now, true, false)]).toEqual([
+      ['future', { label: 'Lancement dans :', value: '5h30m00s' }]
+    ])
+    expect([...resolvePlanningCountdownDisplays([active, future], now, false, true)]).toEqual([
+      ['active', { label: 'Temps restant :', value: '1h00m00s' }]
     ])
   })
 
@@ -171,7 +158,7 @@ describe('Planning navigation, focus and visibility', () => {
     ])
   })
 
-  it('does not treat an active Anonymous booking as payment-incomplete or reserved', () => {
+  it('shows remaining time for every active session regardless of its booking classification', () => {
     const now = '2026-08-25T08:30:00.000Z'
     const anonymous = item({
       cacheKey: 'anonymous',
@@ -187,6 +174,7 @@ describe('Planning navigation, focus and visibility', () => {
     })
 
     expect([...resolvePlanningCountdownDisplays([anonymous, nextOnCall], now, true, true)]).toEqual([
+      ['anonymous', { label: 'Temps restant :', value: '1h00m00s' }],
       ['next-on-call', { label: 'Lancement dans :', value: '1h30m00s' }]
     ])
   })

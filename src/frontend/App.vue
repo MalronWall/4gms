@@ -874,9 +874,12 @@ onUnmounted(() => {
         <button class="icon-button" type="button" aria-label="Fermer" @click="closeNotificationDeviceWarning"><X :size="20" /></button>
       </div>
       <p>Il semblerait qu'aucun appareil n'ait correctement reçu les dernières notifications envoyées, cliquer ici pour actualiser l'appareil</p>
-      <div class="button-row notification-device-warning-actions">
-        <button class="button button-secondary" type="button" @click="refreshNotificationDevice(false)">Actualiser</button>
-        <button class="button button-primary" type="button" @click="refreshNotificationDevice(true)">Actualiser et voir conseils</button>
+      <div class="notification-device-warning-actions">
+        <div class="notification-device-warning-primary-actions">
+          <button class="button button-secondary" type="button" @click="refreshNotificationDevice(false)">Actualiser</button>
+          <button class="button button-primary" type="button" @click="refreshNotificationDevice(true)">Actualiser et voir conseils</button>
+        </div>
+        <button class="button button-secondary notification-device-warning-later" type="button" @click="closeNotificationDeviceWarning">Me le rappeler plus tard</button>
       </div>
     </article>
   </div>

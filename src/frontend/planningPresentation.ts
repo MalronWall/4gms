@@ -109,33 +109,6 @@ export interface PlanningCountdownDisplay {
   value: string
 }
 
-const LAUNCH_COUNTDOWN_WINDOW_MS = 3 * 60 * 60 * 1_000
-const LAUNCH_COUNTDOWN_LIMIT = 2
-
-// Select the next two future on-call sessions starting within the visible three-hour launch window.
-export const resolveUpcomingOnCallPlanningItems = (
-  items: PlanningItem[],
-  currentInstant: PlanningInstant,
-  windowMs = LAUNCH_COUNTDOWN_WINDOW_MS,
-  limit = LAUNCH_COUNTDOWN_LIMIT
-) => {
-  const normalizedCurrent = normalizePlanningInstant(currentInstant)
-
-  if (normalizedCurrent === null || !Number.isFinite(windowMs) || windowMs < 0 || !Number.isFinite(limit) || limit < 1) return []
-
-  return items
-    .filter(item => {
-      if (item.isNotificationTombstone || item.availableOnCall !== true) return false
-      const itemStart = normalizePlanningInstant(item.startInstant)
-      return itemStart !== null && itemStart > normalizedCurrent && itemStart - normalizedCurrent <= windowMs
-    })
-    .sort((left, right) => (
-      (normalizePlanningInstant(left.startInstant) ?? Number.POSITIVE_INFINITY)
-      - (normalizePlanningInstant(right.startInstant) ?? Number.POSITIVE_INFINITY)
-    ))
-    .slice(0, Math.floor(limit))
-}
-
 // Match the shared Anonymous/En cours classification used by Planning and notifications.
 export const isAnonymousPlanningReservation = (item: PlanningItem) => item.isBooked && (
   item.customerName?.trim().toUpperCase() === 'ANONYMOUS'
@@ -149,7 +122,7 @@ export const hasConfirmedPlanningReservationStatus = (item: PlanningItem) => (
   item.isBooked && !isAnonymousPlanningReservation(item)
 )
 
-// Give active confirmed games priority over the next two on-call games launching within three hours.
+// Show the appropriate timer on every current or future session supplied for the active planning day.
 export const resolvePlanningCountdownDisplays = (
   items: PlanningItem[],
   currentInstant: PlanningInstant,
@@ -157,26 +130,21 @@ export const resolvePlanningCountdownDisplays = (
   showRemainingCountdown: boolean
 ) => {
   const countdowns = new Map<string, PlanningCountdownDisplay>()
-  const activeConfirmedItems = showRemainingCountdown
-    ? items.filter(item => (
-      !item.isNotificationTombstone
-      && (item.isClosing === true || hasConfirmedPlanningReservationStatus(item))
-      && isPlanningSessionCurrent(item.startInstant, item.endInstant, currentInstant)
-    ))
-    : []
+  const normalizedCurrent = normalizePlanningInstant(currentInstant)
 
-  if (activeConfirmedItems.length > 0) {
-    for (const item of activeConfirmedItems) {
+  if (normalizedCurrent === null) return countdowns
+
+  for (const item of items) {
+    if (item.isNotificationTombstone) continue
+
+    if (showRemainingCountdown && isPlanningSessionCurrent(item.startInstant, item.endInstant, normalizedCurrent)) {
       const value = formatPlanningCountdown(item.endInstant, currentInstant)
       if (value) countdowns.set(item.cacheKey, { label: 'Temps restant :', value })
+      continue
     }
 
-    return countdowns
-  }
-
-  const upcomingItems = showLaunchCountdown ? resolveUpcomingOnCallPlanningItems(items, currentInstant) : []
-
-  for (const item of upcomingItems) {
+    const itemStart = normalizePlanningInstant(item.startInstant)
+    if (!showLaunchCountdown || itemStart === null || itemStart <= normalizedCurrent) continue
     const value = formatPlanningCountdown(item.startInstant, currentInstant)
     if (value) countdowns.set(item.cacheKey, { label: 'Lancement dans :', value })
   }

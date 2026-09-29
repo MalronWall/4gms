@@ -6695,13 +6695,23 @@ h3 {
 }
 
 .notification-device-warning-actions {
-  justify-content: flex-end;
+  display: grid;
+  gap: 10px;
 }
 
-@media (max-width: 520px) {
-  .notification-device-warning-actions > .button {
-    width: 100%;
-  }
+.notification-device-warning-primary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.notification-device-warning-actions .button {
+  width: 100%;
+  min-width: 0;
+}
+
+.notification-device-warning-later {
+  grid-column: 1 / -1;
 }
 
 /* Full planning modal and searchable compact identity. */

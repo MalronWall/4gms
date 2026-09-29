@@ -21,7 +21,7 @@ describe('administrator pagination and compact accordions', () => {
     expect(admin).toContain(':model-value="String(feedbackUserId)"')
     expect(admin).toContain("{ value: '0', label: 'Tous les utilisateurs' }")
     expect(admin).toContain('@update:model-value="feedbackUserId = Number(Array.isArray($event) ? $event[0] : $event) || 0"')
-    expect(admin).toContain("const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'to_check', 'in_progress'])")
+    expect(admin).toContain("const feedbackStatusFilters = ref<FeedbackStatus[]>(['pending', 'backlog', 'in_progress', 'to_check'])")
     expect(admin).toContain('class="log-filters admin-feedback-status-filters"')
     expect(admin).toContain('feedbackStatusCounts[option.value]')
     expect(admin).toContain('v-model="feedbackSearch"')
@@ -32,6 +32,9 @@ describe('administrator pagination and compact accordions', () => {
     expect(admin).toContain("'log-filter-active': feedbackStatusFilters.includes(option.value)")
     expect(admin).toContain('@click="toggleFeedbackStatusFilter(option.value)"')
     expect(admin).toContain("@click=\"updateFeedback(selectedFeedback, 'to_check')\">À vérifier</button>")
+    expect(admin.indexOf("updateFeedback(selectedFeedback, 'in_progress')\">En cours")).toBeLessThan(
+      admin.indexOf("updateFeedback(selectedFeedback, 'to_check')\">À vérifier")
+    )
     expect(admin).toContain(':model-value="feedbackSort"')
     expect(admin).toContain("{ value: 'desc', label: 'Plus récents d’abord' }")
     expect(admin).toContain("{ value: 'asc', label: 'Plus anciens d’abord' }")

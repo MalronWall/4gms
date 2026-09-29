@@ -37,7 +37,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
           { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec une ligne rouge qui suit l’heure réelle, des repères compacts 30 minutes en paysage ou 1 heure en portrait, des créneaux proportionnels et empilés en cas de chevauchement, de vrais créneaux libres gris sur fond transparent, une bordure pointillée de la couleur principale autour de ses propres parties, les initiales GM dans la couleur propre à leur profil avec contraste automatique, les indicateurs paiement/en appel, un mode mobile portrait compact et le scroll vertical tactile de la modale entière. Le détail organise les informations en quatre zones, déduplique les commentaires et place en bas la photo de groupe issue de la première pièce jointe ; la liste reste repliée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
           { title: 'Filtres du planning', description: 'Afficher seulement les parties réservées, masquer les créneaux passés et choisir le début de journée à 00:00 ou 06:00.' },
           { title: 'Champs personnalisables', description: 'Choisir les statuts, contacts, paiements, commentaires, icônes et autres informations affichées.' },
-          { title: 'Compte à rebours', description: 'Voir le temps restant d’une partie active et le lancement des deux prochaines astreintes, réservées ou non, à partir de trois heures avant leur début.' }
+          { title: 'Compte à rebours', description: 'Voir, sur chaque créneau de la journée active configurée de 06:00 à 06:00 ou de 00:00 à 00:00, le temps restant lorsqu’il est en cours et le temps avant son lancement lorsqu’il est à venir.' }
         ]
       },
       {
@@ -76,7 +76,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Alertes pendant son service', description: 'Recevoir les alertes autour de sa plage de planning et entre deux parties.' },
           { title: 'Jours de soutien', description: 'Recevoir des alertes certains jours même sans partie prévue.' },
-          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test et resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi.' }
+          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard.' }
         ]
       }
     ]
@@ -136,7 +136,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Un retour peut comporter un titre facultatif et un message.',
         items: [
           { title: 'Créer un retour', description: 'Envoyer un message avec un titre facultatif depuis sa vue dédiée.' },
-          { title: 'Triage administrateur', description: 'Voir le nombre de retours au-dessus de chaque statut, rechercher, ouvrir toute une ligne, modifier et filtrer les demandes Nouveau, Backlog, À vérifier, En cours et Traité, puis les trier par date ou utilisateur.' }
+          { title: 'Triage administrateur', description: 'Voir le nombre de retours au-dessus de chaque statut, rechercher, ouvrir toute une ligne, modifier et filtrer les demandes Nouveau, Backlog, En cours, À vérifier et Traité, puis les trier par date ou utilisateur.' }
         ]
       }
     ]
