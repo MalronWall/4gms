@@ -45,7 +45,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         title: 'Actions de Game Master',
         description: 'Les actions sensibles utilisent uniquement les identifiants 4escape personnels du compte.',
         items: [
-          { title: 'Disponibilités', description: 'Créer, modifier ou retirer sa disponibilité 4escape depuis le planning.' },
+          { title: 'Disponibilités', description: 'Créer, modifier ou retirer sa disponibilité 4escape depuis le planning, avec une tâche facultative réinitialisable et un statut obligatoire.' },
           { title: 'Alertes entre GMs', description: 'Prévenir les collègues éligibles d’un retard, de joueurs compliqués ou d’un besoin d’aide.' },
           { title: 'Détail d’une réservation', description: 'Ouvrir une partie ciblée avec ses informations actualisées et son contexte.' },
           { title: 'Ouvrir dans 4escape', description: 'Accéder directement à la salle et à la date concernées avec son compte personnel.' },

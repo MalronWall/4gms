@@ -316,8 +316,8 @@ Chargement :
 Formulaire :
 - Heure début : picker, pas 5 minutes ;
 - Heure fin : picker, pas 5 minutes ;
-- Tâche : sélecteur compact/recherchable partagé ;
-- Type de disponibilité : sélecteur compact/recherchable partagé ;
+- Tâche : sélecteur compact/recherchable partagé, facultatif, avec une petite croix intégrée pour réinitialiser la valeur ;
+- Type de disponibilité : sélecteur compact/recherchable partagé, obligatoire ;
 - Commentaires : textarea.
 - mémoriser localement par établissement + GM les derniers horaires, tâche et type de disponibilité choisis ; lors d'une future création sans créneau existant, reproposer ces valeurs si elles existent encore dans le catalogue ; ne pas réutiliser automatiquement le commentaire d'un autre jour.
 
@@ -326,6 +326,7 @@ Si aucun créneau n'existe :
 - bouton principal « Créer » ;
 - aucun bouton Supprimer ;
 - création via `/admin/slots/organization-add`.
+- envoyer le champ `task` même lorsqu'il est vide (`task=`), avec un `account_status` obligatoirement renseigné et validé dans le catalogue.
 
 Si un créneau existe :
 - préremplir les champs ;

@@ -8135,6 +8135,35 @@ h3 {
   z-index: 45;
 }
 
+.compact-search-selector.has-clear .compact-search-trigger {
+  padding-right: 40px;
+}
+
+.compact-search-clear {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 7px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  transform: translateY(-50%);
+}
+
+.compact-search-clear:hover,
+.compact-search-clear:focus-visible {
+  background: var(--surface-hover);
+  color: var(--text);
+  outline: 2px solid color-mix(in srgb, var(--primary) 38%, transparent);
+  outline-offset: 1px;
+}
+
 .compact-search-trigger > span {
   min-width: max-content;
   padding: 0 6px;

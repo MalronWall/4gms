@@ -455,7 +455,7 @@ L'action `Disponibilités` :
 - ouvre un sélecteur de date mobile-first, initialisé sur le lundi qui suit le prochain lundi
 - recharge immédiatement la journée à chaque changement de date
 - recherche le GM actuellement sélectionné dans 4GMs en priorité grâce à son identifiant 4escape, avec le nom normalisé comme repli
-- permet de modifier l'heure de début et de fin par pas de 5 minutes, la tâche, le type de disponibilité et les commentaires
+- permet de modifier l'heure de début et de fin par pas de 5 minutes, la tâche facultative, le type de disponibilité obligatoire et les commentaires ; une petite croix intégrée permet d'effacer la tâche
 - affiche la date sous la forme `lun. jj/mm/aaaa` et ouvre le picker natif lorsque l'utilisateur clique n'importe où dans le champ, comme pour les deux champs d'heure
 - mémorise localement, par établissement et par GM, les derniers horaires, la dernière tâche et le dernier type de disponibilité choisis afin de les reproposer lors d'une future création ; une disponibilité existante reste toujours prioritaire
 - affiche `Créer` lorsqu'aucun créneau n'existe et `Modifier` lorsqu'une disponibilité est déjà présente
@@ -463,7 +463,7 @@ L'action `Disponibilités` :
 - crée un créneau si aucun n'existe, met à jour le `slotId` existant sinon, et propose sa suppression uniquement lorsqu'un créneau existe déjà
 - signale explicitement un refus de suppression lié aux droits administrateur du compte 4escape utilisé
 
-Le backend reproduit les appels de l'interface 4escape vers `/admin/planning-organization/json`, `/admin/planning-organization/slot-update-json`, `/admin/planning-organization/slot-remove-json` et `/admin/slots/organization-add`. Les cookies fournis dans des captures réseau ne sont jamais stockés : 4GMs ouvre sa propre session avec les identifiants chiffrés de l'utilisateur.
+Le backend reproduit les appels de l'interface 4escape vers `/admin/planning-organization/json`, `/admin/planning-organization/slot-update-json`, `/admin/planning-organization/slot-remove-json` et `/admin/slots/organization-add`. Une tâche absente est envoyée sous la forme `task=` tandis que le type de disponibilité reste obligatoire et validé dans le catalogue. Les cookies fournis dans des captures réseau ne sont jamais stockés : 4GMs ouvre sa propre session avec les identifiants chiffrés de l'utilisateur.
 
 Les listes `Tâche` et `Type de disponibilité` sont extraites de `window.App.BookingData.tasks` et `window.App.BookingData.slotAccountStatus`, puis mises en cache par établissement. Le rafraîchissement automatique par défaut est hebdomadaire, le lundi à `06:00`.
 

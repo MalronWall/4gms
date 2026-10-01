@@ -5,6 +5,7 @@ import {
   parsePlanningOrganizationAvailability,
   parsePlanningOrganizationCatalogFromHtml
 } from '../src/backend/services/fourEscapeClient.js'
+import { normalizeAvailabilitySelections } from '../src/backend/services/availabilityService.js'
 
 const read = (path: string) => readFileSync(path, 'utf8')
 
@@ -290,6 +291,36 @@ describe('planning actions and availability', () => {
     expect(normalizeAvailabilityTimeValue('14:05')).toBe('14:05')
     expect(normalizeAvailabilityTimeValue('2400')).toBe('')
     expect(normalizeAvailabilityTimeValue('12:72')).toBe('')
+  })
+
+  it('allows an empty availability task while keeping the status mandatory', () => {
+    const catalog = {
+      tasks: [{ id: 'task-1', reference: 'gm', name: 'Game Master', color: null }],
+      statuses: [{ id: 'status-1', reference: 'available', name: 'Disponible', color: null }]
+    }
+    const planning = read('src/frontend/views/PlanningView.vue')
+    const selector = read('src/frontend/components/CompactSearchSelector.vue')
+    const client = read('src/backend/services/fourEscapeClient.ts')
+
+    expect(normalizeAvailabilitySelections('', 'Disponible', catalog)).toEqual({
+      taskId: '',
+      accountStatus: 'Disponible'
+    })
+    expect(normalizeAvailabilitySelections('task-1', 'available', catalog)).toEqual({
+      taskId: 'task-1',
+      accountStatus: 'available'
+    })
+    expect(() => normalizeAvailabilitySelections('missing-task', 'Disponible', catalog)).toThrow('Choisis une tâche valide')
+    expect(() => normalizeAvailabilitySelections('', '', catalog)).toThrow('Choisis un type de disponibilité valide')
+    expect(planning).toContain('Tâche (facultatif)')
+    expect(planning).toContain('Type de disponibilité (obligatoire)')
+    expect(planning).toContain('clear-label="Effacer la tâche"')
+    expect(planning).not.toContain('clear-label="Effacer le type de disponibilité"')
+    expect(planning).toContain('availabilitySaving || availabilityDeleting || !availabilityAccountStatus')
+    expect(selector).toContain('class="compact-search-clear"')
+    expect(selector).toContain("emit('update:modelValue', props.multiple ? [] : '')")
+    expect(client).toContain('task: input.taskId')
+    expect(client).toContain('account_status: input.accountStatus')
   })
 
   it('keeps availability actions on the connected user personal 4escape credentials', () => {

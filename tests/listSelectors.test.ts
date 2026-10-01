@@ -23,11 +23,13 @@ describe('shared searchable list selector', () => {
     }
   })
 
-  it('keeps one reusable searchable component with multi-selection and bulk actions', () => {
+  it('keeps one reusable searchable component with multi-selection, bulk actions and optional clearing', () => {
     const selector = read('src/frontend/components/CompactSearchSelector.vue')
 
     expect(selector).toContain('multiple?: boolean')
     expect(selector).toContain('bulkActions?: boolean')
+    expect(selector).toContain('clearable?: boolean')
+    expect(selector).toContain('compact-search-clear')
     expect(selector).toContain('Tout sélectionner')
     expect(selector).toContain('Tout désélectionner')
     expect(selector).toContain("normalize('NFD')")

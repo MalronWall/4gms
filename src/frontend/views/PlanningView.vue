@@ -2942,19 +2942,21 @@ onUnmounted(() => {
           </div>
 
           <label class="field">
-            <span>Tâche</span>
+            <span>Tâche (facultatif)</span>
             <CompactSearchSelector
               :model-value="availabilityTaskId"
               :options="(availabilityResponse?.catalog.tasks || []).map(task => ({ value: task.id, label: task.name }))"
               badge="Tâche"
-              placeholder="Sélectionner une tâche"
+              placeholder="Aucune tâche"
+              clearable
+              clear-label="Effacer la tâche"
               @update:model-value="availabilityTaskId = Array.isArray($event) ? $event[0] || '' : $event"
               @change="rememberAvailabilityChoices"
             />
           </label>
 
           <label class="field">
-            <span>Type de disponibilité</span>
+            <span>Type de disponibilité (obligatoire)</span>
             <CompactSearchSelector
               :model-value="availabilityAccountStatus"
               :options="(availabilityResponse?.catalog.statuses || []).map(status => ({ value: status.name, label: status.name }))"
@@ -2973,7 +2975,7 @@ onUnmounted(() => {
           <AppAlert v-if="error" type="error" :message="error" />
 
           <div class="availability-save-row">
-            <button class="button button-primary" type="submit" :disabled="availabilitySaving || availabilityDeleting">
+            <button class="button button-primary" type="submit" :disabled="availabilitySaving || availabilityDeleting || !availabilityAccountStatus">
               {{ availabilitySaving
                 ? (availabilityResponse?.slot ? 'Modification…' : 'Création…')
                 : (availabilityResponse?.slot ? 'Modifier' : 'Créer') }}

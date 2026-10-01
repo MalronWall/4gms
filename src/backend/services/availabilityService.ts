@@ -199,6 +199,26 @@ interface AvailabilityMutationInput {
   observations?: unknown
 }
 
+// Accept an empty task while keeping the availability status mandatory and catalog-backed.
+export const normalizeAvailabilitySelections = (
+  rawTaskId: unknown,
+  rawAccountStatus: unknown,
+  catalog: Pick<AvailabilityCatalog, 'tasks' | 'statuses'>
+) => {
+  const taskId = typeof rawTaskId === 'string' ? rawTaskId.trim() : ''
+  const accountStatus = typeof rawAccountStatus === 'string' ? rawAccountStatus.trim() : ''
+
+  if (taskId && !catalog.tasks.some(task => task.id === taskId)) {
+    throw new FourEscapeActionError('Choisis une tâche valide', 400)
+  }
+
+  if (!catalog.statuses.some(status => status.name === accountStatus || status.reference === accountStatus)) {
+    throw new FourEscapeActionError('Choisis un type de disponibilité valide', 400)
+  }
+
+  return { taskId, accountStatus }
+}
+
 // Validate editable availability values against the current shared 4escape catalog.
 const parseAvailabilityMutation = async (
   database: AppDatabase,
@@ -210,18 +230,9 @@ const parseAvailabilityMutation = async (
   const date = normalizeAvailabilityDate(input.date)
   const startsOn = normalizeAvailabilityTime(input.startsOn, 'Heure de début')
   const endsOn = normalizeAvailabilityTime(input.endsOn, 'Heure de fin')
-  const taskId = typeof input.taskId === 'string' ? input.taskId.trim() : ''
-  const accountStatus = typeof input.accountStatus === 'string' ? input.accountStatus.trim() : ''
   const observations = typeof input.observations === 'string' ? input.observations.trim().slice(0, 2000) : ''
   const catalog = await ensureAvailabilityCatalogForUser(database, encryptionKey, userId, locationId, date)
-
-  if (!catalog.tasks.some(task => task.id === taskId)) {
-    throw new FourEscapeActionError('Choisis une tâche valide', 400)
-  }
-
-  if (!catalog.statuses.some(status => status.name === accountStatus || status.reference === accountStatus)) {
-    throw new FourEscapeActionError('Choisis un type de disponibilité valide', 400)
-  }
+  const { taskId, accountStatus } = normalizeAvailabilitySelections(input.taskId, input.accountStatus, catalog)
 
   return { date, startsOn, endsOn, taskId, accountStatus, observations }
 }

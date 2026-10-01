@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { X } from 'lucide-vue-next'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 
 export interface CompactSearchOption {
@@ -15,6 +16,8 @@ const props = withDefaults(defineProps<{
   emptyText?: string
   disabled?: boolean
   bulkActions?: boolean
+  clearable?: boolean
+  clearLabel?: string
   changeLabel?: string
   searchPlaceholder?: string
 }>(), {
@@ -23,6 +26,8 @@ const props = withDefaults(defineProps<{
   emptyText: 'Aucun résultat.',
   disabled: false,
   bulkActions: false,
+  clearable: false,
+  clearLabel: 'Effacer la sélection',
   changeLabel: 'Changer',
   searchPlaceholder: ''
 })
@@ -59,6 +64,7 @@ const selectedSummary = computed(() => {
   return `${selectedLabels.value[0]} +${selectedLabels.value.length - 1}`
 })
 const allSelected = computed(() => props.options.length > 0 && props.options.every(option => selectedValues.value.has(option.value)))
+const showClearButton = computed(() => props.clearable && !props.disabled && !open.value && selectedValues.value.size > 0)
 
 // Focus the search immediately after opening so every list is keyboard- and touch-friendly.
 const openSelector = async () => {
@@ -106,6 +112,14 @@ const clearAll = () => {
   emit('change')
 }
 
+// Reset one optional selector from its compact field without opening the option list.
+const clearSelection = () => {
+  if (props.disabled || !props.clearable) return
+  emit('update:modelValue', props.multiple ? [] : '')
+  emit('change')
+  query.value = ''
+}
+
 const handleKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape') closeSelector()
   if (!props.multiple && event.key === 'Enter' && filteredOptions.value.length === 1) {
@@ -124,7 +138,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', handleDocumentPoin
 </script>
 
 <template>
-  <div ref="root" class="identity-compact-selector compact-search-selector" :class="{ open, disabled }">
+  <div ref="root" class="identity-compact-selector compact-search-selector" :class="{ open, disabled, 'has-clear': showClearButton }">
     <button
       v-if="!open"
       class="identity-compact compact-search-trigger"
@@ -134,10 +148,19 @@ onUnmounted(() => document.removeEventListener('pointerdown', handleDocumentPoin
     >
       <span>{{ badge }}</span>
       <strong>{{ selectedSummary }}</strong>
-      <small>{{ changeLabel }}</small>
+      <small v-if="!showClearButton">{{ changeLabel }}</small>
     </button>
 
-    <div v-else class="identity-compact-editor compact-search-editor">
+    <button
+      v-if="showClearButton"
+      class="compact-search-clear"
+      type="button"
+      :aria-label="clearLabel"
+      :title="clearLabel"
+      @click.stop="clearSelection"
+    ><X :size="14" aria-hidden="true" /></button>
+
+    <div v-if="open" class="identity-compact-editor compact-search-editor">
       <input
         ref="input"
         v-model="query"
