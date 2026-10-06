@@ -1589,12 +1589,16 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
   }
 }
 
-// Format a planning day for a clear mobile heading.
-const formatDay = (value: string) => new Intl.DateTimeFormat('fr-FR', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long'
-}).format(parseDateOnly(value))
+// Format a planning day compactly so its summary leaves room for the centered booking count.
+const formatDay = (value: string) => {
+  const formattedDay = new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short'
+  }).format(parseDateOnly(value))
+
+  return `${formattedDay.charAt(0).toLocaleUpperCase('fr-FR')}${formattedDay.slice(1)}`
+}
 
 // Extract HH:mm from both ISO and SQL-like 4escape date strings.
 const formatTime = (value: string | null) => value?.match(/\b(\d{2}:\d{2})/)?.[1] || '—'
@@ -1759,7 +1763,7 @@ const getBookingTitle = () => selectedLocation.value?.hasStoredCredentials
 const formatReservedCount = (schedule: PlanningItem[]) => {
   const persistedSchedule = schedule.filter(item => !item.isNotificationTombstone)
   const booked = persistedSchedule.filter(item => item.isBooked).length
-  return `${booked}/${persistedSchedule.length} créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}`
+  return `${booked}/${persistedSchedule.length} réservé${booked > 1 ? 's' : ''}`
 }
 
 // Summarize the first and last assigned start time without letting a transient notification row alter the day.
@@ -2439,11 +2443,9 @@ onUnmounted(() => {
             @toggle="handleDayToggle(group.date, $event)"
           >
             <summary class="planning-day-summary">
-              <span>{{ formatDay(group.date) }}</span>
-              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
-                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
-                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
-              </span>
+              <span class="planning-day-summary-date">{{ formatDay(group.date) }}</span>
+              <small v-if="visibleFieldSet.has('reservedCount')" class="planning-day-summary-count" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <small v-if="visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-time">{{ formatDayTimeRange(group.schedule) }}</small>
             </summary>
 
             <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
@@ -2517,11 +2519,9 @@ onUnmounted(() => {
             @toggle="handleDayToggle(group.date, $event)"
           >
             <summary class="planning-day-summary">
-              <span>{{ formatDay(group.date) }}</span>
-              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
-                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
-                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
-              </span>
+              <span class="planning-day-summary-date">{{ formatDay(group.date) }}</span>
+              <small v-if="visibleFieldSet.has('reservedCount')" class="planning-day-summary-count" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <small v-if="visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-time">{{ formatDayTimeRange(group.schedule) }}</small>
             </summary>
 
             <div class="planning-table-wrapper planning-day-content">
@@ -2598,11 +2598,9 @@ onUnmounted(() => {
             @toggle="handleDayToggle(group.date, $event)"
           >
             <summary class="planning-day-summary">
-              <span>{{ formatDay(group.date) }}</span>
-              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
-                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
-                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
-              </span>
+              <span class="planning-day-summary-date">{{ formatDay(group.date) }}</span>
+              <small v-if="visibleFieldSet.has('reservedCount')" class="planning-day-summary-count" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <small v-if="visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-time">{{ formatDayTimeRange(group.schedule) }}</small>
             </summary>
 
             <div class="timeline-track planning-day-content">

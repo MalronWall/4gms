@@ -170,7 +170,7 @@ describe('planning realtime and reservation UX', () => {
     const planningView = readFrontendFile('src/frontend/views/PlanningView.vue')
 
     expect(planningView).toContain('formatReservedCount')
-    expect(planningView).toContain("créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}")
+    expect(planningView).toContain("`${booked}/${persistedSchedule.length} réservé${booked > 1 ? 's' : ''}`")
     expect(planningView).toContain('Paramètres → Établissements → Accès personnel 4escape')
     expect(planningView).toContain('formatPlanningSyncCadence(planningSyncSchedule.value)')
   })
@@ -202,12 +202,20 @@ describe('settings layout refinements', () => {
 })
 
 describe('v0.9 Stats and settings UX', () => {
-  it('colors reserved day counters and keeps singular/plural based on booked count', () => {
+  it('keeps the compact reserved count centered independently from the day time range', () => {
     const planningView = readFrontendFile('src/frontend/views/PlanningView.vue')
     const styles = readFrontendFile('src/frontend/styles.css')
 
-    expect(planningView).toContain("booked > 1 ? 'x' : ''")
+    expect(planningView).toContain("return `${booked}/${persistedSchedule.length} réservé${booked > 1 ? 's' : ''}`")
+    expect(planningView).toContain("weekday: 'short'")
+    expect(planningView).toContain("month: 'short'")
+    expect(planningView).toContain("toLocaleUpperCase('fr-FR')")
+    expect(planningView.match(/class="planning-day-summary-count"/g)).toHaveLength(3)
+    expect(planningView.match(/class="planning-day-summary-time"/g)).toHaveLength(3)
     expect(planningView).toContain("'reserved-count-active': group.schedule.some(item => item.isBooked)")
+    expect(styles).toMatch(/\.planning-day-details > \.planning-day-summary\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/s)
+    expect(styles).toMatch(/\.planning-day-summary-count\s*\{[^}]*grid-column:\s*2[^}]*justify-self:\s*center/s)
+    expect(styles).toMatch(/\.planning-day-summary-date,[\s\S]*?\.planning-day-summary-time\s*\{[^}]*text-transform:\s*none/s)
     expect(styles).toContain('.planning-day-summary small.reserved-count-active')
   })
 

@@ -226,10 +226,11 @@ const formatRecordedState = (item: PlanningItem) => {
 }
 
 const getGridRoomLayout = (roomId: string) => roomLayouts.value.get(roomId) ?? { laneCount: 1, items: [] }
+const getGridBaseLaneHeight = () => compactPortraitEnabled.value ? 76 : FULL_PLANNING_LANE_HEIGHT_PX
 
 // Give every assigned GM enough vertical room when a short slot cannot grow horizontally.
 const getGridLaneHeight = (roomId: string) => {
-  const baseHeight = compactPortraitEnabled.value ? 76 : FULL_PLANNING_LANE_HEIGHT_PX
+  const baseHeight = getGridBaseLaneHeight()
   const maximumBadgeCount = getGridRoomLayout(roomId).items.reduce((maximum, entry) => (
     Math.max(maximum, getPlanningGmBadges(entry.item, members.value).length)
   ), 1)
@@ -251,7 +252,7 @@ const getGridItemStyle = (item: PlanningItem, lane: number) => {
     left: `${position.leftPercent}%`,
     width: `${position.widthPercent}%`,
     top: `${lane * laneHeight + 3}px`,
-    height: `${laneHeight - 6}px`
+    minHeight: `${getGridBaseLaneHeight() - 6}px`
   }
 }
 
