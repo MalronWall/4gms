@@ -7,6 +7,7 @@ import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { buildInvitationUrl } from '../invitation'
+import { renderNotificationTemplateText } from '../notificationTemplate'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
 import { readLastPlanningLocationId } from '../planningStorage'
@@ -248,7 +249,7 @@ const notificationTemplateMeta = [
     key: 'planningReservation' as const,
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
-    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}'],
+    variables: ['{etablissement}', '{date}', '{relative_date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -256,7 +257,7 @@ const notificationTemplateMeta = [
     key: 'planningClosure' as const,
     title: 'Créneau fermé/ouvert',
     description: 'Notification envoyée lorsqu’un créneau attribué est fermé ou rouvert dans 4escape.',
-    variables: ['{etablissement}', '{date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}'],
+    variables: ['{etablissement}', '{date}', '{relative_date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -264,7 +265,7 @@ const notificationTemplateMeta = [
     key: 'planningAssignment' as const,
     title: 'Attribution d’une réservation',
     description: 'Notification envoyée lorsqu’une réservation déjà existante est attribuée au GM ou ne lui appartient plus.',
-    variables: ['{etablissement}', '{type_attribution}', '{date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
+    variables: ['{etablissement}', '{type_attribution}', '{date}', '{relative_date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -272,7 +273,7 @@ const notificationTemplateMeta = [
     key: 'sessionReminder' as const,
     title: 'Rappel de session',
     description: 'Notification envoyée selon chaque délai configuré pour la première astreinte ou le début d’une série de parties réservées.',
-    variables: ['{etablissement}', '{type_rappel}', '{statut}', '{jour}', '{date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}'],
+    variables: ['{etablissement}', '{type_rappel}', '{statut}', '{jour}', '{date}', '{relative_date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -288,7 +289,7 @@ const notificationTemplateMeta = [
     key: 'feedback' as const,
     title: 'Nouveau retour utilisateur',
     description: 'Notification envoyée aux administrateurs lorsqu’un utilisateur envoie un nouveau retour.',
-    variables: ['{email}', '{date}', '{message}'],
+    variables: ['{email}', '{date}', '{relative_date}', '{message}'],
     pathVariables: ['{feedback_id}'],
     defaultClickPath: '/admin/feedback?modal=feedback&feedbackId={feedback_id}'
   }
@@ -1548,47 +1549,73 @@ const formatOtherSyncDefaultScope = (setting: AdminOtherSyncSetting) => {
 // Clone notification templates before editing so a cancelled API request never mutates a shared response object.
 const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
 
-// Render a compact browser-like preview from the editable placeholders.
+const notificationPreviewValues: Record<string, string> = {
+  etablissement: 'The Hostel',
+  date: '11/08/2026',
+  relative_date: 'demain',
+  jour: 'mar.',
+  statut: 'Réservé',
+  statut_precedent: 'Paiement incomplet',
+  heure: '18h30',
+  salle: 'La Chambre',
+  client: 'Jean DUPONT',
+  reference: 'TH-12345',
+  nb_joueurs: '5',
+  delai: '02h00',
+  type_attribution: 'Attribution',
+  type_rappel: 'Astreinte',
+  type: 'Joueurs compliqués',
+  gm: 'Alice GM',
+  message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
+  email: 'gm@example.com'
+}
+
+const getNotificationContentVariables = (kind: keyof NotificationTemplates) => notificationTemplateMeta
+  .find(meta => meta.key === kind)?.variables
+  .map(variable => variable.slice(1, -1)) ?? []
+
+// Render a compact browser-like preview from the editable placeholders and conditional blocks.
 const renderNotificationPreview = (
   kind: keyof NotificationTemplates,
   template: NotificationTemplate,
   field: 'source' | 'title' | 'body'
 ) => {
-  const sampleValues: Record<string, string> = {
-    etablissement: 'The Hostel',
-    date: '11/08/2026',
-    jour: 'mar.',
-    statut: kind === 'planningClosure' ? 'FERMÉ' : 'Réservé',
-    statut_precedent: kind === 'planningClosure' ? 'OUVERT' : 'Paiement incomplet',
-    heure: '18:30',
-    salle: 'La Chambre',
-    client: 'Jean DUPONT',
-    reference: 'TH-12345',
-    nb_joueurs: '5',
-    delai: '02:00',
-    type_attribution: 'Attribution',
-    type_rappel: 'Astreinte',
-    type: 'Joueurs compliqués',
-    gm: 'Alice GM',
-    message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
-    email: 'gm@example.com'
+  const values = kind === 'planningClosure'
+    ? { ...notificationPreviewValues, statut: 'FERMÉ', statut_precedent: 'OUVERT' }
+    : notificationPreviewValues
+  return renderNotificationTemplateText(template[field], values, getNotificationContentVariables(kind))
+}
+
+// Surface malformed conditions directly inside the preview before Save or Test can be used.
+const getNotificationPreviewError = (kind: keyof NotificationTemplates, template: NotificationTemplate) => {
+  const labels = { source: 'Provenance', title: 'Titre', body: 'Contenu' } as const
+
+  for (const field of ['source', 'title', 'body'] as const) {
+    try {
+      renderNotificationPreview(kind, template, field)
+    } catch (caughtError) {
+      const message = caughtError instanceof Error ? caughtError.message : 'Syntaxe invalide'
+      return `${labels[field]} : ${message}`
+    }
   }
 
-  return template[field]
-    .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => sampleValues[variable] ?? '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/·(?=\s*\n)/g, '\uE000')
-    .split('\n')
-    .map(line => line
-      .replace(/[\t ]+/g, ' ')
-      .replace(/(?:\s*·\s*){2,}/g, ' · ')
-      .replace(/^\s*[·:–-]+\s*/, '')
-      .replace(/\s*[·:–-]+\s*$/, '')
-      .replace(/\s+([,:;.])/g, '$1')
-      .trim())
-    .join('\n')
-    .replace(/\uE000/g, '·')
-    .replace(/^\n+|\n+$/g, '')
+  return ''
+}
+
+const hasNotificationTemplateErrors = () => Boolean(notificationTemplates.value && notificationTemplateMeta.some(meta => (
+  getNotificationPreviewError(meta.key, notificationTemplates.value?.[meta.key] as NotificationTemplate)
+)))
+
+// Insert a complete editable block in the body so a condition is practical on a phone keyboard.
+const insertNotificationCondition = (kind: keyof NotificationTemplates) => {
+  const template = notificationTemplates.value?.[kind]
+  if (!template) return
+  const variables = getNotificationContentVariables(kind)
+  const variable = ['statut', 'type_attribution', 'type_rappel', 'type', 'relative_date']
+    .find(candidate => variables.includes(candidate)) || variables[0] || 'statut'
+  const expected = notificationPreviewValues[variable] || 'valeur'
+  const block = `{{if ${variable} == ${JSON.stringify(expected)}}}Texte si oui{{else}}Texte sinon{{/if}}`
+  template.body = `${template.body.trimEnd()}${template.body.trim() ? '\n' : ''}${block}`
 }
 
 // Load synchronization and notification customization from the administrator settings payload.
@@ -1613,6 +1640,10 @@ const loadPersonalizationSettings = async () => {
 // Persist all editable notification templates in one atomic administrator request.
 const saveNotificationTemplates = async () => {
   if (!notificationTemplates.value) return
+  if (hasNotificationTemplateErrors()) {
+    error.value = getValidationErrorMessage('Corrige la syntaxe signalée dans l’aperçu avant d’enregistrer.')
+    return
+  }
 
   savingNotificationTemplates.value = true
   error.value = ''
@@ -2888,7 +2919,7 @@ onUnmounted(() => {
               <button
                 class="button button-secondary button-small admin-notification-test-button"
                 type="button"
-                :disabled="testingNotificationTemplateKey !== null || savingNotificationTemplates || !notificationTestRecipientId"
+                :disabled="testingNotificationTemplateKey !== null || savingNotificationTemplates || !notificationTestRecipientId || Boolean(getNotificationPreviewError(meta.key, notificationTemplates[meta.key]))"
                 @click="testNotificationTemplate(meta.key)"
               >
                 <RefreshCw :size="15" :class="{ spinning: testingNotificationTemplateKey === meta.key }" />
@@ -2906,21 +2937,30 @@ onUnmounted(() => {
               <code v-for="variable in meta.pathVariables" :key="variable">{{ variable }}</code>
             </div>
 
+            <details class="notification-condition-guide">
+              <summary>Conditions « si / sinon »</summary>
+              <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{else}}Texte sinon{{/if}}</code></p>
+              <p class="muted compact">Les opérateurs <code>==</code> et <code>!=</code> sont acceptés. Les conditions peuvent utiliser toutes les variables du contenu affichées ci-dessus.</p>
+              <button class="button button-secondary button-small" type="button" @click="insertNotificationCondition(meta.key)">
+                Ajouter une condition au contenu
+              </button>
+            </details>
+
             <div class="admin-notification-fields">
               <label class="field">
                 <span>Provenance optionnelle</span>
-                <input v-model="notificationTemplates[meta.key].source" type="text" maxlength="80" placeholder="Ex. {gm}">
+                <input v-model="notificationTemplates[meta.key].source" type="text" maxlength="300" placeholder="Ex. {gm}">
                 <small>Ajoutée au début du titre. Le nom de l’application affiché par le téléphone reste 4GMs.</small>
               </label>
 
               <label class="field">
                 <span>Titre</span>
-                <input v-model="notificationTemplates[meta.key].title" type="text" maxlength="140" required>
+                <input v-model="notificationTemplates[meta.key].title" type="text" maxlength="600" required>
               </label>
 
               <label class="field admin-notification-body-field">
                 <span>Contenu</span>
-                <textarea v-model="notificationTemplates[meta.key].body" rows="3" maxlength="300" required></textarea>
+                <textarea v-model="notificationTemplates[meta.key].body" rows="5" maxlength="2000" required></textarea>
               </label>
             </div>
 
@@ -2945,20 +2985,26 @@ onUnmounted(() => {
 
             <div class="admin-notification-preview" aria-label="Aperçu de la notification">
               <span class="eyebrow compact">Aperçu</span>
-              <strong>
-                <template v-if="renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source')">
-                  {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source') }} ·
-                </template>
-                {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'title') }}
-              </strong>
-              <p>{{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'body') }}</p>
+              <p v-if="getNotificationPreviewError(meta.key, notificationTemplates[meta.key])" class="notification-template-syntax-error" role="alert">
+                <strong>Erreur de syntaxe</strong>
+                <span>{{ getNotificationPreviewError(meta.key, notificationTemplates[meta.key]) }}</span>
+              </p>
+              <template v-else>
+                <strong>
+                  <template v-if="renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source')">
+                    {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'source') }} ·
+                  </template>
+                  {{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'title') }}
+                </strong>
+                <p>{{ renderNotificationPreview(meta.key, notificationTemplates[meta.key], 'body') }}</p>
+              </template>
             </div>
             </div>
           </details>
         </div>
 
         <div v-if="notificationTemplates" class="admin-notification-save-row">
-          <button class="button button-primary" type="button" :disabled="savingNotificationTemplates" @click="saveNotificationTemplates">
+          <button class="button button-primary" type="button" :disabled="savingNotificationTemplates || hasNotificationTemplateErrors()" @click="saveNotificationTemplates">
             {{ savingNotificationTemplates ? 'Enregistrement…' : 'Enregistrer les notifications' }}
           </button>
         </div>

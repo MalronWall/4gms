@@ -63,7 +63,6 @@ const savingProfile = ref(false)
 const verifyingAffiliation = ref(false)
 const credentialUsername = ref('')
 const credentialPassword = ref('')
-const savePersonalCredentials = ref(false)
 const error = ref('')
 const viewMode = ref<PlanningViewMode>('cards')
 const visibleFields = ref<PlanningField[]>([...DEFAULT_PLANNING_FIELDS])
@@ -249,6 +248,8 @@ const orderedVisibleFields = computed<PlanningField[]>(() => {
     && field !== 'onCall'
     && field !== 'launchCountdown'
     && field !== 'remainingCountdown'
+    && field !== 'reservedCount'
+    && field !== 'dayTimeRange'
   ))
   const trailingFields: PlanningField[] = []
 
@@ -575,7 +576,6 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   selectedGmId.value = location.selectedGmId || ''
   credentialUsername.value = ''
   credentialPassword.value = ''
-  savePersonalCredentials.value = location.hasStoredCredentials
   error.value = ''
   bookingAccessMessage.value = ''
   unrecordedGames.value = []
@@ -646,7 +646,7 @@ const verifyAffiliation = async () => {
       body: JSON.stringify({
         username: credentialUsername.value.trim(),
         password: credentialPassword.value,
-        saveCredentials: savePersonalCredentials.value
+        saveCredentials: true
       })
     })
 
@@ -1762,6 +1762,20 @@ const formatReservedCount = (schedule: PlanningItem[]) => {
   return `${booked}/${persistedSchedule.length} créneau${booked > 1 ? 'x' : ''} réservé${booked > 1 ? 's' : ''}`
 }
 
+// Summarize the first and last assigned start time without letting a transient notification row alter the day.
+const formatDayTimeRange = (schedule: PlanningItem[]) => {
+  const starts = schedule
+    .filter(item => !item.isNotificationTombstone)
+    .map(item => item.start)
+    .filter(Boolean)
+    .sort((left, right) => left.localeCompare(right))
+
+  if (starts.length === 0) return ''
+  const first = formatTime(starts[0] || '')
+  const last = formatTime(starts[starts.length - 1] || '')
+  return first === last ? first : `${first} → ${last}`
+}
+
 // Return a readable value for any configurable planning field.
 const getFieldValue = (item: PlanningItem, field: PlanningField) => {
   switch (field) {
@@ -1780,6 +1794,8 @@ const getFieldValue = (item: PlanningItem, field: PlanningField) => {
     case 'launchCountdown': return ''
     case 'remainingCountdown': return ''
     case 'payment': return formatPayment(item)
+    case 'reservedCount': return ''
+    case 'dayTimeRange': return ''
   }
 }
 
@@ -1800,6 +1816,8 @@ const getFieldLabel = (field: PlanningField) => ({
   launchCountdown: 'Lancement dans :',
   remainingCountdown: 'Temps restant :',
   payment: 'Paiement',
+  reservedCount: 'Nombre de sessions réservées',
+  dayTimeRange: 'Premier et dernier créneau',
   reference: 'Référence',
   source: 'Origine'
 }[field])
@@ -1947,7 +1965,6 @@ const handleUserContextChanged = async () => {
   selectedGmId.value = ''
   credentialUsername.value = ''
   credentialPassword.value = ''
-  savePersonalCredentials.value = false
   items.value = []
   range.value = null
   currentDayKeys.value = null
@@ -2254,19 +2271,6 @@ onUnmounted(() => {
             required
           />
 
-          <label class="save-credentials-choice">
-            <input v-model="savePersonalCredentials" type="checkbox">
-            <span>
-              <strong>Sauvegarder mes identifiants</strong>
-              <small>Décoché par défaut. Sans cette option, tes identifiants servent uniquement à cette vérification et ne sont pas conservés.</small>
-            </span>
-          </label>
-
-          <div class="credential-disclosure">
-            <p>La sauvegarde des identifiants sert uniquement aux actions plus poussées que <strong>toi seul</strong> décides de lancer depuis 4GMs, par exemple ouvrir le détail d’une réservation avec ton propre accès 4escape.</p>
-            <p>Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.</p>
-          </div>
-
           <button class="button button-primary" type="submit" :disabled="verifyingAffiliation">
             {{ verifyingAffiliation ? 'Vérification…' : 'Vérifier mon affiliation' }}
           </button>
@@ -2436,7 +2440,10 @@ onUnmounted(() => {
           >
             <summary class="planning-day-summary">
               <span>{{ formatDay(group.date) }}</span>
-              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
+                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
+              </span>
             </summary>
 
             <div class="day-cards-grid planning-day-content" :class="{ 'single-session': group.visibleSchedule.length === 1 }">
@@ -2511,7 +2518,10 @@ onUnmounted(() => {
           >
             <summary class="planning-day-summary">
               <span>{{ formatDay(group.date) }}</span>
-              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
+                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
+              </span>
             </summary>
 
             <div class="planning-table-wrapper planning-day-content">
@@ -2589,7 +2599,10 @@ onUnmounted(() => {
           >
             <summary class="planning-day-summary">
               <span>{{ formatDay(group.date) }}</span>
-              <small :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+              <span v-if="visibleFieldSet.has('reservedCount') || visibleFieldSet.has('dayTimeRange')" class="planning-day-summary-meta">
+                <small v-if="visibleFieldSet.has('reservedCount')" :class="{ 'reserved-count-active': group.schedule.some(item => item.isBooked) }">{{ formatReservedCount(group.schedule) }}</small>
+                <small v-if="visibleFieldSet.has('dayTimeRange')">{{ formatDayTimeRange(group.schedule) }}</small>
+              </span>
             </summary>
 
             <div class="timeline-track planning-day-content">
@@ -2820,10 +2833,13 @@ onUnmounted(() => {
       :schedule="fullPlanningSchedule"
       :selected-item="fullPlanningSelectedItem"
       :selected-gm-id="selectedLocation?.selectedGmId || null"
+      :detail-url="fullPlanningSelectedItem ? getBookingUrl(fullPlanningSelectedItem) : ''"
+      :detail-title="getBookingTitle()"
       @close="closeFullPlanning"
       @select="openFullPlanningDetail"
       @close-detail="closeFullPlanningDetail"
       @change-date="changeFullPlanningDate"
+      @open-external="handleBookingClick"
     />
 
     <SessionRecordingModal
@@ -3017,13 +3033,6 @@ onUnmounted(() => {
             autocomplete="current-password"
             required
           />
-          <label class="save-credentials-choice">
-            <input v-model="savePersonalCredentials" type="checkbox">
-            <span>
-              <strong>Sauvegarder mes identifiants</strong>
-              <small>Ils seront chiffrés et utilisés uniquement pour les actions 4escape que tu déclenches.</small>
-            </span>
-          </label>
           <AppAlert v-if="error" type="error" :message="error" />
           <button class="button button-primary" type="submit" :disabled="verifyingAffiliation">
             {{ verifyingAffiliation ? 'Vérification…' : 'Vérifier mon affiliation' }}

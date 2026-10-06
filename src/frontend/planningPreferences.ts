@@ -42,10 +42,20 @@ export const PLANNING_FIELD_OPTIONS: Array<{
   { value: 'end', label: 'Heure de fin' }
 ]
 
+export const PLANNING_SUMMARY_FIELD_OPTIONS: Array<{
+  value: PlanningField
+  label: string
+}> = [
+  { value: 'reservedCount', label: 'Nombre de sessions réservées' },
+  { value: 'dayTimeRange', label: 'Heures du premier et du dernier créneau' }
+]
+
 export const DEFAULT_PLANNING_FIELDS: PlanningField[] = [
   'date',
   'start',
   'room',
+  'reservedCount',
+  'dayTimeRange',
   'status',
   'customer',
   'payment',

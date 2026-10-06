@@ -63,7 +63,9 @@ const ALLOWED_FIELDS = new Set<PlanningField>([
   'onCall',
   'launchCountdown',
   'remainingCountdown',
-  'payment'
+  'payment',
+  'reservedCount',
+  'dayTimeRange'
 ])
 
 interface LocationIdParams {

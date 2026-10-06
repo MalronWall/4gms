@@ -17,6 +17,7 @@ describe('PWA branding assets', () => {
     expect(readAsset('public/logo-light.svg')).toContain('<title id="title">4GMs</title>')
     expect(existsSync('public/icons/icon-192.png')).toBe(true)
     expect(existsSync('public/icons/icon-512.png')).toBe(true)
+    expect(existsSync('public/icons/notification-badge.png')).toBe(true)
   })
 
   it('keeps manifest icons and the neutral dark theme configured', () => {
@@ -40,6 +41,7 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain('const message = event.data')
     expect(serviceWorker).toContain("message.type === 'SKIP_WAITING'")
     expect(serviceWorker).toContain('renotify: true')
+    expect(serviceWorker).toContain("badge: '/icons/notification-badge.png'")
     expect(serviceWorker).toContain('actionHandlers: Object.fromEntries(')
     expect(serviceWorker).toContain("actionHandler?.behavior === 'close'")
     expect(serviceWorker).toContain("explicitAction.startsWith('close:')")

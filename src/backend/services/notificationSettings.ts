@@ -30,13 +30,13 @@ export interface NotificationTemplates {
 const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
 const COMMON_VARIABLES = new Set(['etablissement'])
 const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
-  planningReservation: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
-  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'statut', 'statut_precedent', 'heure', 'salle']),
-  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'type_attribution']),
-  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
+  planningReservation: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
+  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'statut_precedent', 'heure', 'salle']),
+  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'type_attribution']),
+  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'relative_date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
   gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
   gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
-  feedback: new Set(['email', 'date', 'message'])
+  feedback: new Set(['email', 'date', 'relative_date', 'message'])
 }
 
 const CLICK_PATH_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
@@ -114,10 +114,77 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
 // Clone notification templates so callers cannot mutate shared defaults.
 const cloneTemplates = (templates: NotificationTemplates): NotificationTemplates => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
 
-// Return every placeholder referenced by one template field.
-const getTemplateVariables = (value: string) => [...value.matchAll(/\{([a-zA-Z0-9_]+)\}/g)]
-  .map(match => match[1])
-  .filter((variable): variable is string => Boolean(variable))
+interface NotificationConditionFrame {
+  parentActive: boolean
+  conditionMatches: boolean
+  active: boolean
+  hasElse: boolean
+}
+
+const NOTIFICATION_CONDITION_DIRECTIVE = /\{\{([\s\S]*?)\}\}/g
+
+// Parse and evaluate the intentionally small mobile-friendly if/else language used by notification fields.
+const renderNotificationConditions = (template: string, variables: Record<string, string>) => {
+  const frames: NotificationConditionFrame[] = []
+  const conditionalVariables = new Set<string>()
+  let output = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+  const isActive = () => frames.length === 0 || frames[frames.length - 1]?.active === true
+
+  NOTIFICATION_CONDITION_DIRECTIVE.lastIndex = 0
+  while ((match = NOTIFICATION_CONDITION_DIRECTIVE.exec(template)) !== null) {
+    if (isActive()) output += template.slice(cursor, match.index)
+    const directive = (match[1] || '').trim()
+
+    if (directive.startsWith('if ')) {
+      const condition = directive.match(/^if\s+([a-zA-Z][a-zA-Z0-9_]*)\s*(==|!=)\s*("(?:[^"\\]|\\.)*")$/)
+      if (!condition) {
+        throw new Error('Condition invalide : utilise {{if variable == "valeur"}}')
+      }
+
+      const variable = condition[1] || ''
+      const operator = condition[2]
+      let expected = ''
+      try {
+        expected = JSON.parse(condition[3] || '""') as string
+      } catch {
+        throw new Error('Valeur de condition invalide : entoure-la de guillemets doubles')
+      }
+      conditionalVariables.add(variable)
+      const parentActive = isActive()
+      const equals = (variables[variable] ?? '') === expected
+      const conditionMatches = operator === '==' ? equals : !equals
+      frames.push({ parentActive, conditionMatches, active: parentActive && conditionMatches, hasElse: false })
+    } else if (directive === 'else') {
+      const frame = frames[frames.length - 1]
+      if (!frame) throw new Error('{{else}} doit suivre une condition {{if ...}}')
+      if (frame.hasElse) throw new Error('Une condition ne peut contenir qu’un seul {{else}}')
+      frame.hasElse = true
+      frame.active = frame.parentActive && !frame.conditionMatches
+    } else if (directive === '/if') {
+      if (!frames.pop()) throw new Error('{{/if}} ne correspond à aucune condition ouverte')
+    } else {
+      throw new Error(`Instruction de condition inconnue : {{${directive}}}`)
+    }
+
+    cursor = match.index + match[0].length
+  }
+
+  if (frames.length > 0) throw new Error('Condition incomplète : ajoute {{/if}}')
+  output += template.slice(cursor)
+  return { text: output, conditionalVariables }
+}
+
+// Return every placeholder and conditional variable referenced by one template field.
+const getTemplateVariables = (value: string) => {
+  const conditional = renderNotificationConditions(value, {})
+  const plainTemplate = value.replace(NOTIFICATION_CONDITION_DIRECTIVE, '')
+  const placeholders = [...plainTemplate.matchAll(/\{([a-zA-Z0-9_]+)\}/g)]
+    .map(match => match[1])
+    .filter((variable): variable is string => Boolean(variable))
+  return [...new Set([...placeholders, ...conditional.conditionalVariables])]
+}
 
 // Convert the retired click-target selector to the closest internal path during a transparent migration.
 const resolveLegacyClickPath = (kind: NotificationTemplateKind, target: unknown) => {
@@ -158,6 +225,10 @@ const isSafeNotificationUrl = (parsed: URL) => {
 const parseNotificationClickPath = (value: unknown, fallback: string) => {
   const clickPath = typeof value === 'string' ? value.trim() : fallback
 
+  if (clickPath.includes('{{')) {
+    throw new Error('Les conditions sont disponibles dans le contenu, pas dans le chemin au clic')
+  }
+
   if (!clickPath || clickPath.length > 500 || !clickPath.startsWith('/') || clickPath.startsWith('//') || /[\r\n]/.test(clickPath)) {
     throw new Error('Le chemin au clic doit être un chemin interne valide commençant par /')
   }
@@ -186,7 +257,7 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
     resolveLegacyClickPath(kind, record.clickTarget)
   )
 
-  if (!title || title.length > 140 || !body || body.length > 300 || source.length > 80) {
+  if (!title || title.length > 600 || !body || body.length > 2000 || source.length > 300) {
     throw new Error('Contenu de notification invalide')
   }
 
@@ -297,6 +368,35 @@ export const setNotificationTemplates = (database: AppDatabase, value: unknown) 
   return templates
 }
 
+// Describe a local planning date relative to today while falling back to the regular formatted date.
+export const formatNotificationRelativeDate = (
+  targetTimestamp: string,
+  now: Date,
+  timezone: string,
+  fallback: string
+) => {
+  const targetMatch = targetTimestamp.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!targetMatch || !Number.isFinite(now.getTime())) return fallback
+
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(now).map(part => [part.type, part.value]))
+    const targetDay = Date.UTC(Number(targetMatch[1]), Number(targetMatch[2]) - 1, Number(targetMatch[3]))
+    const currentDay = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))
+    const dayDifference = Math.round((targetDay - currentDay) / 86_400_000)
+    if (dayDifference === 0) return 'aujourd’hui'
+    if (dayDifference === 1) return 'demain'
+  } catch {
+    return fallback
+  }
+
+  return fallback
+}
+
 // Remove separators left behind by optional empty placeholders on one rendered line.
 const cleanRenderedLine = (value: string) => value
   .replace(/[\t ]+/g, ' ')
@@ -318,7 +418,8 @@ const cleanRenderedText = (value: string) => value
 
 // Render one customizable field from a bounded placeholder dictionary.
 export const renderNotificationText = (template: string, variables: Record<string, string>) => cleanRenderedText(
-  template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => variables[variable] ?? '')
+  renderNotificationConditions(template, variables).text
+    .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => variables[variable] ?? '')
 )
 
 // Render placeholders as URL components while preserving the administrator-authored internal route.

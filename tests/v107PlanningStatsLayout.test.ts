@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PLANNING_FIELDS,
   PLANNING_FIELD_OPTIONS,
+  PLANNING_SUMMARY_FIELD_OPTIONS,
   PLANNING_TABLE_MIN_WIDTH,
   PLANNING_VIEW_OPTIONS,
   getResponsivePlanningView,
@@ -43,10 +44,16 @@ describe('current planning and Stats refinements', () => {
       'email',
       'end'
     ])
+    expect(PLANNING_SUMMARY_FIELD_OPTIONS.map(field => field.value)).toEqual([
+      'reservedCount',
+      'dayTimeRange'
+    ])
     expect(DEFAULT_PLANNING_FIELDS).toEqual([
       'date',
       'start',
       'room',
+      'reservedCount',
+      'dayTimeRange',
       'status',
       'customer',
       'payment',

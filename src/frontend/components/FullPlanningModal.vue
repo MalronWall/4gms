@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-vue-next'
 import {
   FULL_PLANNING_GRID_STEP_MINUTES,
   FULL_PLANNING_PORTRAIT_GRID_STEP_MINUTES,
@@ -33,6 +33,8 @@ const props = defineProps<{
   schedule: FullPlanningScheduleResponse | null
   selectedItem: PlanningItem | null
   selectedGmId: string | null
+  detailUrl: string
+  detailTitle: string
 }>()
 
 const emit = defineEmits<{
@@ -40,6 +42,7 @@ const emit = defineEmits<{
   select: [item: PlanningItem]
   closeDetail: []
   changeDate: [dayKey: string]
+  openExternal: [item: PlanningItem, event: MouseEvent]
 }>()
 
 const primaryView = ref<'table' | 'list'>('table')
@@ -50,6 +53,7 @@ const roomTooltipElement = ref<HTMLElement | null>(null)
 let roomTooltipTimer: ReturnType<typeof setTimeout> | null = null
 let roomTooltipOutsideListenerScheduled = false
 const FULL_PLANNING_LANE_HEIGHT_PX = 52
+const FULL_PLANNING_GM_BADGE_ROW_HEIGHT_PX = 18
 
 type ScrollLockSnapshot = {
   scrollX: number
@@ -223,18 +227,26 @@ const formatRecordedState = (item: PlanningItem) => {
 
 const getGridRoomLayout = (roomId: string) => roomLayouts.value.get(roomId) ?? { laneCount: 1, items: [] }
 
-const getGridLaneHeight = () => compactPortraitEnabled.value ? 76 : FULL_PLANNING_LANE_HEIGHT_PX
+// Give every assigned GM enough vertical room when a short slot cannot grow horizontally.
+const getGridLaneHeight = (roomId: string) => {
+  const baseHeight = compactPortraitEnabled.value ? 76 : FULL_PLANNING_LANE_HEIGHT_PX
+  const maximumBadgeCount = getGridRoomLayout(roomId).items.reduce((maximum, entry) => (
+    Math.max(maximum, getPlanningGmBadges(entry.item, members.value).length)
+  ), 1)
+  const extraRowHeight = compactPortraitEnabled.value ? 16 : FULL_PLANNING_GM_BADGE_ROW_HEIGHT_PX
+  return baseHeight + Math.max(0, maximumBadgeCount - 1) * extraRowHeight
+}
 
 const getGridTimelineStyle = (roomId: string) => ({
   '--full-planning-time-count': String(Math.max(1, grid.value.times.length)),
-  minHeight: `${getGridRoomLayout(roomId).laneCount * getGridLaneHeight()}px`
+  minHeight: `${getGridRoomLayout(roomId).laneCount * getGridLaneHeight(roomId)}px`
 })
 
 const getGridItemStyle = (item: PlanningItem, lane: number) => {
   const position = getFullPlanningGridPosition(item, grid.value)
   if (!position) return { display: 'none' }
 
-  const laneHeight = getGridLaneHeight()
+  const laneHeight = getGridLaneHeight(item.roomId || item.roomName)
   return {
     left: `${position.leftPercent}%`,
     width: `${position.widthPercent}%`,
@@ -582,10 +594,23 @@ onBeforeUnmount(() => {
 
     <div v-if="selectedItem" class="modal-overlay full-planning-detail-overlay" role="dialog" aria-modal="true" aria-labelledby="full-planning-detail-title" @click.self="emit('closeDetail')">
       <article class="modal-card full-planning-detail-modal">
-        <div class="modal-heading">
-          <div>
+        <div class="modal-heading full-planning-detail-heading">
+          <div class="full-planning-detail-heading-copy">
             <p class="eyebrow">{{ selectedItem.roomName }} · {{ formatTime(selectedItem.start) }}</p>
-            <h2 id="full-planning-detail-title">Détails du créneau</h2>
+            <div class="full-planning-detail-title-row">
+              <h2 id="full-planning-detail-title">Détails du créneau</h2>
+              <a
+                class="button button-outline button-small full-planning-detail-external-button"
+                :href="detailUrl"
+                :title="detailTitle"
+                target="_blank"
+                rel="noopener noreferrer"
+                @click="emit('openExternal', selectedItem, $event)"
+              >
+                Voir sur 4escape
+                <ExternalLink :size="15" aria-hidden="true" />
+              </a>
+            </div>
           </div>
           <button class="icon-button" type="button" aria-label="Fermer les détails" @click="emit('closeDetail')"><X :size="20" /></button>
         </div>

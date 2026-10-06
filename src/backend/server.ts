@@ -15,7 +15,7 @@ const config = loadConfig()
 const database = createDatabase(config.dataDir)
 const encryptionKey = loadOrCreateEncryptionKey(config.dataDir, config.encryptionKey)
 const logService = new LogService(config.dataDir, database, config.timezone)
-const notificationService = new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local')
+const notificationService = new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local', config.timezone)
 const app = await createApp(config, {
   database,
   encryptionKey,

@@ -9,6 +9,7 @@ import { getAlertOperationalDayKey } from './alertService.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import { NotificationService } from './notificationService.js'
+import { formatNotificationRelativeDate } from './notificationSettings.js'
 import { getReservationStatusKey, getReservationStatusLabel, isAnonymousReservation } from './reservationStatus.js'
 import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, readSessionReminderPreferences } from './sessionReminderPreferences.js'
 import { parseZonedLocalDateTime } from './zonedDateTime.js'
@@ -16,6 +17,7 @@ import { parseZonedLocalDateTime } from './zonedDateTime.js'
 const MAX_SESSION_REMINDER_ATTEMPTS = 3
 const SESSION_REMINDER_RETRY_MINUTES = 10
 const SESSION_REMINDER_RETENTION_DAYS = 90
+const SESSION_REMINDER_INITIAL_DUE_WINDOW_MINUTES = 2
 
 interface SessionReminderPreferenceRow {
   userId: number
@@ -31,6 +33,7 @@ interface SessionReminderDeliveryRow {
   attempts: number
   lastAttemptAt: string | null
   deliveredAt: string | null
+  lastError?: string | null
 }
 
 interface SessionReminderCandidate {
@@ -43,7 +46,9 @@ interface SessionReminderCandidate {
 export const parseSessionReminderInstant = parseZonedLocalDateTime
 
 const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminderTarget) => {
-  if (target === 'on_call') return item.availableOnCall === true
+  if (target === 'on_call') {
+    return item.isClosing !== true && (item.availableOnCall === true || item.isBooked)
+  }
 
   // Fallen-game reminders must target real customer reservations only. 4escape can expose
   // technical booking-shaped events (for example FERMETURE) with isBooked=true but no
@@ -54,17 +59,12 @@ const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminde
 }
 
 // Select the first daily astreinte, or the first reserved game of each block separated by an astreinte.
-export const getDueSessionReminderCandidates = (
+const getSessionReminderCandidates = (
   items: PlanningItem[],
-  now: Date,
   leadMinutes: number,
   timezone: string,
   target: SessionReminderTarget
 ): SessionReminderCandidate[] => {
-  const nowValue = now.getTime()
-
-  if (!Number.isFinite(nowValue)) return []
-
   const chronologicalItems = items
     .map(item => {
       const startsAt = parseSessionReminderInstant(item.start, timezone)?.getTime() ?? Number.NaN
@@ -106,7 +106,25 @@ export const getDueSessionReminderCandidates = (
     }
   }
 
-  return eligibleCandidates.filter(candidate => nowValue >= candidate.reminderAt && nowValue < candidate.startsAt)
+  return eligibleCandidates
+}
+
+// New reminders are due only around their exact boundary; late-created reservations must not trigger catch-up spam.
+export const getDueSessionReminderCandidates = (
+  items: PlanningItem[],
+  now: Date,
+  leadMinutes: number,
+  timezone: string,
+  target: SessionReminderTarget
+): SessionReminderCandidate[] => {
+  const nowValue = now.getTime()
+  if (!Number.isFinite(nowValue)) return []
+  const dueWindow = SESSION_REMINDER_INITIAL_DUE_WINDOW_MINUTES * 60 * 1000
+
+  return getSessionReminderCandidates(items, leadMinutes, timezone, target)
+    .filter(candidate => nowValue >= candidate.reminderAt
+      && nowValue < candidate.startsAt
+      && nowValue < candidate.reminderAt + dueWindow)
 }
 
 // Render the administrator placeholder that explains the configured lead duration.
@@ -115,15 +133,21 @@ export const formatSessionReminderLead = (leadMinutes: number) => {
 
   const hours = Math.floor(leadMinutes / 60)
   const minutes = leadMinutes % 60
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+  return `${String(hours).padStart(2, '0')}h${String(minutes).padStart(2, '0')}`
 }
 
 // Format a cached local game timestamp without shifting its civil date through UTC.
-const formatSessionReminderGameDate = (value: string) => {
+const formatSessionReminderGameDate = (value: string, now: Date, timezone: string) => {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
 
   if (!match) {
-    return { weekday: '', date: value.slice(0, 10), time: value }
+    const date = value.slice(0, 10)
+    return {
+      weekday: '',
+      date,
+      relativeDate: formatNotificationRelativeDate(value, now, timezone, date),
+      time: value
+    }
   }
 
   const calendar = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12))
@@ -131,10 +155,12 @@ const formatSessionReminderGameDate = (value: string) => {
     .format(calendar)
     .replace(/^./, letter => letter.toLocaleLowerCase('fr'))
 
+  const date = `${match[3]}/${match[2]}`
   return {
     weekday,
-    date: `${match[3]}/${match[2]}`,
-    time: `${match[4]}:${match[5]}`
+    date,
+    relativeDate: formatNotificationRelativeDate(value, now, timezone, date),
+    time: `${match[4]}h${match[5]}`
   }
 }
 
@@ -291,6 +317,31 @@ const completeSessionReminderAttempt = (
   attemptedAt
 ).changes === 1
 
+// Read one exact delivery state so only a genuine failed Push can be retried after the initial due window.
+const getExactSessionReminderDelivery = (
+  database: AppDatabase,
+  userId: number,
+  locationId: number,
+  target: SessionReminderTarget,
+  leadMinutes: number,
+  operationalDayKey: string,
+  cacheKey: string
+) => database.prepare(`
+  SELECT
+    session_cache_key AS sessionCacheKey,
+    attempts,
+    last_attempt_at AS lastAttemptAt,
+    delivered_at AS deliveredAt,
+    last_error AS lastError
+  FROM session_reminder_deliveries_v3
+  WHERE user_id = ?
+    AND location_id = ?
+    AND target = ?
+    AND lead_minutes = ?
+    AND operational_day_key = ?
+    AND session_cache_key = ?
+`).get(userId, locationId, target, leadMinutes, operationalDayKey, cacheKey) as SessionReminderDeliveryRow | undefined
+
 // Keep durable deduplication state long enough for late planning changes without growing forever.
 export const purgeSessionReminderDeliveries = (
   database: AppDatabase,
@@ -344,13 +395,40 @@ export const sendDueSessionReminders = async (
     const aliases = new Set(resolveGmExternalIds(members, preference.gmExternalId))
     const assignedItems = listPlanningCache(database, preference.locationId)
       .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
-    const candidates = getDueSessionReminderCandidates(
+    const initialCandidates = getDueSessionReminderCandidates(
       assignedItems,
       now,
       preference.leadMinutes,
       timezone,
       preference.target
     )
+    const initialCandidateKeys = new Set(initialCandidates.map(candidate => `${candidate.operationalDayKey}:${candidate.item.cacheKey}`))
+    const retryCandidates = getSessionReminderCandidates(
+      assignedItems,
+      preference.leadMinutes,
+      timezone,
+      preference.target
+    ).filter(candidate => {
+      if (now.getTime() < candidate.reminderAt || now.getTime() >= candidate.startsAt) return false
+      const delivery = getExactSessionReminderDelivery(
+        database,
+        preference.userId,
+        preference.locationId,
+        preference.target,
+        preference.leadMinutes,
+        candidate.operationalDayKey,
+        candidate.item.cacheKey
+      )
+      if (!delivery || delivery.deliveredAt || delivery.attempts >= MAX_SESSION_REMINDER_ATTEMPTS) return false
+      const abandonedAttempt = !delivery.lastAttemptAt || delivery.lastAttemptAt <= retryCutoff
+      return Boolean(delivery.lastError) || abandonedAttempt
+    })
+    const candidates = [...initialCandidates]
+
+    for (const candidate of retryCandidates) {
+      const key = `${candidate.operationalDayKey}:${candidate.item.cacheKey}`
+      if (!initialCandidateKeys.has(key)) candidates.push(candidate)
+    }
 
     for (const candidate of candidates) {
       const claimed = claimSessionReminderAttempt(database, {
@@ -367,11 +445,12 @@ export const sendDueSessionReminders = async (
       if (!claimed) continue
       attempted += 1
 
-      const formatted = formatSessionReminderGameDate(candidate.item.start)
+      const formatted = formatSessionReminderGameDate(candidate.item.start, now, timezone)
       const payload = notificationService.buildTemplatePayload('sessionReminder', {
         etablissement: preference.locationLabel,
         jour: formatted.weekday,
         date: formatted.date,
+        relative_date: formatted.relativeDate,
         heure: formatted.time,
         salle: candidate.item.roomName,
         client: candidate.item.customerName || '',

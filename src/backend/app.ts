@@ -84,7 +84,7 @@ export const createApp = async (
   const encryptionKey = dependencies.encryptionKey ?? loadOrCreateEncryptionKey(config.dataDir, config.encryptionKey)
   const logService = dependencies.logService ?? new LogService(config.dataDir, database, config.timezone)
   const notificationService = dependencies.notificationService
-    ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local')
+    ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local', config.timezone)
 
   // Log every mutating API action and every failed API response without recording request bodies or credentials.
   app.addHook('onResponse', async (request, reply) => {

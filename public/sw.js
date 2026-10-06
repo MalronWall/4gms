@@ -1,5 +1,5 @@
 const CACHE_NAME = '4gms-shell-v__4GMS_VERSION__-__4GMS_BUILD_ID__'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg']
+const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg', '/icons/notification-badge.png']
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.
 self.addEventListener('install', event => {
@@ -82,7 +82,7 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(payload.title, {
     body: payload.body,
     icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    badge: '/icons/notification-badge.png',
     tag: payload.tag,
     renotify: true,
     requireInteraction: payload.requireInteraction === true,

@@ -32,7 +32,7 @@ describe('user planning preferences', () => {
 
       expect(getUserPlanningPreferences(database, userId)).toEqual({
         view: 'cards',
-        fields: ['date', 'start', 'room', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown'],
+        fields: ['date', 'start', 'room', 'reservedCount', 'dayTimeRange', 'status', 'customer', 'payment', 'players', 'phone', 'icons', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown'],
         dayStartHour: 6,
         reservedOnly: false,
         hidePast: false,
@@ -179,10 +179,10 @@ describe('user planning preferences', () => {
 
     try {
       expect(database.prepare('SELECT planning_fields_json AS fields FROM user_preferences WHERE user_id = 77').get()).toEqual({
-        fields: '["date","start","room","comments","onCall","launchCountdown","remainingCountdown"]'
+        fields: '["date","start","room","comments","onCall","launchCountdown","remainingCountdown","reservedCount","dayTimeRange"]'
       })
       expect(getUserPlanningPreferences(database, 77).fields).toEqual([
-        'date', 'start', 'room', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown'
+        'date', 'start', 'room', 'comments', 'onCall', 'launchCountdown', 'remainingCountdown', 'reservedCount', 'dayTimeRange'
       ])
       setUserPlanningPreferences(database, 77, {
         view: 'cards',

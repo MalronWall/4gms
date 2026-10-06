@@ -8,12 +8,14 @@ import { NotificationService } from '../src/backend/services/notificationService
 import {
   DEFAULT_NOTIFICATION_CLICK_PATHS,
   DEFAULT_NOTIFICATION_TEMPLATES,
+  formatNotificationRelativeDate,
   getNotificationTemplates,
   parseNotificationTemplates,
   renderNotificationPath,
   renderNotificationText,
   setNotificationTemplates
 } from '../src/backend/services/notificationSettings.js'
+import { renderNotificationTemplateText } from '../src/frontend/notificationTemplate.js'
 
 describe('administrator notification customization', () => {
   it('persists editable content and internal click paths with URL parameters', () => {
@@ -46,11 +48,11 @@ describe('administrator notification customization', () => {
       expect(saved.planningReservation).not.toHaveProperty('clickTarget')
       expect(getNotificationTemplates(database)).toEqual(saved)
       expect(renderNotificationText('{heure} · {salle} · {client} · {nb_joueurs} joueurs', {
-        heure: '18:30',
+        heure: '18h30',
         salle: 'Salle A',
         client: '',
         nb_joueurs: '5'
-      })).toBe('18:30 · Salle A · 5 joueurs')
+      })).toBe('18h30 · Salle A · 5 joueurs')
       expect(renderNotificationPath('/planning?focus={cache_key}&room={salle}', {
         cache_key: 'slot:un espace',
         salle: 'Salle & test'
@@ -59,6 +61,44 @@ describe('administrator notification customization', () => {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+
+  it('renders mobile-friendly if/else conditions and rejects malformed semantics in previews and saves', () => {
+    const conditional = '{{if statut == "Réservé"}}Confirmée à {heure}{{else}}À contrôler{{/if}}'
+    expect(renderNotificationText(conditional, { statut: 'Réservé', heure: '18h30' })).toBe('Confirmée à 18h30')
+    expect(renderNotificationText(conditional, { statut: 'En cours', heure: '18h30' })).toBe('À contrôler')
+    expect(renderNotificationText(
+      '{{if statut != "Réservé"}}{{if relative_date == "demain"}}Demain{{else}}Plus tard{{/if}}{{else}}Confirmée{{/if}}',
+      { statut: 'En cours', relative_date: 'demain' }
+    )).toBe('Demain')
+    expect(renderNotificationTemplateText(conditional, { statut: 'Réservé', heure: '18h30' }, ['statut', 'heure']))
+      .toBe('Confirmée à 18h30')
+    expect(() => renderNotificationTemplateText('{{if statut = "Réservé"}}Oui{{/if}}', { statut: 'Réservé' }, ['statut']))
+      .toThrow('Condition invalide')
+    expect(() => renderNotificationTemplateText('{{if inconnue == "x"}}Oui{{/if}}', {}, ['statut']))
+      .toThrow('Variable inconnue')
+
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-condition-validation-'))
+    const database = createDatabase(dataDir)
+    try {
+      expect(() => setNotificationTemplates(database, {
+        ...DEFAULT_NOTIFICATION_TEMPLATES,
+        planningReservation: {
+          ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+          body: '{{if statut == "Réservé"}}Sans fermeture'
+        }
+      })).toThrow('Condition incomplète')
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('formats relative notification dates in the configured timezone', () => {
+    const now = new Date('2026-08-24T10:00:00.000Z')
+    expect(formatNotificationRelativeDate('2026-08-24 18:30:00', now, 'Europe/Paris', '24/08/2026')).toBe('aujourd’hui')
+    expect(formatNotificationRelativeDate('2026-08-25 18:30:00', now, 'Europe/Paris', '25/08/2026')).toBe('demain')
+    expect(formatNotificationRelativeDate('2026-08-26 18:30:00', now, 'Europe/Paris', '26/08/2026')).toBe('26/08/2026')
   })
 
   it('migrates retired click targets and silently removes legacy notification buttons', () => {
@@ -152,12 +192,13 @@ describe('administrator notification customization', () => {
         statut: 'Paiement incomplet',
         jour: 'mardi',
         date: '25/08',
-        heure: '18:30',
+        relative_date: 'demain',
+        heure: '18h30',
         salle: 'Salle démo',
         client: 'Camille',
         reference: 'DEMO-123',
         nb_joueurs: '4',
-        delai: '02:00',
+        delai: '02h00',
         location_id: '7',
         cache_key: 'session test',
         booking_id: 'booking-1',
@@ -206,6 +247,7 @@ describe('administrator notification customization', () => {
       expect(focusUrl.searchParams.get('focusEnd')).toBe('2026-08-25 19:30:00')
       expect(focusUrl.searchParams.get('focusRoomId')).toBe('room-1')
       expect(focusUrl.searchParams.get('focusRoomName')).toBe('Salle démo')
+      expect(sendToUser.mock.calls[0]?.[1].body).toContain('18h30')
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
@@ -223,11 +265,11 @@ describe('administrator notification customization', () => {
     })
     expect(renderNotificationText(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment.body, {
       date: '24/08/2026',
-      heure: '18:30',
+      heure: '18h30',
       client: 'Camille MARTIN',
       nb_joueurs: '4',
       statut: 'Réservé'
-    })).toBe('Le 24/08/2026 à 18:30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
+    })).toBe('Le 24/08/2026 à 18h30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
   })
 
   it('upgrades only the former untouched closure default to the closed/open wording', () => {

@@ -37,6 +37,12 @@ describe('planning UI structure', () => {
     expect(source).toContain('class="credential-disclosure"')
     expect(source).not.toContain('v-if="ensureCredentialDraft(location).saveCredentials"')
     expect(source).toContain('THEME_PRIMARY_OPTIONS')
+    const tabPositions = ['📅 Vue du planning', '🔔 Notifications', '🎨 Préférences', '🏢 Établissements', '📖 Fonctionnalités']
+      .map(label => source.indexOf(label))
+    expect(tabPositions.every(position => position >= 0)).toBe(true)
+    expect(tabPositions).toEqual([...tabPositions].sort((left, right) => left - right))
+    expect(source).toContain('Résumé de la journée')
+    expect(source).toContain('PLANNING_SUMMARY_FIELD_OPTIONS')
   })
 
   it('keeps the requested responsive planning card grid and compact payment display', () => {
@@ -74,13 +80,13 @@ describe('planning UI structure', () => {
     expect(preferences).toContain("value: 'payment', label: 'Paiement'")
   })
 
-  it('requires a personal 4escape affiliation check and always explains optional credential storage', () => {
+  it('requires a personal 4escape affiliation check and saves credentials without burdening onboarding', () => {
     const source = readFrontendFile('src/frontend/views/PlanningView.vue')
 
     expect(source).toContain('Vérifie ton compte 4escape')
-    expect(source).toContain('Sauvegarder mes identifiants')
-    expect(source).toContain('class="credential-disclosure"')
-    expect(source).not.toContain('v-if="savePersonalCredentials"')
+    expect(source).not.toContain('Sauvegarder mes identifiants')
+    expect(source).not.toContain('class="credential-disclosure"')
+    expect(source).toContain('saveCredentials: true')
     expect(source).toContain('class="planning-day-details"')
     expect(source).toContain('getPlanningDayKey')
     expect(source).toContain('groupVisiblePlanningItems')
@@ -213,7 +219,7 @@ describe('v0.9 Stats and settings UX', () => {
     expect(settingsView).toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
     expect(settingsView).not.toContain('Une personne ayant accès au serveur et à sa clé de chiffrement')
     const planningView = readFrontendFile('src/frontend/views/PlanningView.vue')
-    expect(planningView).toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
+    expect(planningView).not.toContain('Si tu préfères, va sur 4escape et crée un mot de passe dédié que tu n’emploies nulle part ailleurs avant de le renseigner ici.')
     expect(planningView).not.toContain('Une personne ayant accès au serveur et à sa clé de chiffrement')
   })
 

@@ -16,7 +16,7 @@ import {
   type AppRoute,
   type SettingsTab
 } from '../navigation'
-import { PLANNING_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
+import { PLANNING_FIELD_OPTIONS, PLANNING_SUMMARY_FIELD_OPTIONS, PLANNING_VIEW_OPTIONS, getResponsivePlanningView, isPlanningTableViewAvailable } from '../planningPreferences'
 import { NOTIFICATION_GUIDE_DEVICE_OPTIONS, enablePushOnCurrentDevice, getNotificationDeliveryGuide, sendTestPushWithRepair, type NotificationDeliveryGuide, type NotificationGuideDevice } from '../push'
 import { isPwaInstalled } from '../pwa'
 import { THEME_BACKGROUND_OPTIONS, THEME_PRIMARY_OPTIONS } from '../theme'
@@ -763,10 +763,10 @@ onUnmounted(() => {
     <AppAlert v-if="message" type="success" :message="message" />
 
     <div class="settings-tabs" role="tablist" aria-label="Sections des paramètres">
-      <button type="button" :class="{ active: activeTab === 'locations' }" @click="selectSettingsTab('locations')">🏢 Établissements</button>
-      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="selectSettingsTab('notifications')">🔔 Notifications</button>
       <button type="button" :class="{ active: activeTab === 'planning' }" @click="selectSettingsTab('planning')">📅 Vue du planning</button>
+      <button type="button" :class="{ active: activeTab === 'notifications' }" @click="selectSettingsTab('notifications')">🔔 Notifications</button>
       <button type="button" :class="{ active: activeTab === 'preferences' }" @click="selectSettingsTab('preferences')">🎨 Préférences</button>
+      <button type="button" :class="{ active: activeTab === 'locations' }" @click="selectSettingsTab('locations')">🏢 Établissements</button>
       <button type="button" :class="{ active: activeTab === 'features' }" @click="selectSettingsTab('features')">📖 Fonctionnalités</button>
     </div>
 
@@ -1102,7 +1102,21 @@ onUnmounted(() => {
           <p class="muted">La date, l’heure de début et la salle sont toujours affichées. Les options ci-dessous ajoutent les informations complémentaires.</p>
         </div>
 
-        <div class="field-checkbox-grid">
+        <section class="planning-summary-fields" aria-labelledby="planning-summary-fields-title">
+          <strong id="planning-summary-fields-title">Résumé de la journée</strong>
+          <div class="field-checkbox-grid planning-summary-field-grid">
+            <label v-for="field in PLANNING_SUMMARY_FIELD_OPTIONS" :key="field.value" class="check-card">
+              <input
+                type="checkbox"
+                :checked="selectedFieldSet.has(field.value)"
+                @change="toggleField(field.value, ($event.target as HTMLInputElement).checked)"
+              >
+              <span>{{ field.label }}</span>
+            </label>
+          </div>
+        </section>
+
+        <div class="field-checkbox-grid planning-session-field-grid">
           <label v-for="field in PLANNING_FIELD_OPTIONS" :key="field.value" class="check-card">
             <input
               type="checkbox"

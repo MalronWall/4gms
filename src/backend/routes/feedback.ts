@@ -27,7 +27,7 @@ const formatFeedbackDate = (value: Date, timezone: string) => new Intl.DateTimeF
   year: '2-digit',
   hour: '2-digit',
   minute: '2-digit'
-}).format(value)
+}).format(value).replace(/(\d{2}):(\d{2})/, '$1h$2')
 
 // Register user feedback submission and administrator triage routes.
 export const registerFeedbackRoutes = (
@@ -54,6 +54,7 @@ export const registerFeedbackRoutes = (
     const notificationPayload = notificationService.buildTemplatePayload('feedback', {
       email: user.email,
       date: formatFeedbackDate(createdAt, timezone),
+      relative_date: 'aujourd’hui',
       message: message.length > 180 ? `${message.slice(0, 177)}…` : message,
       feedback_id: String(id)
     }, {

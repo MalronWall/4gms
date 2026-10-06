@@ -100,7 +100,7 @@ describe('session reminder scheduling', () => {
     expect(events).not.toContain('closing-reminders')
   })
 
-  it('selects only the first astreinte of the day and only after its lead boundary', () => {
+  it('selects only the first astreinte of the day, whether booked or free, at its lead boundary', () => {
     const items = [
       createBookedItem('regular-earlier', '2026-08-08 07:30:00'),
       createItem('next-on-call', '2026-08-08 08:00:00'),
@@ -109,24 +109,42 @@ describe('session reminder scheduling', () => {
 
     expect(getDueSessionReminderCandidates(
       items,
-      new Date('2026-08-08T03:59:59.000Z'),
+      new Date('2026-08-08T03:29:59.000Z'),
       120,
       'Europe/Paris',
       'on_call'
     )).toEqual([])
     expect(getDueSessionReminderCandidates(
       items,
-      new Date('2026-08-08T04:00:00.000Z'),
+      new Date('2026-08-08T03:30:00.000Z'),
       120,
       'Europe/Paris',
       'on_call'
-    ).map(candidate => candidate.item.cacheKey)).toEqual(['next-on-call'])
+    ).map(candidate => candidate.item.cacheKey)).toEqual(['regular-earlier'])
     expect(getDueSessionReminderCandidates(
       items,
       new Date('2026-08-08T06:00:00.000Z'),
       120,
       'Europe/Paris',
       'on_call'
+    )).toEqual([])
+  })
+
+  it('does not catch up a missed reminder after the configured boundary', () => {
+    expect(getDueSessionReminderCandidates(
+      [createItem('on-call-1355', '2026-10-29 13:55:00')],
+      new Date('2026-10-29T11:27:00.000Z'),
+      720,
+      'Europe/Paris',
+      'on_call'
+    )).toEqual([])
+
+    expect(getDueSessionReminderCandidates(
+      [createBookedItem('new-booking-1345', '2026-10-29 13:45:00')],
+      new Date('2026-10-29T11:00:00.000Z'),
+      120,
+      'Europe/Paris',
+      'booked'
     )).toEqual([])
   })
 
@@ -186,8 +204,8 @@ describe('session reminder scheduling', () => {
   })
 
   it('validates at most three unique reminders per category and renders their readable delay', () => {
-    expect(formatSessionReminderLead(120)).toBe('02:00')
-    expect(formatSessionReminderLead(95)).toBe('01:35')
+    expect(formatSessionReminderLead(120)).toBe('02h00')
+    expect(formatSessionReminderLead(95)).toBe('01h35')
     expect(formatSessionReminderLead(5)).toBe('05 min')
     expect(formatSessionReminderLead(45)).toBe('45 min')
     expect(parseSessionReminderPreferences([
@@ -251,12 +269,12 @@ describe('session reminder scheduling', () => {
       expect(sendSpy).toHaveBeenCalledTimes(3)
       expect(buildSpy).toHaveBeenCalledWith(
         'sessionReminder',
-        expect.objectContaining({ type_rappel: 'Astreinte', statut: 'Non réservé', delai: '02:00' }),
+        expect.objectContaining({ type_rappel: 'Astreinte', statut: 'Non réservé', delai: '02h00', heure: '08h00', relative_date: 'aujourd’hui' }),
         expect.objectContaining({ tag: expect.stringContaining('on_call-120-first-on-call') })
       )
       expect(buildSpy).toHaveBeenCalledWith(
         'sessionReminder',
-        expect.objectContaining({ type_rappel: 'Partie réservée', statut: 'Paiement incomplet', delai: '01:00' }),
+        expect.objectContaining({ type_rappel: 'Partie réservée', statut: 'Paiement incomplet', delai: '01h00', heure: '09h00', relative_date: 'aujourd’hui' }),
         expect.objectContaining({ tag: expect.stringContaining('booked-60-next-booked') })
       )
       expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
@@ -309,6 +327,52 @@ describe('session reminder scheduling', () => {
         .resolves.toEqual({ attempted: 1, delivered: 1 })
       await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:11:00.000Z')))
         .resolves.toEqual({ attempted: 0, delivered: 0 })
+      expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
+        attempts: 2,
+        deliveredAt: '2026-08-08T04:10:00.000Z'
+      })
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('recovers an abandoned delivery lease without reopening late reminders that were never claimed', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-abandoned-'))
+    const database = createDatabase(dataDir)
+
+    try {
+      const userId = createUser(database, 'abandoned@example.com', 'hash', false)
+      const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://abandoned.4escape.io' })
+      replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alexandre' }])
+      markUserLocationVerified(database, userId, locationId, 'gm-1')
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false,
+        sessionReminders: [{ target: 'on_call', leadMinutes: 120 }],
+        alertsOnShiftEnabled: false,
+        supportAlertEnabled: false,
+        supportDays: []
+      })
+      replacePlanningCache(database, locationId, [createItem('abandoned-session', '2026-08-08 08:00:00')], {
+        start: '2026-08-08 06:00:00',
+        end: '2026-08-09 06:00:00'
+      })
+      database.prepare(`
+        INSERT INTO session_reminder_deliveries_v3 (
+          user_id, location_id, target, lead_minutes, operational_day_key, session_cache_key,
+          attempts, last_attempt_at, delivered_at, last_error
+        ) VALUES (?, ?, 'on_call', 120, '2026-08-08', 'abandoned-session', 1, '2026-08-08T04:00:00.000Z', NULL, NULL)
+      `).run(userId, locationId)
+
+      const logService = new LogService(dataDir, database, 'Europe/Paris')
+      const notificationService = new NotificationService(dataDir, database, logService, 'mailto:test@4gms.local')
+      const sendSpy = vi.spyOn(notificationService, 'sendToUser').mockResolvedValue(1)
+
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:09:59.000Z')))
+        .resolves.toEqual({ attempted: 0, delivered: 0 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notificationService, logService, new Date('2026-08-08T04:10:00.000Z')))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      expect(sendSpy).toHaveBeenCalledTimes(1)
       expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({
         attempts: 2,
         deliveredAt: '2026-08-08T04:10:00.000Z'

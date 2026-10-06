@@ -34,9 +34,9 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Trois vues principales adaptées à l’écran, un planning entier plein écran et des informations configurables.',
         items: [
           { title: 'Vues cartes, timeline et tableau', description: 'La vue tableau bascule automatiquement vers la timeline sur petit écran ; les salles utilisent une variante contrastée de la couleur principale et leur fin est tronquée par des points de suspension. Les pastilles ont un fond opaque ; Cartes place heure et statut au-dessus du nom de salle, tandis que Timeline garde le statut flottant.' },
-          { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec une ligne rouge qui suit l’heure réelle, des repères compacts 30 minutes en paysage ou 1 heure en portrait, des créneaux proportionnels et empilés en cas de chevauchement, de vrais créneaux libres gris sur fond transparent, une bordure pointillée de la couleur principale autour de ses propres parties, les initiales GM dans la couleur propre à leur profil avec contraste automatique ou une croix rouge à leur place sur les créneaux fermés, les indicateurs paiement/en appel, un mode mobile portrait compact et le scroll vertical tactile de la modale entière. Le détail organise les informations en quatre zones, déduplique les commentaires et place en bas la photo de groupe issue de la première pièce jointe ; la liste reste repliée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
+          { title: 'Planning entier', description: 'Parcourir n’importe quelle date dans une modale plein écran, avec une ligne rouge qui suit l’heure réelle, des repères compacts, des créneaux proportionnels et empilés, de vrais créneaux libres gris sur fond transparent, une bordure rouge de 4 px autour de ses propres parties et un badge coloré pour chaque GM dans la couleur propre à leur profil avec contraste automatique. Si plusieurs GMs partagent une session courte, les badges passent sur plusieurs lignes et le créneau grandit ; on affiche une croix rouge à leur place sur les créneaux fermés. Le détail propose aussi Voir sur 4escape, organise les informations en quatre zones, déduplique les commentaires et place en bas la photo de groupe issue de la première pièce jointe ; la liste reste repliée par GM/salle, avec historique Stats et lecture directe 4escape hors cache.' },
           { title: 'Filtres du planning', description: 'Afficher seulement les parties réservées, masquer les créneaux passés et choisir le début de journée à 00:00 ou 06:00.' },
-          { title: 'Champs personnalisables', description: 'Choisir les statuts, contacts, paiements, commentaires, icônes et autres informations affichées.' },
+          { title: 'Champs personnalisables', description: 'Choisir les statuts, contacts, paiements, commentaires, icônes et autres informations affichées, ainsi que le compteur réservé/total et les heures du premier et du dernier créneau dans chaque résumé de journée.' },
           { title: 'Compte à rebours', description: 'Voir le temps restant sur chaque créneau en cours et, sur chaque créneau chargé réservé ou non, le temps avant son lancement lorsqu’il débute dans les douze prochaines heures, même si cette fenêtre traverse le changement de journée Planning ; dans Cartes, libellé et valeur restent sur une seule ligne à taille adaptative.' }
         ]
       },
@@ -65,8 +65,8 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Des préférences indépendantes par établissement et par type d’événement.',
         items: [
           { title: 'Changements de réservation', description: 'Recevoir séparément les réservations, annulations, passages Anonymous, réservations non finalisées, créneaux fermés ou rouverts, et l’attribution ou désattribution explicite lors d’un changement de GM. Un paiement inconnu apparaît En cours et une fermeture conserve seulement la salle, le statut FERMÉ, l’appel et les chronomètres.' },
-          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais pour la toute première astreinte de chaque journée opérationnelle, réservée ou non, avec l’avance rappelée dans le message.' },
-          { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais pour la première partie réservée de la journée, puis pour chaque nouvelle série séparée par au moins une astreinte, avec l’avance rappelée dans le message.' }
+          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais pour la toute première astreinte de chaque journée opérationnelle, réservée ou non, avec l’avance rappelée dans le message et sans rattrapage tardif.' },
+          { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais pour la première partie réservée de la journée, puis pour chaque nouvelle série séparée par au moins une astreinte ; une réservation arrivée après l’heure théorique ne déclenche pas simultanément un ancien rappel.' }
         ]
       },
       {
@@ -76,7 +76,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Alertes pendant son service', description: 'Recevoir les alertes autour de sa plage de planning et entre deux parties.' },
           { title: 'Jours de soutien', description: 'Recevoir des alertes certains jours même sans partie prévue.' },
-          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard.' }
+          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard. Sur mobile, la barre d’état utilise le pictogramme monochrome 4GMs.' }
         ]
       }
     ]
@@ -109,7 +109,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Chaque établissement possède une affiliation et une identité GM vérifiées.',
         items: [
           { title: 'Lien ou code d’invitation', description: 'Rejoindre un établissement depuis un code ou un lien partageable, y compris après installation mobile.' },
-          { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer facultativement ses accès chiffrés pour les actions personnelles.' },
+          { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer automatiquement ses accès chiffrés sans alourdir l’inscription, puis désactiver leur conservation depuis Paramètres si souhaité.' },
           { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement.' },
           { title: 'Ordre des établissements', description: 'Réorganiser l’ordre partagé entre Paramètres et Planning.' }
         ]
@@ -163,7 +163,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Piloter les tâches automatiques et diagnostiquer les échanges.',
         items: [
           { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités ; dans Planning, actualiser manuellement le seul jour J ou tout le cache.' },
-          { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic.' },
+          { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic, avec dates relatives, heures comme 18h30 et conditions si/sinon validées directement dans l’aperçu.' },
           { title: 'Historique des notifications', description: 'Voir le compteur des nouvelles erreurs, leurs détails par appareil, l’ordre reçu/envoyé stable à minute égale, les ouvrir préfiltrées, filtrer et paginer, puis relancer chaque envoi avec une relance marquée en bleu.' },
           { title: 'API externe', description: 'Gérer une clé API chiffrée, préremplir escape et GM depuis la Vue Planning, tester les Stats multi-mois et exploiter by_date / by_room avec durées et tarifs uniques par salle.' },
           { title: 'Retours et logs', description: 'Rechercher, filtrer, trier, ouvrir par ligne, modifier et paginer les retours, puis consulter ou exporter les journaux techniques.' }

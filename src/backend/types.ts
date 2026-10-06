@@ -174,6 +174,8 @@ export type PlanningField =
   | 'launchCountdown'
   | 'remainingCountdown'
   | 'payment'
+  | 'reservedCount'
+  | 'dayTimeRange'
 
 export type ThemePrimaryColor = 'red' | 'purple' | 'orange' | 'green' | 'blue'
 export type ThemeBackground = 'dark' | 'gray' | 'light'

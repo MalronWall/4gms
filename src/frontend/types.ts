@@ -234,6 +234,8 @@ export type PlanningField =
   | 'launchCountdown'
   | 'remainingCountdown'
   | 'payment'
+  | 'reservedCount'
+  | 'dayTimeRange'
 
 export interface UserPlanningPreferences {
   view: PlanningViewMode

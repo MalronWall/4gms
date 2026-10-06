@@ -12,6 +12,7 @@ import type { PlanningItem } from '../types.js'
 import { LogService } from './logService.js'
 import { realtimeService } from './realtimeService.js'
 import {
+  formatNotificationRelativeDate,
   getNotificationTemplates,
   renderNotificationPath,
   renderNotificationText,
@@ -114,7 +115,8 @@ export class NotificationService {
     dataDir: string,
     private readonly database: AppDatabase,
     private readonly logService: LogService,
-    vapidSubject = 'mailto:noreply@4gms.local'
+    vapidSubject = 'mailto:noreply@4gms.local',
+    private readonly timezone = 'Europe/Paris'
   ) {
     this.keys = loadOrCreateVapidKeys(dataDir)
     webpush.setVapidDetails(vapidSubject, this.keys.publicKey, this.keys.privateKey)
@@ -271,12 +273,14 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
+    const date = formatPlanningDate(item.start)
     return {
       etablissement: locationLabel,
-      date: formatPlanningDate(item.start),
+      date,
+      relative_date: formatNotificationRelativeDate(item.start, new Date(), this.timezone, date),
       statut: getReservationStatusLabel(currentStatus),
       statut_precedent: getReservationStatusLabel(previousStatus),
-      heure: time,
+      heure: time.replace(':', 'h'),
       salle: item.roomName,
       client: item.customerName || '',
       reference: item.bookingReference || '',
