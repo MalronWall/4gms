@@ -76,6 +76,8 @@ interface UserDraft {
   isAdmin: boolean
   affiliations: Record<string, boolean>
   profiles: Record<string, string>
+  newPassword: string
+  passwordConfirmation: string
 }
 
 interface ExternalStatsApiResult {
@@ -137,6 +139,8 @@ const userLocations = ref<AdminUserLocation[]>([])
 const loadingUsers = ref(false)
 const savingUserId = ref<number | null>(null)
 const deletingUserId = ref<number | null>(null)
+const sendingPasswordResetUserId = ref<number | null>(null)
+const accountPasswordNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const editingUserId = ref<number | null>(null)
 const impersonating = ref(false)
 const impersonationTarget = ref('')
@@ -777,7 +781,9 @@ const buildUserDraft = (user: AdminUser): UserDraft => {
   return {
     isAdmin: user.isAdmin,
     affiliations,
-    profiles
+    profiles,
+    newPassword: '',
+    passwordConfirmation: ''
   }
 }
 
@@ -798,6 +804,7 @@ const getUserDraft = (userId: number) => userDrafts[String(userId)] as UserDraft
 // Open the compact account editor and reset any previously cancelled draft first.
 const openUserEditor = (user: AdminUser) => {
   userDrafts[String(user.id)] = buildUserDraft(user)
+  accountPasswordNotice.value = null
   editingUserId.value = user.id
   openRouteModal('account', { userId: user.id })
 }
@@ -811,6 +818,7 @@ const closeUserEditor = () => {
   }
 
   editingUserId.value = null
+  accountPasswordNotice.value = null
   closeRouteModal()
 }
 
@@ -924,7 +932,17 @@ const saveUser = async (user: AdminUser) => {
     return
   }
 
+  if (draft.newPassword !== draft.passwordConfirmation) {
+    accountPasswordNotice.value = { type: 'error', message: 'Les deux mots de passe ne correspondent pas.' }
+    return
+  }
+  if (draft.newPassword && draft.newPassword.length < 10) {
+    accountPasswordNotice.value = { type: 'error', message: 'Le mot de passe doit contenir au moins 10 caractères.' }
+    return
+  }
+
   savingUserId.value = user.id
+  accountPasswordNotice.value = null
   error.value = ''
   message.value = ''
 
@@ -939,7 +957,8 @@ const saveUser = async (user: AdminUser) => {
         profiles: userLocations.value.map(location => ({
           locationId: location.id,
           gmExternalId: draft.profiles[String(location.id)] || ''
-        }))
+        })),
+        ...(draft.newPassword ? { password: draft.newPassword } : {})
       })
     })
     editingUserId.value = null
@@ -950,6 +969,27 @@ const saveUser = async (user: AdminUser) => {
     error.value = getApiErrorMessage(caughtError, 'Modification du compte impossible')
   } finally {
     savingUserId.value = null
+  }
+}
+
+// Let an administrator trigger the same secure, expiring recovery email as the login screen.
+const sendPasswordResetEmail = async (user: AdminUser) => {
+  sendingPasswordResetUserId.value = user.id
+  accountPasswordNotice.value = null
+
+  try {
+    await apiRequest(`/api/admin/users/${user.id}/password-reset-email`, { method: 'POST' })
+    accountPasswordNotice.value = {
+      type: 'success',
+      message: `Un email de réinitialisation a été envoyé à ${user.email}.`
+    }
+  } catch (caughtError) {
+    accountPasswordNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible d’envoyer l’email de réinitialisation')
+    }
+  } finally {
+    sendingPasswordResetUserId.value = null
   }
 }
 
@@ -2685,6 +2725,41 @@ onUnmounted(() => {
                   />
                 </label>
               </div>
+            </section>
+
+            <section class="admin-account-modal-section admin-account-modal-wide">
+              <h3>Mot de passe 4GMs</h3>
+              <p class="muted compact">Envoie un lien sécurisé par email ou saisis directement un nouveau mot de passe. Laisse les champs vides pour ne pas le modifier.</p>
+              <AppAlert
+                v-if="accountPasswordNotice"
+                :type="accountPasswordNotice.type"
+                :message="accountPasswordNotice.message"
+              />
+              <div class="admin-account-profile-editor">
+                <PasswordField
+                  :id="`admin-user-password-${editingUser.id}`"
+                  v-model="getUserDraft(editingUser.id).newPassword"
+                  label="Nouveau mot de passe"
+                  autocomplete="new-password"
+                  :minlength="10"
+                />
+                <PasswordField
+                  :id="`admin-user-password-confirmation-${editingUser.id}`"
+                  v-model="getUserDraft(editingUser.id).passwordConfirmation"
+                  label="Confirmer le mot de passe"
+                  autocomplete="new-password"
+                  :minlength="10"
+                />
+              </div>
+              <button
+                class="button button-secondary"
+                type="button"
+                :disabled="sendingPasswordResetUserId === editingUser.id"
+                @click="sendPasswordResetEmail(editingUser)"
+              >
+                <Send :size="17" aria-hidden="true" />
+                {{ sendingPasswordResetUserId === editingUser.id ? 'Envoi…' : 'Envoyer un email de réinitialisation' }}
+              </button>
             </section>
 
             <section class="admin-account-modal-section admin-account-modal-wide">

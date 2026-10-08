@@ -100,9 +100,9 @@ describe('session reminder scheduling', () => {
     expect(events).not.toContain('closing-reminders')
   })
 
-  it('selects only the first astreinte of the day, whether booked or free, at its lead boundary', () => {
+  it('selects the first assigned slot of the day even when it is free and not marked on-call', () => {
     const items = [
-      createBookedItem('regular-earlier', '2026-08-08 07:30:00'),
+      createItem('regular-earlier', '2026-08-08 07:30:00', { availableOnCall: false }),
       createItem('next-on-call', '2026-08-08 08:00:00'),
       createItem('later-on-call', '2026-08-08 10:00:00')
     ]

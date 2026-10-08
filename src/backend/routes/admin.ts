@@ -19,6 +19,7 @@ import {
   setLocationRegistrationCode,
   setUserAdmin,
   startSessionImpersonation,
+  updateUserPassword,
   updateLocationConnectionStatus,
   upsertUserGmProfile,
   userExists,
@@ -26,11 +27,12 @@ import {
 } from '../lib/database.js'
 import { encryptValue } from '../lib/encryption.js'
 import { hashSecret } from '../lib/password.js'
-import { validateRegistrationCode } from '../lib/validation.js'
+import { validatePassword, validateRegistrationCode } from '../lib/validation.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { LogService } from '../services/logService.js'
 import { NotificationService } from '../services/notificationService.js'
 import { realtimeService } from '../services/realtimeService.js'
+import type { PasswordResetActions } from '../services/passwordResetService.js'
 import {
   createLocation,
   editLocation,
@@ -54,6 +56,7 @@ interface AdminUserUpdateInput {
   isAdmin?: unknown
   affiliationLocationIds?: unknown
   profiles?: unknown
+  password?: unknown
 }
 
 interface AdminImpersonationInput {
@@ -141,7 +144,8 @@ export const registerAdminRoutes = (
   database: AppDatabase,
   encryptionKey: Buffer,
   logService: LogService,
-  notificationService: NotificationService
+  notificationService: NotificationService,
+  passwordResetService: PasswordResetActions
 ) => {
   app.get('/api/admin/locations', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) {
@@ -503,6 +507,31 @@ export const registerAdminRoutes = (
     }
   })
 
+  app.post<{ Params: NumericIdParams }>('/api/admin/users/:id/password-reset-email', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+
+    if (!admin) return
+
+    try {
+      const userId = parseNumericId(request.params.id, 'Identifiant utilisateur')
+      if (!userExists(database, userId)) return reply.code(404).send({ message: 'Compte introuvable' })
+      if (!passwordResetService.isEmailConfigured()) {
+        return reply.code(409).send({ message: 'La récupération du mot de passe par email n’est pas encore configurée' })
+      }
+
+      await passwordResetService.sendForUser(userId)
+      logService.write('ok', 'admin', 'Email de réinitialisation demandé par un administrateur', {
+        adminUserId: admin.id,
+        userId
+      })
+      return { success: true }
+    } catch (error) {
+      return sendOperationError(reply, error)
+    }
+  })
+
   app.put<{ Params: NumericIdParams }>('/api/admin/users/:id', async (request, reply) => {
     const admin = requireAdmin(database, request, reply)
 
@@ -523,6 +552,8 @@ export const registerAdminRoutes = (
         ? null
         : validateUserAffiliations(database, body.affiliationLocationIds)
       const profiles = body.profiles === undefined ? null : validateUserProfiles(database, body.profiles)
+      const password = body.password === undefined || body.password === '' ? null : validatePassword(body.password)
+      const passwordHash = password ? await hashSecret(password) : null
 
       if (roleChange === false && userId === admin.id) {
         return reply.code(400).send({ message: 'Tu ne peux pas retirer ton propre accès administrateur' })
@@ -551,6 +582,16 @@ export const registerAdminRoutes = (
               deleteUserGmProfile(database, userId, profile.locationId)
             }
           }
+        }
+
+        if (passwordHash) {
+          const activeSessionToken = userId === admin.id ? request.cookies[SESSION_COOKIE_NAME] : undefined
+          updateUserPassword(
+            database,
+            userId,
+            passwordHash,
+            activeSessionToken ? hashSessionToken(activeSessionToken) : undefined
+          )
         }
       })
 

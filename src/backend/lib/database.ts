@@ -85,6 +85,17 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      token_hash TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens(user_id);
+    CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires_at ON password_reset_tokens(expires_at);
+
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -1375,6 +1386,57 @@ export const findUserByEmail = (database: AppDatabase, email: string) => databas
   .prepare('SELECT id, email, password_hash, is_admin, created_at, updated_at, last_login_at FROM users WHERE email = ?')
   .get(email) as UserRow | undefined
 
+// Find a local account by id for administrator-triggered password recovery.
+export const findUserById = (database: AppDatabase, userId: number) => database
+  .prepare('SELECT id, email, password_hash, is_admin, created_at, updated_at, last_login_at FROM users WHERE id = ?')
+  .get(userId) as UserRow | undefined
+
+// Store one hashed, expiring password-reset token while invalidating older links for the account.
+export const replacePasswordResetToken = (
+  database: AppDatabase,
+  userId: number,
+  tokenHash: string,
+  expiresAt: string
+) => {
+  const transaction = database.transaction(() => {
+    database.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(userId)
+    database.prepare(`
+      INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at)
+      VALUES (?, ?, ?, ?)
+    `).run(tokenHash, userId, expiresAt, new Date().toISOString())
+  })
+  transaction()
+}
+
+// Read a still-valid reset token without ever storing or returning its clear value.
+export const findPasswordResetToken = (database: AppDatabase, tokenHash: string) => database.prepare(`
+  SELECT token_hash AS tokenHash, user_id AS userId, expires_at AS expiresAt
+  FROM password_reset_tokens
+  WHERE token_hash = ? AND expires_at > ?
+`).get(tokenHash, new Date().toISOString()) as { tokenHash: string; userId: number; expiresAt: string } | undefined
+
+// Remove one password-reset token after a failed delivery or successful use.
+export const deletePasswordResetToken = (database: AppDatabase, tokenHash: string) => {
+  database.prepare('DELETE FROM password_reset_tokens WHERE token_hash = ?').run(tokenHash)
+}
+
+// Change a local password, revoke sessions and invalidate every recovery link for that account.
+export const updateUserPassword = (
+  database: AppDatabase,
+  userId: number,
+  passwordHash: string,
+  preservedSessionHash?: string
+) => {
+  const now = new Date().toISOString()
+  database.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(passwordHash, now, userId)
+  if (preservedSessionHash) {
+    database.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(userId, preservedSessionHash)
+  } else {
+    database.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId)
+  }
+  database.prepare('DELETE FROM password_reset_tokens WHERE user_id = ?').run(userId)
+}
+
 // Find an authenticated user from a stored session token hash, including optional administrator impersonation state.
 export const findUserBySessionHash = (database: AppDatabase, tokenHash: string) => {
   const row = database.prepare(`
@@ -1476,6 +1538,11 @@ export const deleteSession = (database: AppDatabase, tokenHash: string) => {
 // Delete expired sessions opportunistically.
 export const deleteExpiredSessions = (database: AppDatabase) => {
   database.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString())
+}
+
+// Delete expired password recovery links opportunistically at application startup.
+export const deleteExpiredPasswordResetTokens = (database: AppDatabase) => {
+  database.prepare('DELETE FROM password_reset_tokens WHERE expires_at <= ?').run(new Date().toISOString())
 }
 
 // Read a generic application setting.

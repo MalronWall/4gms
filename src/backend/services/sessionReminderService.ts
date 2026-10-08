@@ -47,7 +47,7 @@ export const parseSessionReminderInstant = parseZonedLocalDateTime
 
 const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminderTarget) => {
   if (target === 'on_call') {
-    return item.isClosing !== true && (item.availableOnCall === true || item.isBooked)
+    return item.isClosing !== true
   }
 
   // Fallen-game reminders must target real customer reservations only. 4escape can expose
@@ -58,7 +58,7 @@ const sessionMatchesReminderTarget = (item: PlanningItem, target: SessionReminde
   return item.paymentStatus === 'paid' || item.paymentStatus === 'unpaid'
 }
 
-// Select the first daily astreinte, or the first reserved game of each block separated by an astreinte.
+// Select the first assigned daily slot, or the first reserved game of each block separated by an astreinte.
 const getSessionReminderCandidates = (
   items: PlanningItem[],
   leadMinutes: number,

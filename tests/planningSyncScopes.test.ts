@@ -43,21 +43,21 @@ const createPlanningItem = (id: string, start: string): PlanningItem => ({
   bookingSource: null
 })
 
-const createBookedEvent = (id: string, start: string) => ({
+const createBookedEvent = (id: string, start: string, gmExternalId = 'gm-planning') => ({
   id,
   start,
   roomId: `room-${id}`,
   slotId: `slot-${id}`,
-  className: `booked-event booking-${id} gamemaster-gm-planning`,
+  className: `booked-event booking-${id} gamemaster-${gmExternalId}`,
   slot: {
     _id: `slot-${id}`,
     room: `room-${id}`,
-    game_master: ['gm-planning']
+    game_master: [gmExternalId]
   },
   booking: {
     _id: `booking-${id}`,
     room: `room-${id}`,
-    game_master: ['gm-planning'],
+    game_master: [gmExternalId],
     enabled: true
   }
 })
@@ -345,5 +345,35 @@ describe('full planning synchronization scopes', () => {
       start: '2026-08-11T06:00:00',
       end: '2026-08-12T06:00:00'
     })
+  })
+
+  it('refreshes every GM session in the global planning during a day-only sync', async () => {
+    const { database, encryptionKey, locationId, logService, notificationService } = createFixture()
+    installPlanningFetch(sourceDay => ({
+      eventsData: sourceDay === '2026-08-10'
+        ? [
+            createBookedEvent('alice', '2026-08-10 10:00:00', 'gm-alice'),
+            createBookedEvent('bob', '2026-08-10 11:30:00', 'gm-bob')
+          ]
+        : []
+    }))
+
+    const result = await syncLocationPlanningToday(
+      database,
+      encryptionKey,
+      TIMEZONE,
+      logService,
+      notificationService,
+      locationId,
+      'manual',
+      0,
+      new Date('2026-08-10T10:00:00.000Z')
+    )
+
+    expect(result.itemCount).toBe(2)
+    expect(listPlanningCache(database, locationId)).toEqual([
+      expect.objectContaining({ cacheKey: 'slot-alice', gmExternalIds: ['gm-alice'] }),
+      expect.objectContaining({ cacheKey: 'slot-bob', gmExternalIds: ['gm-bob'] })
+    ])
   })
 })

@@ -266,4 +266,17 @@ describe('v0.9 Stats and settings UX', () => {
     expect(styles).toContain('.email-link {')
   })
 
+  it('reloads personal and global planning data after an administrator day refresh', () => {
+    const planningSource = readFrontendFile('src/frontend/views/PlanningView.vue')
+    const refreshSource = planningSource.slice(
+      planningSource.indexOf("const refreshPlanning = async"),
+      planningSource.indexOf('// Share quick Planning choices')
+    )
+
+    expect(refreshSource).toContain('planningMemory.delete(locationId)')
+    expect(refreshSource).toContain('await loadPlanningCache()')
+    expect(refreshSource).toContain('if (fullPlanningModalOpen.value)')
+    expect(refreshSource).toContain('await loadFullPlanning(locationId, true')
+  })
+
 })

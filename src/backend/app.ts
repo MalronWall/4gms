@@ -5,7 +5,7 @@ import cookie from '@fastify/cookie'
 import rateLimit from '@fastify/rate-limit'
 import fastifyStatic from '@fastify/static'
 import type { AppConfig } from './config.js'
-import { createDatabase, deleteExpiredSessions, type AppDatabase } from './lib/database.js'
+import { createDatabase, deleteExpiredPasswordResetTokens, deleteExpiredSessions, type AppDatabase } from './lib/database.js'
 import { loadOrCreateEncryptionKey } from './lib/encryption.js'
 import { registerAdminRoutes } from './routes/admin.js'
 import { registerAdminMaintenanceSyncRoutes } from './routes/adminMaintenanceSync.js'
@@ -25,6 +25,7 @@ import { registerSettingsRoutes } from './routes/settings.js'
 import { registerStatsRoutes } from './routes/stats.js'
 import { LogService } from './services/logService.js'
 import { NotificationService } from './services/notificationService.js'
+import { PasswordResetService, SmtpPasswordResetMailer, type PasswordResetActions } from './services/passwordResetService.js'
 
 interface StaticAssetReply {
   header: (name: string, value: string) => unknown
@@ -43,6 +44,7 @@ export interface AppDependencies {
   logger?: boolean
   logService?: LogService
   notificationService?: NotificationService
+  passwordResetService?: PasswordResetActions
 }
 
 // Resolve the escape identifier carried by location-scoped routes without logging request payloads.
@@ -85,6 +87,8 @@ export const createApp = async (
   const logService = dependencies.logService ?? new LogService(config.dataDir, database, config.timezone)
   const notificationService = dependencies.notificationService
     ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local', config.timezone)
+  const passwordResetService = dependencies.passwordResetService
+    ?? new PasswordResetService(database, new SmtpPasswordResetMailer(config), logService, config)
 
   // Log every mutating API action and every failed API response without recording request bodies or credentials.
   app.addHook('onResponse', async (request, reply) => {
@@ -118,8 +122,8 @@ export const createApp = async (
 
   registerHealthRoutes(app)
   registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
-  registerAuthRoutes(app, database, config, logService)
-  registerAdminRoutes(app, database, encryptionKey, logService, notificationService)
+  registerAuthRoutes(app, database, config, logService, passwordResetService)
+  registerAdminRoutes(app, database, encryptionKey, logService, notificationService, passwordResetService)
   registerAdminMaintenanceSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
@@ -156,6 +160,7 @@ export const createApp = async (
   })
 
   deleteExpiredSessions(database)
+  deleteExpiredPasswordResetTokens(database)
   logService.cleanup()
   const logCleanupTimer = setInterval(() => logService.cleanup(), 60 * 1000)
   logCleanupTimer.unref()

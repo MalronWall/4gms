@@ -7,8 +7,9 @@ describe('v1.0.2 planning and notification refinements', () => {
   it('opens pre-06:00 reservations on the previous 4escape day from both planning launcher routes', () => {
     const route = read('src/backend/routes/planning.ts')
 
-    expect(route).toContain('getFourEscapePlanningDate(planningItem.start)')
-    expect(route).toContain('getFourEscapePlanningDate(bookingItem.start)')
+    expect(route.match(/getFourEscapePlanningDate\(launcherStart\)/g)).toHaveLength(2)
+    expect(route).toContain('const launcherStart = planningItem?.start || parseLauncherStart(request.query.start)')
+    expect(route).toContain('const launcherStart = bookingItem?.start || parseLauncherStart(request.query.start)')
   })
 
   it('shows ANONYMOUS bookings as in progress and can focus a reservation opened from Push', () => {

@@ -24,6 +24,7 @@ import {
 import { getCurrentPlanningDayKeys } from '../src/backend/services/planningWindow.js'
 import { encryptValue } from '../src/backend/lib/encryption.js'
 import { FourEscapeClient } from '../src/backend/services/fourEscapeClient.js'
+import { saveUserEscapeCredentials } from '../src/backend/services/userEscapeCredentialService.js'
 import type { PlanningItem } from '../src/backend/types.js'
 
 const directories: string[] = []
@@ -269,6 +270,70 @@ describe('full planning route', () => {
       expect(response.json().items.map((item: PlanningItem) => item.cacheKey)).toEqual(['remote'])
       expect(listPlanningCache(database, locationId)).toEqual([])
       expect(listPlanningHistoryRange(database, locationId, `${dayKey}T06:00:00`, `${shiftDay(dayKey, 1)}T06:00:00`)).toEqual([])
+    } finally {
+      await app.close()
+    }
+  })
+
+  it('opens any global-planning session with the connected user personal 4escape account', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), '4gms-global-launcher-'))
+    directories.push(dataDir)
+    const config: AppConfig = {
+      host: '127.0.0.1', port: 3000, dataDir, cookieSecure: false, sessionTtlDays: 30,
+      timezone: 'Europe/Paris', isProduction: false
+    }
+    const database = createDatabase(dataDir)
+    const encryptionKey = Buffer.alloc(32, 12)
+    const userId = createUser(database, 'connected@example.com', 'hash', false)
+    const token = 'global-launcher-token'
+    createSession(database, hashSessionToken(token), userId, '2099-01-01T00:00:00.000Z')
+    const locationId = insertLocation(database, { label: 'The Hostel', baseUrl: 'https://mock.4escape.test' })
+    addUserLocationAffiliation(database, userId, locationId)
+    replaceGmMembers(database, locationId, [
+      { externalId: 'gm-connected', name: 'Connected GM' },
+      { externalId: 'gm-other', name: 'Other GM' }
+    ])
+    markUserLocationVerified(database, userId, locationId, 'gm-connected')
+    saveUserEscapeCredentials(database, encryptionKey, userId, locationId, {
+      username: 'personal-login@example.com',
+      password: 'personal-four-escape-password'
+    })
+    const otherGmBooking = {
+      ...createItem('other-gm-session', '2030-05-12 10:00:00', 'gm-other'),
+      isBooked: true,
+      paymentStatus: 'paid' as const,
+      bookingId: 'other-booking-123'
+    }
+    replacePlanningCache(database, locationId, [otherGmBooking], {
+      start: '2030-05-12T06:00:00',
+      end: '2030-05-13T06:00:00'
+    })
+    const identitySpy = vi.spyOn(FourEscapeClient.prototype, 'verifyIdentity').mockResolvedValue()
+    const app = await createApp(config, { database, encryptionKey, logger: false })
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${token}` }
+
+    try {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/api/planning/locations/${locationId}/bookings/other-booking-123?returnTab=planning`,
+        headers
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.body).toContain('name="username" value="personal-login@example.com"')
+      expect(response.body).toContain('name="password" value="personal-four-escape-password"')
+      expect(response.body).toContain('/admin/planning?date=2030-05-12')
+      expect(identitySpy).toHaveBeenCalledWith(expect.objectContaining({
+        username: 'personal-login@example.com',
+        password: 'personal-four-escape-password'
+      }))
+
+      const uncached = await app.inject({
+        method: 'GET',
+        url: `/api/planning/locations/${locationId}/bookings/uncached-booking-456?returnTab=planning&start=2030-05-13%2002%3A00%3A00`,
+        headers
+      })
+      expect(uncached.statusCode).toBe(200)
+      expect(uncached.body).toContain('/admin/planning?date=2030-05-12')
     } finally {
       await app.close()
     }

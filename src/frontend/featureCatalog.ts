@@ -48,7 +48,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
           { title: 'Disponibilités', description: 'Créer, modifier ou retirer sa disponibilité 4escape depuis le planning, avec une tâche facultative réinitialisable et un statut obligatoire.' },
           { title: 'Alertes entre GMs', description: 'Prévenir les collègues éligibles d’un retard, de joueurs compliqués ou d’un besoin d’aide.' },
           { title: 'Détail d’une réservation', description: 'Ouvrir une partie ciblée avec ses informations actualisées et son contexte.' },
-          { title: 'Ouvrir dans 4escape', description: 'Accéder directement à la salle et à la date concernées avec son compte personnel.' },
+          { title: 'Ouvrir dans 4escape', description: 'Accéder directement à la date concernée avec son compte personnel depuis toute session du planning global, même attribuée à un autre GM.' },
           { title: 'Parties à enregistrer', description: 'Retrouver sans attendre la synchro Stats les parties terminées du jour et ses sessions récentes non enregistrées, sans doublon, puis les sauvegarder en arrière-plan avec un aperçu photo stable et un suivi de progression.' }
         ]
       }
@@ -65,7 +65,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Des préférences indépendantes par établissement et par type d’événement.',
         items: [
           { title: 'Changements de réservation', description: 'Recevoir séparément les réservations, annulations, passages Anonymous, réservations non finalisées, créneaux fermés ou rouverts, et l’attribution ou désattribution explicite lors d’un changement de GM. Un paiement inconnu apparaît En cours et une fermeture conserve seulement la salle, le statut FERMÉ, l’appel et les chronomètres.' },
-          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais pour la toute première astreinte de chaque journée opérationnelle, réservée ou non, avec l’avance rappelée dans le message et sans rattrapage tardif.' },
+          { title: 'Rappels d’astreinte', description: 'Configurer jusqu’à trois délais pour le tout premier créneau attribué de chaque journée opérationnelle, réservé ou non et même sans marqueur En appel, avec l’avance rappelée dans le message et sans rattrapage tardif.' },
           { title: 'Rappels de partie tombée', description: 'Configurer jusqu’à trois délais pour la première partie réservée de la journée, puis pour chaque nouvelle série séparée par au moins une astreinte ; une réservation arrivée après l’heure théorique ne déclenche pas simultanément un ancien rappel.' }
         ]
       },
@@ -76,7 +76,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Alertes pendant son service', description: 'Recevoir les alertes autour de sa plage de planning et entre deux parties.' },
           { title: 'Jours de soutien', description: 'Recevoir des alertes certains jours même sans partie prévue.' },
-          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard. Sur mobile, la barre d’état utilise le pictogramme monochrome 4GMs.' }
+          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard. Sur mobile, la barre d’état utilise le pictogramme monochrome 4GMs et les notifications de planning identiques se remplacent.' }
         ]
       }
     ]
@@ -110,6 +110,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Lien ou code d’invitation', description: 'Rejoindre un établissement depuis un code ou un lien partageable, y compris après installation mobile.' },
           { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer automatiquement ses accès chiffrés sans alourdir l’inscription, puis désactiver leur conservation depuis Paramètres si souhaité.' },
+          { title: 'Mot de passe oublié', description: 'Recevoir par email un lien temporaire à usage unique pour choisir un nouveau mot de passe 4GMs et fermer les anciennes sessions.' },
           { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement.' },
           { title: 'Ordre des établissements', description: 'Réorganiser l’ordre partagé entre Paramètres et Planning.' }
         ]
@@ -152,7 +153,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         description: 'Administrer les accès sans exposer les secrets aux autres utilisateurs.',
         items: [
           { title: 'Établissements 4escape', description: 'Ajouter, tester, modifier et synchroniser plusieurs plateformes et leurs locaux.' },
-          { title: 'Comptes et rôles', description: 'Gérer affiliations, identités GM, droits administrateur et appareils Push dans des sections repliables exclusives.' },
+          { title: 'Comptes et rôles', description: 'Gérer affiliations, identités GM, droits administrateur et appareils Push, puis envoyer un email de réinitialisation ou définir directement un nouveau mot de passe.' },
           { title: 'Notification personnalisée', description: 'Envoyer un titre et un contenu à plusieurs comptes, avec sélection multiple et actions Tout sélectionner / Tout désélectionner.' },
           { title: 'Aperçu utilisateur', description: 'Contrôler l’expérience d’un compte existant ou d’un nouveau compte sans perdre la session administrateur.' }
         ]
@@ -162,7 +163,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         title: 'Personnalisation et suivi',
         description: 'Piloter les tâches automatiques et diagnostiquer les échanges.',
         items: [
-          { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités ; dans Planning, actualiser manuellement le seul jour J ou tout le cache.' },
+          { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités ; dans Planning, actualiser manuellement toutes les sessions de tous les GMs du seul jour J ou tout le cache.' },
           { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic, avec dates relatives, heures comme 18h30 et conditions si/sinon validées directement dans l’aperçu.' },
           { title: 'Historique des notifications', description: 'Voir le compteur des nouvelles erreurs, leurs détails par appareil, l’ordre reçu/envoyé stable à minute égale, les ouvrir préfiltrées, filtrer et paginer, puis relancer chaque envoi avec une relance marquée en bleu.' },
           { title: 'API externe', description: 'Gérer une clé API chiffrée, préremplir escape et GM depuis la Vue Planning, tester les Stats multi-mois et exploiter by_date / by_room avec durées et tarifs uniques par salle.' },

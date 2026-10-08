@@ -104,6 +104,15 @@ describe('PWA branding assets', () => {
     expect(pushRoute).toContain('`4gms-test-${Date.now()}`')
   })
 
+  it('replaces duplicate planning notifications instead of creating Android group placeholders', () => {
+    const notificationService = readAsset('src/backend/services/notificationService.ts')
+
+    expect(notificationService).toContain('tag: `planning-${item.cacheKey}`')
+    expect(notificationService).toContain('tag: `planning-closure-${item.cacheKey}`')
+    expect(notificationService).toContain('tag: `planning-assignment-${item.cacheKey}`')
+    expect(notificationService).not.toMatch(/planning[^`]*\$\{Date\.now\(\)\}/)
+  })
+
   it('checks for a waiting PWA update immediately after registration', () => {
     const pwaSource = readAsset('src/frontend/pwa.ts')
     const appSource = readAsset('src/frontend/App.vue')

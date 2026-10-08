@@ -816,11 +816,16 @@ const refreshPlanning = async (scope: 'today' | 'all') => {
   syncing.value = true
   syncingScope.value = scope
   error.value = ''
+  const locationId = selectedLocation.value.id
 
   try {
     const endpoint = scope === 'today' ? 'sync-planning-today' : 'sync-planning'
-    await apiRequest(`/api/admin/locations/${selectedLocation.value.id}/${endpoint}`, { method: 'POST' })
+    await apiRequest(`/api/admin/locations/${locationId}/${endpoint}`, { method: 'POST' })
+    planningMemory.delete(locationId)
     await loadPlanningCache()
+    if (fullPlanningModalOpen.value) {
+      await loadFullPlanning(locationId, true, fullPlanningDayKey.value || getDefaultFullPlanningDayKey())
+    }
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible d’actualiser le planning')
   } finally {
@@ -1734,11 +1739,12 @@ const getBookingUrl = (item: PlanningItem) => {
     return ''
   }
 
+  const query = new URLSearchParams({ returnTab: 'planning', start: item.start })
   if (item.bookingId) {
-    return `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}?returnTab=planning`
+    return `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}?${query}`
   }
 
-  return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}?returnTab=planning`
+  return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}?${query}`
 }
 
 // Explain or launch one personal 4escape planning action without ever exposing admin credentials.

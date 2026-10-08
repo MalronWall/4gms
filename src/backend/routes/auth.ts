@@ -13,12 +13,14 @@ import { hashSecret, verifySecret } from '../lib/password.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { normalizeEmail, validatePassword, validateRegistrationCode } from '../lib/validation.js'
 import { LogService } from '../services/logService.js'
+import type { PasswordResetActions } from '../services/passwordResetService.js'
 
 
 interface AuthBody {
   email?: unknown
   password?: unknown
   registrationCode?: unknown
+  token?: unknown
 }
 
 // Convert unknown validation failures into concise client-facing errors.
@@ -32,7 +34,8 @@ export const registerAuthRoutes = (
   app: FastifyInstance,
   database: AppDatabase,
   config: AppConfig,
-  logService: LogService
+  logService: LogService,
+  passwordResetService: PasswordResetActions
 ) => {
   app.get('/api/setup/status', async () => ({
     needsSetup: countUsers(database) === 0
@@ -159,6 +162,41 @@ export const registerAuthRoutes = (
         email: row.email,
         isAdmin: row.is_admin === 1
       }
+    }
+  })
+
+  app.post('/api/auth/password-reset/request', {
+    config: { rateLimit: { max: 3, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    try {
+      const email = normalizeEmail((request.body as AuthBody).email)
+
+      if (!passwordResetService.isEmailConfigured()) {
+        return reply.code(409).send({ message: 'La récupération du mot de passe par email n’est pas encore configurée' })
+      }
+
+      await passwordResetService.sendForEmail(email)
+      return {
+        success: true,
+        message: 'Si un compte correspond à cette adresse, un email de réinitialisation vient d’être envoyé.'
+      }
+    } catch (error) {
+      logService.write('error', 'auth', 'Échec de demande de réinitialisation du mot de passe', {
+        message: error instanceof Error ? error.message : 'Erreur inconnue'
+      })
+      return sendValidationError(reply, error)
+    }
+  })
+
+  app.post('/api/auth/password-reset/confirm', {
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    try {
+      const body = request.body as AuthBody
+      await passwordResetService.resetPassword(body.token, body.password)
+      return { success: true, message: 'Ton mot de passe a été modifié. Tu peux maintenant te connecter.' }
+    } catch (error) {
+      return sendValidationError(reply, error)
     }
   })
 

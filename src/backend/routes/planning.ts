@@ -51,6 +51,7 @@ interface PlanningItemParams extends LocationIdParams {
 
 interface BookingLauncherQuery {
   returnTab?: string
+  start?: string
 }
 
 interface FullPlanningQuery {
@@ -67,6 +68,13 @@ const parseLocationId = (value: string) => {
   }
 
   return id
+}
+
+// Accept a planning timestamp supplied by the rendered global schedule only as a date fallback.
+const parseLauncherStart = (value: unknown) => {
+  if (typeof value !== 'string') return null
+  const start = value.trim()
+  return /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/.test(start) ? start : null
 }
 
 // Administrators can access every configured escape; normal users only see code-unlocked affiliations.
@@ -656,21 +664,15 @@ export const registerPlanningRoutes = (
         return reply.code(403).type('text/plain').send('Cet établissement ne fait pas partie de tes affiliations')
       }
 
-      const gmExternalId = getUserGmProfile(database, user.id, locationId)
-      const members = listGmMembers(database, locationId)
-
-      if (!gmExternalId || !getUserLocationVerifiedAt(database, user.id, locationId)) {
+      if (!getUserLocationVerifiedAt(database, user.id, locationId)) {
         return reply.code(403).type('text/plain').send('Affiliation 4escape non configurée')
       }
 
-      const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
-      const planningItem = listPlanningCache(database, locationId).find(item =>
-        item.cacheKey === cacheKey
-        && item.gmExternalIds.some(id => aliases.has(id))
-      )
+      const planningItem = listPlanningCache(database, locationId).find(item => item.cacheKey === cacheKey)
+      const launcherStart = planningItem?.start || parseLauncherStart(request.query.start)
 
-      if (!planningItem) {
-        return reply.code(403).type('text/plain').send('Ce créneau ne fait pas partie de ton planning')
+      if (!launcherStart) {
+        return reply.code(404).type('text/plain; charset=utf-8').send('Créneau introuvable')
       }
 
       if (!hasUserEscapeCredentials(database, user.id, locationId)) {
@@ -706,7 +708,7 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: getFourEscapePlanningDate(planningItem.start),
+        date: getFourEscapePlanningDate(launcherStart),
         appReturnPath: getLauncherReturnPath(request.query.returnTab, locationId)
       })
 
@@ -745,24 +747,17 @@ export const registerPlanningRoutes = (
         return reply.code(403).type('text/plain').send('Cet établissement ne fait pas partie de tes affiliations')
       }
 
-      const gmExternalId = getUserGmProfile(database, user.id, locationId)
-      const members = listGmMembers(database, locationId)
-
-      if (!gmExternalId || !getUserLocationVerifiedAt(database, user.id, locationId)) {
+      if (!getUserLocationVerifiedAt(database, user.id, locationId)) {
         return reply.code(403).type('text/plain').send('Affiliation 4escape non configurée')
       }
 
-      const aliases = new Set(resolveGmExternalIds(members, gmExternalId))
-      const cachedItem = listPlanningCache(database, locationId).find(item =>
-        item.bookingId === bookingId
-        && item.gmExternalIds.some(id => aliases.has(id))
-      )
+      const cachedItem = listPlanningCache(database, locationId).find(item => item.bookingId === bookingId)
       const historicalItem = findPlanningHistoryBooking(database, locationId, bookingId)
-      const bookingItem = cachedItem
-        || (historicalItem && historicalItem.gmExternalIds.some(id => aliases.has(id)) ? historicalItem : null)
+      const bookingItem = cachedItem || historicalItem
+      const launcherStart = bookingItem?.start || parseLauncherStart(request.query.start)
 
-      if (!bookingItem) {
-        return reply.code(403).type('text/plain').send('Cette réservation ne fait pas partie de ton planning ou de tes statistiques')
+      if (!launcherStart) {
+        return reply.code(404).type('text/plain; charset=utf-8').send('Réservation introuvable')
       }
 
       if (!hasUserEscapeCredentials(database, user.id, locationId)) {
@@ -798,7 +793,7 @@ export const registerPlanningRoutes = (
         username: credentials.username,
         password: credentials.password,
         premiseId: loginPremiseId,
-        date: getFourEscapePlanningDate(bookingItem.start),
+        date: getFourEscapePlanningDate(launcherStart),
         appReturnPath: getLauncherReturnPath(request.query.returnTab, locationId)
       })
 

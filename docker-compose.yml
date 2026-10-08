@@ -14,5 +14,13 @@ services:
       APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:noreply@4gms.local}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      PASSWORD_RESET_TTL_MINUTES: ${PASSWORD_RESET_TTL_MINUTES:-60}
     volumes:
       - ./data:/data

@@ -38,7 +38,8 @@ describe('v1.0 UX regressions', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const planningRoute = read('src/backend/routes/planning.ts')
 
-    expect(planning).toContain("return `/api/planning/locations/${location.id}/items/${encodeURIComponent(item.cacheKey)}?returnTab=planning`")
+    expect(planning).toContain("new URLSearchParams({ returnTab: 'planning', start: item.start })")
+    expect(planning).toContain('items/${encodeURIComponent(item.cacheKey)}?${query}`')
     expect(stats).toContain("`/api/planning/locations/${selectedLocationId.value}/bookings/${encodeURIComponent(item.bookingId)}?returnTab=stats`")
     expect(planningRoute).toContain('const returnTo = `/admin/planning?date=${encodeURIComponent(input.date)}`')
     expect(planningRoute).not.toContain("searchParams.set('bookingId'")

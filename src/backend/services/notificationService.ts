@@ -310,7 +310,7 @@ export class NotificationService {
       previousStatus,
       currentStatus
     ), {
-      tag: `planning-${item.cacheKey}-${Date.now()}`
+      tag: `planning-${item.cacheKey}`
     })
 
     return this.sendToUser(userId, payload)
@@ -335,7 +335,7 @@ export class NotificationService {
     variables.statut = item.isClosing ? 'FERMÉ' : 'OUVERT'
     variables.statut_precedent = item.isClosing ? 'OUVERT' : 'FERMÉ'
     const payload = this.buildTemplatePayload('planningClosure', variables, {
-      tag: `planning-closure-${item.cacheKey}-${Date.now()}`
+      tag: `planning-closure-${item.cacheKey}`
     })
 
     return this.sendToUser(userId, payload)
@@ -362,7 +362,7 @@ export class NotificationService {
       type_attribution: assignmentType
     }
     const payload = this.buildTemplatePayload('planningAssignment', variables, {
-      tag: `planning-assignment-${item.cacheKey}-${Date.now()}`
+      tag: `planning-assignment-${item.cacheKey}`
     })
 
     return this.sendToUser(userId, payload)

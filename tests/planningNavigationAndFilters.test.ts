@@ -253,7 +253,7 @@ describe('Planning navigation, focus and visibility', () => {
 
     expect(planning).not.toContain('target="_blank"')
     expect(stats).not.toContain('target="_blank"')
-    expect(planning).toContain('?returnTab=planning')
+    expect(planning).toContain("new URLSearchParams({ returnTab: 'planning', start: item.start })")
     expect(stats).toContain('?returnTab=stats')
     expect(route).toContain("value === 'stats' ? 'stats' : 'planning'")
     expect(route).toContain("const markerKey = '4gms-launcher:' + location.pathname + ':' + launcherReturnTab")
