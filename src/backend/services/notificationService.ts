@@ -226,6 +226,7 @@ export class NotificationService {
         batchId: options.historyBatchId ?? null,
         url: payload.url ?? null,
         isRetry: options.isRetry,
+        devices,
         createdAt: historyCreatedAt
       })
 
@@ -241,6 +242,7 @@ export class NotificationService {
           batchId: options.historyBatchId ?? null,
           url: payload.url ?? null,
           isRetry: options.isRetry,
+          devices,
           createdAt: historyCreatedAt
         })
       }

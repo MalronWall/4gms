@@ -6957,6 +6957,83 @@ h3 {
   text-transform: uppercase;
 }
 
+.admin-notification-history-devices {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+}
+
+.admin-notification-history-devices-heading,
+.notification-history-recipient-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-notification-history-devices-heading > strong,
+.notification-history-recipient-devices > strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.notification-history-device-count {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+  font-size: 0.72rem;
+  font-weight: 900;
+  text-align: center;
+}
+
+.notification-history-device-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 7px;
+}
+
+.notification-history-device-row {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-raised);
+}
+
+.notification-history-device-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.notification-history-device-copy > strong {
+  font-size: 0.8rem;
+}
+
+.notification-history-device-copy > small {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.notification-history-device-row > .status-pill {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
 .notification-history-recipient-row .admin-notification-history-error {
   flex: 1 0 100%;
   width: 100%;
@@ -7003,10 +7080,7 @@ h3 {
 }
 
 .notification-history-recipient-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
   gap: 12px;
   min-width: 0;
   padding: 10px 12px;
@@ -7015,9 +7089,21 @@ h3 {
   background: var(--surface-raised);
 }
 
-.notification-history-recipient-row > span:first-child {
+.notification-history-recipient-heading > span:first-child {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.notification-history-recipient-devices {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.notification-history-recipient-devices .notification-history-device-list {
+  grid-template-columns: 1fr;
 }
 
 .notification-device-warning-overlay {

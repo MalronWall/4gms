@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, X } from 'lucide-vue-next'
+import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, Smartphone, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
@@ -22,6 +22,7 @@ import type {
   AdminOtherSyncSetting,
   AdminOtherSyncUnit,
   AdminOtherSyncWeekday,
+  AdminNotificationHistoryDevice,
   AdminNotificationHistoryEntry,
   AdminUser,
   AdminUserLocation,
@@ -1659,6 +1660,35 @@ const toggleNotificationTemplate = (key: keyof NotificationTemplates, event: Eve
 
 // Format one history direction from the selected user's point of view.
 const formatNotificationHistoryDirection = (direction: NotificationHistoryDirection) => direction === 'sent' ? 'Envoyée' : 'Reçue'
+
+type DisplayedNotificationHistoryDevice = AdminNotificationHistoryDevice & { recipientEmail?: string }
+
+// Expose every targeted device on the card, retaining its recipient for grouped user-triggered sends.
+const getNotificationHistoryDevices = (entry: AdminNotificationHistoryEntry): DisplayedNotificationHistoryDevice[] => {
+  if (entry.direction === 'received') return entry.devices ?? []
+
+  const recipientDevices = entry.recipients.flatMap(recipient => (recipient.devices ?? []).map(device => ({
+    ...device,
+    recipientEmail: recipient.email
+  })))
+  return recipientDevices.length > 0 ? recipientDevices : entry.devices ?? []
+}
+
+// An empty persisted array means the send was recorded but no active Push device existed; null denotes legacy history.
+const hasNotificationHistoryDeviceData = (entry: AdminNotificationHistoryEntry) => Array.isArray(entry.devices)
+  || entry.recipients.some(recipient => Array.isArray(recipient.devices))
+
+const formatNotificationHistoryDeviceStatus = (status: AdminNotificationHistoryDevice['status']) => {
+  if (status === 'accepted') return 'Accepté'
+  if (status === 'expired') return 'Expiré'
+  return 'Échec'
+}
+
+const getNotificationHistoryDeviceStatusClass = (status: AdminNotificationHistoryDevice['status']) => {
+  if (status === 'accepted') return 'status-ok'
+  if (status === 'expired') return 'status-warning'
+  return 'status-danger'
+}
 
 // Open the recipient list for one user-triggered notification action.
 const openNotificationHistoryRecipients = (entry: AdminNotificationHistoryEntry) => {
@@ -4043,6 +4073,29 @@ onUnmounted(() => {
             </div>
             <strong class="admin-notification-history-title">{{ entry.title }}</strong>
             <p class="admin-notification-history-body">{{ entry.body }}</p>
+            <div class="admin-notification-history-devices">
+              <div class="admin-notification-history-devices-heading">
+                <strong><Smartphone :size="15" aria-hidden="true" /> Appareils ciblés</strong>
+                <span v-if="getNotificationHistoryDevices(entry).length" class="notification-history-device-count">{{ getNotificationHistoryDevices(entry).length }}</span>
+              </div>
+              <div v-if="getNotificationHistoryDevices(entry).length" class="notification-history-device-list">
+                <div
+                  v-for="(device, deviceIndex) in getNotificationHistoryDevices(entry)"
+                  :key="`${device.recipientEmail || entry.userEmail}-${device.label}-${deviceIndex}`"
+                  class="notification-history-device-row"
+                >
+                  <span class="notification-history-device-copy">
+                    <strong>{{ device.label }}</strong>
+                    <small v-if="device.recipientEmail">{{ device.recipientEmail }}</small>
+                    <small v-if="device.message">{{ device.message }}</small>
+                  </span>
+                  <span class="status-pill" :class="getNotificationHistoryDeviceStatusClass(device.status)">{{ formatNotificationHistoryDeviceStatus(device.status) }}</span>
+                </div>
+              </div>
+              <span v-else class="muted compact">
+                {{ hasNotificationHistoryDeviceData(entry) ? 'Aucun appareil Push actif' : 'Information indisponible pour cet ancien envoi' }}
+              </span>
+            </div>
             <p v-if="entry.errorMessage" class="admin-notification-history-error">
               <strong>Détail de l’erreur</strong>
               <span>{{ entry.errorMessage }}</span>
@@ -4078,8 +4131,23 @@ onUnmounted(() => {
           <p class="muted compact"><strong>{{ notificationHistoryRecipientsEntry.userEmail }}</strong> a déclenché cette notification pour {{ notificationHistoryRecipientsEntry.recipients.length }} utilisateur{{ notificationHistoryRecipientsEntry.recipients.length > 1 ? 's' : '' }}.</p>
           <div class="notification-history-recipient-list">
             <div v-for="recipient in notificationHistoryRecipientsEntry.recipients" :key="recipient.userId" class="notification-history-recipient-row">
-              <span>{{ recipient.email }}</span>
-              <span class="status-pill" :class="recipient.status === 'ok' ? 'status-ok' : 'status-danger'">{{ recipient.status === 'ok' ? 'OK' : 'Error' }}</span>
+              <div class="notification-history-recipient-heading">
+                <span>{{ recipient.email }}</span>
+                <span class="status-pill" :class="recipient.status === 'ok' ? 'status-ok' : 'status-danger'">{{ recipient.status === 'ok' ? 'OK' : 'Error' }}</span>
+              </div>
+              <div class="notification-history-recipient-devices">
+                <strong><Smartphone :size="14" aria-hidden="true" /> Appareils ciblés</strong>
+                <div v-if="recipient.devices?.length" class="notification-history-device-list">
+                  <div v-for="(device, deviceIndex) in recipient.devices" :key="`${device.label}-${deviceIndex}`" class="notification-history-device-row">
+                    <span class="notification-history-device-copy">
+                      <strong>{{ device.label }}</strong>
+                      <small v-if="device.message">{{ device.message }}</small>
+                    </span>
+                    <span class="status-pill" :class="getNotificationHistoryDeviceStatusClass(device.status)">{{ formatNotificationHistoryDeviceStatus(device.status) }}</span>
+                  </div>
+                </div>
+                <span v-else class="muted compact">{{ Array.isArray(recipient.devices) ? 'Aucun appareil Push actif' : 'Information indisponible pour cet ancien envoi' }}</span>
+              </div>
               <small v-if="recipient.errorMessage" class="admin-notification-history-error">{{ recipient.errorMessage }}</small>
             </div>
           </div>

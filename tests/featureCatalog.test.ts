@@ -122,7 +122,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('enregistrer automatiquement ses accès chiffrés')
     expect(searchableCatalog).toContain('conditions si/sinon')
     expect(searchableCatalog).toContain('aperçu photo stable')
-    expect(searchableCatalog).toContain('détails par appareil')
+    expect(searchableCatalog).toContain('appareils ciblés')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')
     expect(searchableCatalog).toContain('Parties à enregistrer')
     expect(searchableCatalog).toContain('Planning entier')

@@ -166,12 +166,21 @@ export interface AdminExternalApiResponse {
 
 export type NotificationHistoryDirection = 'sent' | 'received'
 export type NotificationHistoryStatus = 'ok' | 'error'
+export type NotificationHistoryDeviceStatus = 'accepted' | 'expired' | 'failed'
+
+export interface AdminNotificationHistoryDevice {
+  label: string
+  status: NotificationHistoryDeviceStatus
+  statusCode: number | null
+  message: string | null
+}
 
 export interface AdminNotificationHistoryRecipient {
   userId: number
   email: string
   status: NotificationHistoryStatus
   errorMessage: string | null
+  devices: AdminNotificationHistoryDevice[] | null
 }
 
 export interface AdminNotificationHistoryEntry {
@@ -183,6 +192,7 @@ export interface AdminNotificationHistoryEntry {
   counterpartUserId: number | null
   counterpartEmail: string | null
   recipients: AdminNotificationHistoryRecipient[]
+  devices: AdminNotificationHistoryDevice[] | null
   title: string
   body: string
   errorMessage: string | null

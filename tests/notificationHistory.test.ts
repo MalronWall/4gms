@@ -34,6 +34,7 @@ describe('administrator notification history', () => {
       .mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }))
 
     try {
+      const senderUserId = createUser(database, 'delivery-sender@example.com', 'hash', false)
       const userId = createUser(database, 'delivery-report@example.com', 'hash', false)
       upsertPushSubscription(database, userId, {
         endpoint: 'https://push.example.test/active',
@@ -57,7 +58,10 @@ describe('administrator notification history', () => {
         userAgent: null
       })
       const service = new NotificationService(dataDir, database, logService)
-      const report = await service.sendToUserDetailed(userId, { title: 'Test', body: 'Diagnostic' })
+      const report = await service.sendToUserDetailed(userId, { title: 'Test', body: 'Diagnostic' }, {
+        senderUserId,
+        historyBatchId: 'delivery-devices'
+      })
 
       expect(report).toEqual({
         registeredDevices: 3,
@@ -83,6 +87,12 @@ describe('administrator notification history', () => {
         'Pixel actif',
         'Safari refusé'
       ])
+      const receivedEntry = listNotificationHistory(database, { userSearch: 'delivery-report@', direction: 'received' })[0]
+      const sentEntry = listNotificationHistory(database, { userSearch: 'delivery-sender@', direction: 'sent' })[0]
+      expect(receivedEntry?.devices).toEqual(report.devices)
+      expect(sentEntry?.devices).toEqual(report.devices)
+      expect(sentEntry?.recipients[0]?.devices).toEqual(report.devices)
+      expect(listNotificationHistory(database, { direction: 'received', search: 'Pixel actif' })).toHaveLength(1)
     } finally {
       sendNotification.mockRestore()
       database.close()
@@ -119,16 +129,18 @@ describe('administrator notification history', () => {
         body: 'Message test'
       }))
       expect(sentEntries[0]?.recipients).toEqual([
-        expect.objectContaining({ userId: secondRecipientUserId, email: 'second@example.com', status: 'error' }),
-        expect.objectContaining({ userId: firstRecipientUserId, email: 'first@example.com', status: 'error' })
+        expect.objectContaining({ userId: secondRecipientUserId, email: 'second@example.com', status: 'error', devices: [] }),
+        expect.objectContaining({ userId: firstRecipientUserId, email: 'first@example.com', status: 'error', devices: [] })
       ])
+      expect(sentEntries[0]?.devices).toEqual([])
 
       expect(listNotificationHistory(database, { userSearch: 'first@', direction: 'received' })).toEqual([
         expect.objectContaining({
           userId: firstRecipientUserId,
           direction: 'received',
           counterpartUserId: senderUserId,
-          counterpartEmail: 'sender@example.com'
+          counterpartEmail: 'sender@example.com',
+          devices: []
         })
       ])
       expect(listNotificationHistory(database, { userSearch: 'second@', direction: 'received' })).toHaveLength(1)
@@ -156,7 +168,8 @@ describe('administrator notification history', () => {
           direction: 'received',
           counterpartUserId: null,
           counterpartEmail: null,
-          errorMessage: MISSING_PUSH_DEVICE_ERROR_MESSAGE
+          errorMessage: MISSING_PUSH_DEVICE_ERROR_MESSAGE,
+          devices: []
         })
       ])
       expect(getLatestNotificationDeviceError(database, recipientUserId)).toEqual(expect.objectContaining({
@@ -172,6 +185,7 @@ describe('administrator notification history', () => {
         body: 'Livraison rétablie'
       })
       expect(getLatestNotificationDeviceError(database, recipientUserId)).toBeUndefined()
+      expect(listNotificationHistory(database, { userSearch: 'recipient@', direction: 'received' })[0]?.devices).toBeNull()
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
@@ -435,6 +449,11 @@ describe('administrator notification history', () => {
     expect(admin).toContain('notificationHistoryUnreadErrors')
     expect(admin).toContain('notification-history-retry-chip')
     expect(admin).toContain('aria-label="Relancer cette notification"')
+    expect(admin).toContain('Appareils ciblés')
+    expect(admin).toContain('Information indisponible pour cet ancien envoi')
+    expect(admin).toContain('recipient.devices?.length')
+    expect(styles).toContain('.notification-history-device-list')
+    expect(notificationService).toContain('devices,')
     expect(styles).toMatch(/\.notification-direction-sent\s*\{[\s\S]*?background:\s*var\(--blue-bg\);[\s\S]*?color:\s*var\(--blue\);/)
     expect(styles).toMatch(/\.notification-direction-received\s*\{[\s\S]*?background:\s*var\(--success-bg\);[\s\S]*?color:\s*var\(--success\);/)
     expect(notificationService).toContain('if (options.senderUserId)')

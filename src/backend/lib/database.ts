@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
-import type { AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningOrderComment, PlanningViewMode, SessionReminderPreference, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
+import type { AdminNotificationHistoryDevice, AdminNotificationHistoryEntry, AdminUser, AuthenticatedUser, AvailabilityCatalog, AvailabilityCatalogOption, EscapeLocation, EscapePremise, GmMember, NotificationHistoryDirection, NotificationHistoryStatus, PlanningField, PlanningItem, PlanningOrderComment, PlanningViewMode, SessionReminderPreference, ThemeBackground, ThemePrimaryColor, UserPlanningPreferences } from '../types.js'
 import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, parseSessionReminderPreferences, readSessionReminderPreferences } from '../services/sessionReminderPreferences.js'
 
 export type AppDatabase = Database.Database
@@ -451,6 +451,7 @@ export const createDatabase = (dataDir: string) => {
       batch_id TEXT,
       url TEXT,
       is_retry INTEGER NOT NULL DEFAULT 0,
+      devices_json TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (counterpart_user_id) REFERENCES users(id) ON DELETE SET NULL
@@ -718,6 +719,10 @@ export const createDatabase = (dataDir: string) => {
 
   if (!notificationHistoryColumns.some(column => column.name === 'is_retry')) {
     database.exec('ALTER TABLE notification_history ADD COLUMN is_retry INTEGER NOT NULL DEFAULT 0')
+  }
+
+  if (!notificationHistoryColumns.some(column => column.name === 'devices_json')) {
+    database.exec('ALTER TABLE notification_history ADD COLUMN devices_json TEXT')
   }
 
   database.exec(`
@@ -2795,6 +2800,32 @@ export const listLocationNotificationPreferences = (database: AppDatabase, locat
 
 export const MISSING_PUSH_DEVICE_ERROR_MESSAGE = 'Aucun appareil Push actif pour ce compte'
 
+const NOTIFICATION_HISTORY_DEVICE_STATUSES = new Set(['accepted', 'expired', 'failed'])
+
+// Decode stored delivery snapshots defensively so a malformed legacy value never breaks the history screen.
+const parseNotificationHistoryDevices = (value: string | null): AdminNotificationHistoryDevice[] | null => {
+  if (value === null) return null
+
+  try {
+    const parsed = JSON.parse(value) as unknown
+    if (!Array.isArray(parsed)) return null
+
+    const isValid = parsed.every(device => {
+      if (!device || typeof device !== 'object') return false
+      const candidate = device as Record<string, unknown>
+      return typeof candidate.label === 'string'
+        && typeof candidate.status === 'string'
+        && NOTIFICATION_HISTORY_DEVICE_STATUSES.has(candidate.status)
+        && (candidate.statusCode === null || typeof candidate.statusCode === 'number')
+        && (candidate.message === null || typeof candidate.message === 'string')
+    })
+
+    return isValid ? parsed as AdminNotificationHistoryDevice[] : null
+  } catch {
+    return null
+  }
+}
+
 // Store one user-facing notification history entry without coupling delivery code to SQL details.
 export const createNotificationHistoryEntry = (
   database: AppDatabase,
@@ -2809,12 +2840,13 @@ export const createNotificationHistoryEntry = (
     batchId?: string | null
     url?: string | null
     isRetry?: boolean
+    devices?: AdminNotificationHistoryDevice[] | null
     createdAt?: string
   }
 ) => database.prepare(`
   INSERT INTO notification_history (
-    user_id, direction, status, counterpart_user_id, title, body, error_message, batch_id, url, is_retry, created_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    user_id, direction, status, counterpart_user_id, title, body, error_message, batch_id, url, is_retry, devices_json, created_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `).run(
   entry.userId,
   entry.direction,
@@ -2826,6 +2858,7 @@ export const createNotificationHistoryEntry = (
   entry.batchId ?? null,
   entry.url ?? null,
   entry.isRetry ? 1 : 0,
+  entry.devices === undefined || entry.devices === null ? null : JSON.stringify(entry.devices),
   entry.createdAt ?? new Date().toISOString()
 ).lastInsertRowid
 
@@ -2979,6 +3012,7 @@ export const listNotificationHistory = (
     body: string
     errorMessage: string | null
     isRetry: number
+    devicesJson: string | null
     createdAt: string
   }
 
@@ -3017,6 +3051,7 @@ export const listNotificationHistory = (
         history.body,
         history.error_message AS errorMessage,
         history.is_retry AS isRetry,
+        history.devices_json AS devicesJson,
         history.created_at AS createdAt
       FROM notification_history AS history
       INNER JOIN users ON users.id = history.user_id
@@ -3034,6 +3069,7 @@ export const listNotificationHistory = (
       counterpartUserId: row.counterpartUserId,
       counterpartEmail: row.counterpartEmail,
       recipients: [],
+      devices: parseNotificationHistoryDevices(row.devicesJson),
       title: row.title,
       body: row.body,
       errorMessage: row.errorMessage,
@@ -3065,6 +3101,7 @@ export const listNotificationHistory = (
         history.body,
         history.error_message AS errorMessage,
         history.is_retry AS isRetry,
+        history.devices_json AS devicesJson,
         history.created_at AS createdAt
       FROM notification_history AS history
       INNER JOIN users ON users.id = history.user_id
@@ -3089,6 +3126,7 @@ export const listNotificationHistory = (
           counterpartUserId: null,
           counterpartEmail: null,
           recipients: [],
+          devices: null,
           title: row.title,
           body: row.body,
           errorMessage: row.errorMessage,
@@ -3103,7 +3141,8 @@ export const listNotificationHistory = (
           userId: row.counterpartUserId,
           email: row.counterpartEmail,
           status: row.status,
-          errorMessage: row.errorMessage
+          errorMessage: row.errorMessage,
+          devices: parseNotificationHistoryDevices(row.devicesJson)
         })
       }
 
@@ -3118,13 +3157,17 @@ export const listNotificationHistory = (
       .filter(entry => status === 'all' || entry.status === status)
       .map(entry => {
         const failedRecipients = entry.recipients.filter(recipient => recipient.status === 'error')
+        const recipientsWithKnownDevices = entry.recipients.filter(recipient => recipient.devices !== null)
+        const devices = recipientsWithKnownDevices.length > 0
+          ? recipientsWithKnownDevices.flatMap(recipient => recipient.devices ?? [])
+          : null
         const errorMessage = entry.status === 'error'
           ? failedRecipients.length === 1
             ? failedRecipients[0]?.errorMessage || entry.errorMessage
             : `${failedRecipients.length} destinataire${failedRecipients.length > 1 ? 's' : ''} en erreur sur ${entry.recipients.length}`
           : null
 
-        return { ...entry, errorMessage }
+        return { ...entry, devices, errorMessage }
       })
 
     entries.push(...sentEntries)
@@ -3137,7 +3180,12 @@ export const listNotificationHistory = (
       entry.title,
       entry.body,
       entry.errorMessage || '',
-      ...entry.recipients.flatMap(recipient => [recipient.email, recipient.errorMessage || ''])
+      ...(entry.devices ?? []).flatMap(device => [device.label, device.message || '']),
+      ...entry.recipients.flatMap(recipient => [
+        recipient.email,
+        recipient.errorMessage || '',
+        ...(recipient.devices ?? []).flatMap(device => [device.label, device.message || ''])
+      ])
     ].some(value => value.toLocaleLowerCase('fr').includes(search)))
     .sort((left, right) => {
       const displayedMinuteComparison = right.createdAt.slice(0, 16).localeCompare(left.createdAt.slice(0, 16))
