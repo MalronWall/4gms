@@ -1,5 +1,8 @@
 const CACHE_NAME = '4gms-shell-v__4GMS_VERSION__-__4GMS_BUILD_ID__'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg', '/icons/notification-badge.png']
+const NOTIFICATION_BADGE = '/icons/notification-badge.png'
+const MULTIPLE_NOTIFICATION_BADGE = '/icons/notification-badge-multiple.png'
+const GROUPED_NOTIFICATION_TAG = '4gms-grouped-notifications'
+const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg', NOTIFICATION_BADGE, MULTIPLE_NOTIFICATION_BADGE]
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.
 self.addEventListener('install', event => {
@@ -62,6 +65,60 @@ self.addEventListener('fetch', event => {
   )
 })
 
+const readNotificationTags = notification => {
+  const storedTags = notification.data?.notificationTags
+  if (Array.isArray(storedTags)) return storedTags.filter(tag => typeof tag === 'string' && tag)
+  return notification.tag && notification.tag !== GROUPED_NOTIFICATION_TAG ? [notification.tag] : []
+}
+
+const readNotificationCount = notification => {
+  const storedCount = Number(notification.data?.notificationCount)
+  return Number.isInteger(storedCount) && storedCount > 0 ? storedCount : 1
+}
+
+// Keep one branded status-bar entry when several distinct 4GMs notifications are active.
+const displayPushNotification = async (payload, actions) => {
+  const incomingTag = typeof payload.tag === 'string' && payload.tag ? payload.tag : '4gms-planning'
+  const activeNotifications = typeof self.registration.getNotifications === 'function'
+    ? await self.registration.getNotifications()
+    : []
+  const notificationTags = new Set(activeNotifications.flatMap(readNotificationTags))
+  notificationTags.add(incomingTag)
+  const notificationCount = Math.max(
+    notificationTags.size,
+    ...activeNotifications.map(readNotificationCount),
+    1
+  )
+  const hasMultipleNotifications = notificationCount > 1
+
+  if (hasMultipleNotifications) {
+    activeNotifications.forEach(notification => notification.close())
+  }
+
+  await self.registration.showNotification(payload.title, {
+    body: payload.body,
+    icon: '/icons/icon-192.png',
+    badge: hasMultipleNotifications ? MULTIPLE_NOTIFICATION_BADGE : NOTIFICATION_BADGE,
+    tag: hasMultipleNotifications ? GROUPED_NOTIFICATION_TAG : incomingTag,
+    renotify: true,
+    requireInteraction: payload.requireInteraction === true,
+    actions: actions.map(action => ({ action: action.action, title: action.title })),
+    data: {
+      url: payload.url || '/',
+      notificationCount,
+      notificationTags: [...notificationTags],
+      clickHandler: payload.clickHandler || { behavior: 'navigate', url: payload.url || '/' },
+      actionHandlers: Object.fromEntries(
+        actions
+          .filter(action => action && typeof action.action === 'string' && typeof action.behavior === 'string')
+          .map(action => [action.action, action])
+      )
+    }
+  })
+}
+
+let notificationDisplayQueue = Promise.resolve()
+
 // Display server-generated Web Push notifications even when the PWA is closed.
 self.addEventListener('push', event => {
   let payload = {
@@ -78,25 +135,9 @@ self.addEventListener('push', event => {
   }
 
   const actions = Array.isArray(payload.actions) ? payload.actions.slice(0, 2) : []
-
-  event.waitUntil(self.registration.showNotification(payload.title, {
-    body: payload.body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/notification-badge.png',
-    tag: payload.tag,
-    renotify: true,
-    requireInteraction: payload.requireInteraction === true,
-    actions: actions.map(action => ({ action: action.action, title: action.title })),
-    data: {
-      url: payload.url || '/',
-      clickHandler: payload.clickHandler || { behavior: 'navigate', url: payload.url || '/' },
-      actionHandlers: Object.fromEntries(
-        actions
-          .filter(action => action && typeof action.action === 'string' && typeof action.behavior === 'string')
-          .map(action => [action.action, action])
-      )
-    }
-  }))
+  const displayPromise = notificationDisplayQueue.then(() => displayPushNotification(payload, actions))
+  notificationDisplayQueue = displayPromise.catch(() => undefined)
+  event.waitUntil(displayPromise)
 })
 
 // Execute an action that replies to a GM alert without opening the application.

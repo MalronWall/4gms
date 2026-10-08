@@ -66,6 +66,7 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 - Si une demande entre réellement en conflit avec un comportement existant, prévenir explicitement avant de modifier ce comportement au lieu de provoquer une régression silencieuse.
 - Tous les boutons et liens interactifs doivent avoir un curseur adapté, notamment `pointer`.
 - L'interface doit rester mobile-first et responsive.
+- l’application verrouille son échelle à 100 % (pinch, double tap, molette et raccourcis de zoom), utilise toute la hauteur dynamique disponible sur iPhone/PWA avec `viewport-fit=cover` et respecte les safe areas ; maintenir les champs tactiles à au moins 16 px pour éviter le zoom automatique iOS au focus.
 - Sur PC, les onglets de navigation principaux sont en haut.
 - Sur mobile, conserver une navigation adaptée mobile-first.
 - Palette principale sombre, bordeaux/rouge inspirée Netflix avec accents jaunes lorsque cela correspond à l'interface existante.
@@ -142,7 +143,7 @@ Identité GM :
 - le rapprochement par identifiant 4escape stable est toujours préférable au rapprochement par nom ;
 - « Qui es-tu dans 4escape ? » et le planning dépendent de l'identité effective du compte 4GMs courant ;
 - dans Planning, `.identity-compact` est l'unique sélecteur d'identité : au clic il devient au même emplacement un input dropdown searchable, filtré en direct et insensible aux accents ; sélectionner une entrée sauvegarde immédiatement le GM, sans bouton `Valider` ni `.panel.identity-panel` ;
-- pour tout champ dont la valeur vient d’une liste, actuel ou futur, utiliser le composant partagé `CompactSearchSelector` avec le même principe compact/recherchable ; ne pas ajouter de `<select>` ni de `<datalist>` natif dans les vues Vue. Le composant gère aussi la multi-sélection et, quand pertinent, `Tout sélectionner` / `Tout désélectionner` ; maintenir le test global qui interdit la réintroduction de ces champs natifs ;
+- pour tout champ dont la valeur vient d’une liste, actuel ou futur, utiliser le composant partagé `CompactSearchSelector` avec le même principe compact/recherchable ; ne pas ajouter de `<select>` ni de `<datalist>` natif dans les vues Vue. Le composant gère aussi la multi-sélection et, quand pertinent, `Tout sélectionner` / `Tout désélectionner` ; un sélecteur simple se ferme après le choix, un sélecteur multiple reste ouvert pendant les choix, et tous se ferment sur un vrai clic/tap extérieur uniquement, jamais lorsqu’un appui extérieur devient un drag ou un scroll ; maintenir le test global qui interdit la réintroduction de ces champs natifs ;
 - Admin → Comptes → « Voir en tant que » doit vider les données en mémoire de l'ancien contexte puis recharger planning, identité 4escape, paramètres, Stats et temps réel pour l'utilisateur impersonné ;
 - « Revenir Admin » doit restaurer de la même façon le contexte de l'administrateur.
 
@@ -569,7 +570,7 @@ PWA :
 - installation explicitement proposée sur l'écran de connexion ;
 - prévoir les fallbacks iOS / navigateurs sans prompt natif ;
 - Service Worker pour cache, mise à jour et Web Push ;
-- utiliser pour `badge` des notifications Push le libellé monochrome complet `4GMs` sur fond transparent, distinct de l’icône carrée complète, afin que la barre d’état mobile affiche la marque au lieu d’un carré blanc ; les notifications de planning répétées gardent un `tag` stable par type et créneau pour remplacer un doublon au lieu de produire les icônes génériques d’un groupe Android ;
+- utiliser pour `badge` des notifications Push un pictogramme monochrome transparent composé du `4` au-dessus de `GMs`, distinct de l’icône carrée complète ; conserver un `tag` stable par événement pour remplacer les doublons, puis, dès que plusieurs notifications 4GMs distinctes sont actives, fermer leurs cartes système et les remplacer par une seule entrée portant le même pictogramme avec un petit `+` à côté du `4`, afin de ne jamais laisser Android substituer ses doubles carrés génériques ;
 - ne capturer / `preventDefault()` l'événement Chromium `beforeinstallprompt` que lorsque l'écran de connexion est réellement en mesure d'afficher l'action d'installation personnalisée, afin de ne pas supprimer inutilement le banner natif sur les autres écrans.
 
 Docker :

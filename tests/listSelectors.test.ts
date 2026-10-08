@@ -25,6 +25,7 @@ describe('shared searchable list selector', () => {
 
   it('keeps one reusable searchable component with multi-selection, bulk actions and optional clearing', () => {
     const selector = read('src/frontend/components/CompactSearchSelector.vue')
+    const identitySelector = read('src/frontend/components/IdentityCompactSelector.vue')
 
     expect(selector).toContain('multiple?: boolean')
     expect(selector).toContain('bulkActions?: boolean')
@@ -33,6 +34,9 @@ describe('shared searchable list selector', () => {
     expect(selector).toContain('Tout sélectionner')
     expect(selector).toContain('Tout désélectionner')
     expect(selector).toContain("normalize('NFD')")
+    expect(selector).toContain('useOutsideTapClose({')
+    expect(identitySelector).toContain('useOutsideTapClose({')
+    expect(selector).toMatch(/if \(!props\.multiple\)[\s\S]*?closeSelector\(\)/)
   })
 
   it('keeps Accounts panels exclusive and exposes the multi-recipient custom notification selector', () => {

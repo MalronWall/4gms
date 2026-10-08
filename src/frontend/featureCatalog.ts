@@ -76,7 +76,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Alertes pendant son service', description: 'Recevoir les alertes autour de sa plage de planning et entre deux parties.' },
           { title: 'Jours de soutien', description: 'Recevoir des alertes certains jours même sans partie prévue.' },
-          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard. Sur mobile, la barre d’état utilise le pictogramme monochrome 4GMs et les notifications de planning identiques se remplacent.' }
+          { title: 'Guide, récupération et test Push', description: 'Ouvrir le guide des autorisations, envoyer une notification de test, resynchroniser en arrière-plan l’appareil lorsqu’aucun appareil actif n’a reçu le dernier envoi ou demander à revoir cet avertissement plus tard. Sur mobile, la barre d’état utilise le pictogramme monochrome 4GMs avec le 4 au-dessus de GMs ; plusieurs notifications actives sont rassemblées sous la variante 4+ au-dessus de GMs.' }
         ]
       }
     ]
@@ -111,7 +111,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
           { title: 'Lien ou code d’invitation', description: 'Rejoindre un établissement depuis un code ou un lien partageable, y compris après installation mobile.' },
           { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer automatiquement ses accès chiffrés sans alourdir l’inscription, puis désactiver leur conservation depuis Paramètres si souhaité.' },
           { title: 'Mot de passe 4GMs', description: 'Recevoir par email un lien temporaire à usage unique en cas d’oubli, ou modifier directement son mot de passe depuis Paramètres > Établissements en conservant seulement la session active.' },
-          { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement.' },
+          { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement ; le menu reste ouvert pendant un drag ou un scroll et se ferme après un vrai clic extérieur.' },
           { title: 'Ordre des établissements', description: 'Réorganiser l’ordre partagé entre Paramètres et Planning.' }
         ]
       },
@@ -183,7 +183,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         title: 'Installation et mises à jour',
         description: 'La PWA conserve les parcours utiles entre navigateur et application installée.',
         items: [
-          { title: 'Installation mobile', description: 'Installer 4GMs sur l’écran d’accueil avec conservation d’un code d’invitation en attente.' },
+          { title: 'Installation mobile', description: 'Installer 4GMs sur l’écran d’accueil avec conservation d’un code d’invitation en attente, viewport plein écran adapté aux safe areas iPhone et zoom verrouillé à 100 %.' },
           { title: 'Nouvelle version disponible', description: 'Être prévenu pendant la navigation et retrouver exactement la page courante après le rechargement d’une mise à jour.' },
           { title: 'Routes partageables', description: 'Chaque page, onglet et modale possède une adresse restaurable avec précédent, suivant et rechargement.' }
         ]

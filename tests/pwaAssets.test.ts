@@ -18,6 +18,7 @@ describe('PWA branding assets', () => {
     expect(existsSync('public/icons/icon-192.png')).toBe(true)
     expect(existsSync('public/icons/icon-512.png')).toBe(true)
     expect(existsSync('public/icons/notification-badge.png')).toBe(true)
+    expect(existsSync('public/icons/notification-badge-multiple.png')).toBe(true)
   })
 
   it('keeps manifest icons and the neutral dark theme configured', () => {
@@ -41,7 +42,10 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain('const message = event.data')
     expect(serviceWorker).toContain("message.type === 'SKIP_WAITING'")
     expect(serviceWorker).toContain('renotify: true')
-    expect(serviceWorker).toContain("badge: '/icons/notification-badge.png'")
+    expect(serviceWorker).toContain("const NOTIFICATION_BADGE = '/icons/notification-badge.png'")
+    expect(serviceWorker).toContain("const MULTIPLE_NOTIFICATION_BADGE = '/icons/notification-badge-multiple.png'")
+    expect(serviceWorker).toContain('badge: hasMultipleNotifications ? MULTIPLE_NOTIFICATION_BADGE : NOTIFICATION_BADGE')
+    expect(serviceWorker).toContain('await self.registration.getNotifications()')
     expect(serviceWorker).toContain('actionHandlers: Object.fromEntries(')
     expect(serviceWorker).toContain("actionHandler?.behavior === 'close'")
     expect(serviceWorker).toContain("explicitAction.startsWith('close:')")
@@ -49,6 +53,104 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain("actionHandler?.behavior === 'arrive'")
     expect(serviceWorker).toContain("credentials: 'include'")
     expect(serviceWorker).toContain("'/logo-light.svg'")
+  })
+
+  it('keeps one branded status-bar notification and switches to the plus badge for distinct active pushes', async () => {
+    interface NotificationOptionsLike {
+      badge: string
+      tag: string
+      data: {
+        notificationCount: number
+        notificationTags: string[]
+      }
+    }
+
+    interface ActiveNotification {
+      title: string
+      tag: string
+      data: NotificationOptionsLike['data']
+      close: ReturnType<typeof vi.fn>
+    }
+
+    const listeners = new Map<string, (event: Record<string, unknown>) => void>()
+    let activeNotifications: ActiveNotification[] = []
+    const showNotification = vi.fn(async (title: string, options: NotificationOptionsLike) => {
+      activeNotifications.filter(notification => notification.tag === options.tag).forEach(notification => notification.close())
+      const displayed = {
+        title,
+        tag: options.tag,
+        data: options.data,
+        close: vi.fn()
+      } as ActiveNotification
+      displayed.close.mockImplementation(() => {
+        activeNotifications = activeNotifications.filter(notification => notification !== displayed)
+      })
+      activeNotifications.push(displayed)
+    })
+    const getNotifications = vi.fn(async () => [...activeNotifications])
+    const self = {
+      addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener),
+      clients: { claim: vi.fn(), matchAll: vi.fn(), openWindow: vi.fn() },
+      location: { origin: 'https://4gms.test' },
+      registration: { showNotification, getNotifications },
+      skipWaiting: vi.fn()
+    }
+    const caches = {
+      open: vi.fn(),
+      keys: vi.fn().mockResolvedValue([]),
+      delete: vi.fn(),
+      match: vi.fn()
+    }
+
+    runInNewContext(readAsset('public/sw.js'), { self, caches, fetch: vi.fn(), URL, Promise, Set, Number })
+    const push = listeners.get('push')
+    expect(push).toBeTypeOf('function')
+
+    const dispatchPush = async (tag: string) => {
+      const waits: Promise<unknown>[] = []
+      push?.({
+        data: { json: () => ({ title: tag, body: 'Test', tag }) },
+        waitUntil: (promise: Promise<unknown>) => waits.push(promise)
+      })
+      await Promise.all(waits)
+    }
+
+    await dispatchPush('planning-first')
+    expect(showNotification.mock.calls[0]?.[1]).toMatchObject({
+      badge: '/icons/notification-badge.png',
+      tag: 'planning-first',
+      data: { notificationCount: 1, notificationTags: ['planning-first'] }
+    })
+
+    await dispatchPush('planning-second')
+    expect(activeNotifications).toHaveLength(1)
+    expect(showNotification.mock.calls[1]?.[1]).toMatchObject({
+      badge: '/icons/notification-badge-multiple.png',
+      tag: '4gms-grouped-notifications',
+      data: { notificationCount: 2, notificationTags: ['planning-first', 'planning-second'] }
+    })
+
+    await dispatchPush('planning-second')
+    expect(activeNotifications).toHaveLength(1)
+    expect(showNotification.mock.calls[2]?.[1]).toMatchObject({
+      badge: '/icons/notification-badge-multiple.png',
+      data: { notificationCount: 2, notificationTags: ['planning-first', 'planning-second'] }
+    })
+  })
+
+  it('locks mobile zoom while filling the dynamic iPhone viewport and safe areas', () => {
+    const html = readAsset('src/frontend/index.html')
+    const main = readAsset('src/frontend/main.ts')
+    const styles = readAsset('src/frontend/styles.css')
+
+    expect(html).toContain('minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover')
+    expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"')
+    expect(html).toContain('name="apple-mobile-web-app-status-bar-style" content="black-translucent"')
+    expect(styles).toMatch(/html\s*\{[\s\S]*?touch-action:\s*pan-x pan-y;/)
+    expect(styles).toMatch(/#app\s*\{[\s\S]*?min-height:\s*100dvh;/)
+    expect(styles).toMatch(/@media \(hover: none\) and \(pointer: coarse\)[\s\S]*?font-size:\s*max\(16px, 1em\);/)
+    expect(main).toContain("document.addEventListener('gesturestart', preventZoomGesture, { passive: false })")
+    expect(main).toContain("document.addEventListener('wheel', preventWheelZoom, { passive: false })")
   })
 
   it('closes explicit and stale notification actions without opening the application', async () => {

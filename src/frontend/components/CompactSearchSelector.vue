@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { useOutsideTapClose } from '../useOutsideTapClose'
 
 export interface CompactSearchOption {
   value: string
@@ -128,13 +129,12 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!open.value || root.value?.contains(event.target as Node)) return
-  closeSelector()
-}
-
-onMounted(() => document.addEventListener('pointerdown', handleDocumentPointerDown, true))
-onUnmounted(() => document.removeEventListener('pointerdown', handleDocumentPointerDown, true))
+useOutsideTapClose({
+  root,
+  isOpen: () => open.value,
+  canClose: () => !props.disabled,
+  close: closeSelector
+})
 </script>
 
 <template>

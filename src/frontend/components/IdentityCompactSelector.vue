@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { filterGmMembers } from '../fullPlanning'
 import type { GmMember } from '../types'
+import { useOutsideTapClose } from '../useOutsideTapClose'
 
 const props = withDefaults(defineProps<{
   members: GmMember[]
@@ -61,12 +62,6 @@ const handleKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const handleDocumentPointerDown = (event: PointerEvent) => {
-  if (!open.value || props.forceOpen || !props.selectedId) return
-  if (root.value?.contains(event.target as Node)) return
-  closeSelector()
-}
-
 watch(() => props.forceOpen, forceOpen => {
   if (forceOpen) {
     open.value = true
@@ -74,8 +69,12 @@ watch(() => props.forceOpen, forceOpen => {
   }
 })
 
-onMounted(() => document.addEventListener('pointerdown', handleDocumentPointerDown, true))
-onUnmounted(() => document.removeEventListener('pointerdown', handleDocumentPointerDown, true))
+useOutsideTapClose({
+  root,
+  isOpen: () => open.value,
+  canClose: () => !props.forceOpen && Boolean(props.selectedId) && !props.saving,
+  close: closeSelector
+})
 </script>
 
 <template>
