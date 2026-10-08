@@ -147,6 +147,8 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('refuse l’expéditeur')
     expect(searchableCatalog).toContain('tester sa connexion sans envoyer d’email')
     expect(searchableCatalog).toContain('modifier le HTML/CSS du modèle MDP oublié')
+    expect(searchableCatalog).toContain('aperçu fidèle basé sur le compte courant')
+    expect(searchableCatalog).toContain('CSS préparé pour les clients mail')
     expect(searchableCatalog).toContain('tous les GMs du seul jour J')
     expect(searchableCatalog).toContain('notifications de planning identiques se remplacent')
     expect(searchableCatalog.toLocaleLowerCase('fr')).not.toContain('refusé')

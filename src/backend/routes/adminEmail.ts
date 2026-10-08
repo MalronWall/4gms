@@ -30,7 +30,7 @@ export const registerAdminEmailRoutes = (
     if (!admin) return
 
     try {
-      const configuration = emailService.saveAdminConfiguration(request.body as AdminEmailConfigurationInput)
+      const configuration = emailService.saveAdminConfiguration(request.body as AdminEmailConfigurationInput, admin.id)
       logService.write('ok', 'admin-email', 'Configuration des emails enregistrée', {
         adminUserId: admin.id,
         deliveryMethod: configuration.delivery.method

@@ -6,6 +6,7 @@ import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
+import { prepareEmailPreviewHtml } from '../emailPreview'
 import { buildInvitationUrl } from '../invitation'
 import { renderNotificationTemplateText } from '../notificationTemplate'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
@@ -189,6 +190,9 @@ const testingEmailConfiguration = ref(false)
 const testingSmtpConnection = ref(false)
 const emailConfigurationNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const smtpConnectionNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+const emailPreviewHtml = ref('')
+const emailPreviewRendering = ref(false)
+const emailPreviewRenderError = ref('')
 const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
   { value: 'months', label: 'mois' },
   { value: 'weeks', label: 'semaine(s)' },
@@ -1442,9 +1446,45 @@ const emailPreviewSubject = computed(() => emailTemplatePreviewError.value || !e
   ? ''
   : renderEmailPreviewSource(emailTemplateDraft.value.subject, false))
 
-const emailPreviewHtml = computed(() => emailTemplatePreviewError.value || !emailTemplateDraft.value
+const emailPreviewSource = computed(() => emailTemplatePreviewError.value || !emailTemplateDraft.value
   ? ''
   : renderEmailPreviewSource(emailTemplateDraft.value.html, true))
+
+const emailPreviewError = computed(() => emailTemplatePreviewError.value || emailPreviewRenderError.value)
+
+let emailPreviewTimer: number | null = null
+let emailPreviewRequestId = 0
+
+const scheduleEmailPreview = (source: string) => {
+  emailPreviewRequestId += 1
+  const requestId = emailPreviewRequestId
+  if (emailPreviewTimer !== null) window.clearTimeout(emailPreviewTimer)
+  emailPreviewTimer = null
+  emailPreviewHtml.value = ''
+  emailPreviewRenderError.value = ''
+
+  if (!source) {
+    emailPreviewRendering.value = false
+    return
+  }
+
+  emailPreviewRendering.value = true
+  emailPreviewTimer = window.setTimeout(async () => {
+    emailPreviewTimer = null
+    try {
+      const rendered = await prepareEmailPreviewHtml(source)
+      if (requestId === emailPreviewRequestId) emailPreviewHtml.value = rendered
+    } catch (caughtError) {
+      if (requestId !== emailPreviewRequestId) return
+      const detail = caughtError instanceof Error ? ` : ${caughtError.message}` : ''
+      emailPreviewRenderError.value = `Impossible de préparer le rendu compatible email${detail}`
+    } finally {
+      if (requestId === emailPreviewRequestId) emailPreviewRendering.value = false
+    }
+  }, 180)
+}
+
+watch(emailPreviewSource, scheduleEmailPreview, { immediate: true })
 
 const smtpUserSenderSuggestion = computed(() => {
   const smtpUser = emailDeliveryDraft.value?.smtpUser.trim() || ''
@@ -1495,8 +1535,8 @@ const testSmtpConnection = async () => {
 
 const saveEmailConfiguration = async () => {
   if (!emailDeliveryDraft.value || !emailTemplateDraft.value || savingEmailConfiguration.value) return
-  if (emailTemplatePreviewError.value) {
-    emailConfigurationNotice.value = { type: 'error', message: emailTemplatePreviewError.value }
+  if (emailPreviewError.value) {
+    emailConfigurationNotice.value = { type: 'error', message: emailPreviewError.value }
     return
   }
 
@@ -1521,8 +1561,8 @@ const saveEmailConfiguration = async () => {
 
 const testEmailConfiguration = async () => {
   if (!emailTestRecipientId.value || !emailDeliveryDraft.value || !emailTemplateDraft.value || testingEmailConfiguration.value) return
-  if (emailTemplatePreviewError.value) {
-    emailConfigurationNotice.value = { type: 'error', message: emailTemplatePreviewError.value }
+  if (emailPreviewError.value) {
+    emailConfigurationNotice.value = { type: 'error', message: emailPreviewError.value }
     return
   }
 
@@ -2439,6 +2479,8 @@ onUnmounted(() => {
   if (logSearchTimer !== null) window.clearTimeout(logSearchTimer)
   if (feedbackSearchTimer !== null) window.clearTimeout(feedbackSearchTimer)
   if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
+  if (emailPreviewTimer !== null) window.clearTimeout(emailPreviewTimer)
+  emailPreviewRequestId += 1
 })
 </script>
 
@@ -3133,7 +3175,7 @@ onUnmounted(() => {
             <section class="admin-email-section" aria-labelledby="admin-email-template-title">
               <div>
                 <h3 id="admin-email-template-title">Template</h3>
-                <p class="muted compact">Le HTML et le CSS sont envoyés tels qu’ils apparaissent dans l’aperçu sécurisé.</p>
+                <p class="muted compact">Le CSS est intégré directement au HTML envoyé pour conserver au mieux ce rendu dans les clients mail.</p>
               </div>
 
               <label class="field compact-field">
@@ -3168,14 +3210,19 @@ onUnmounted(() => {
                   <span>
                     <span class="eyebrow compact">Aperçu</span>
                     <strong v-if="emailPreviewSubject">{{ emailPreviewSubject }}</strong>
+                    <small v-if="emailConfiguration.sampleVariables.user_email" class="muted">Compte courant : {{ emailConfiguration.sampleVariables.user_email }}</small>
                   </span>
-                  <span v-if="emailTemplatePreviewError" class="notification-template-syntax-error" role="alert">
-                    <strong>Erreur de syntaxe</strong>
-                    {{ emailTemplatePreviewError }}
+                  <span v-if="emailPreviewError" class="notification-template-syntax-error" role="alert">
+                    <strong>Aperçu indisponible</strong>
+                    {{ emailPreviewError }}
                   </span>
                 </div>
+                <div v-if="emailPreviewRendering" class="admin-email-preview-loading" role="status">
+                  <RefreshCw :size="20" class="spinning" />
+                  Préparation du rendu compatible email…
+                </div>
                 <iframe
-                  v-if="!emailTemplatePreviewError"
+                  v-else-if="!emailPreviewError && emailPreviewHtml"
                   class="admin-email-preview-frame"
                   :srcdoc="emailPreviewHtml"
                   sandbox=""
@@ -3200,7 +3247,7 @@ onUnmounted(() => {
               </label>
 
               <div class="button-row admin-email-actions">
-                <button class="button button-secondary" type="button" :disabled="testingEmailConfiguration || !emailTestRecipientId || Boolean(emailTemplatePreviewError)" @click="testEmailConfiguration">
+                <button class="button button-secondary" type="button" :disabled="testingEmailConfiguration || emailPreviewRendering || !emailTestRecipientId || Boolean(emailPreviewError)" @click="testEmailConfiguration">
                   <Send :size="16" />
                   {{ testingEmailConfiguration ? 'Envoi…' : 'Tester l’envoi' }}
                 </button>
@@ -3208,7 +3255,7 @@ onUnmounted(() => {
                   <RotateCcw :size="16" />
                   Template par défaut
                 </button>
-                <button class="button button-primary" type="button" :disabled="savingEmailConfiguration || Boolean(emailTemplatePreviewError)" @click="saveEmailConfiguration">
+                <button class="button button-primary" type="button" :disabled="savingEmailConfiguration || emailPreviewRendering || Boolean(emailPreviewError)" @click="saveEmailConfiguration">
                   <Save :size="16" />
                   {{ savingEmailConfiguration ? 'Enregistrement…' : 'Enregistrer' }}
                 </button>

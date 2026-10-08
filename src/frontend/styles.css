@@ -4825,6 +4825,17 @@ h3 {
   background: #ffffff;
 }
 
+.admin-email-preview-loading {
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 20px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .admin-email-actions {
   justify-content: flex-end;
 }

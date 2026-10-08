@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import nodemailer from 'nodemailer'
+import { load } from 'cheerio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/backend/app.js'
 import type { AppConfig } from '../src/backend/config.js'
@@ -11,6 +12,7 @@ import { hashSecret, verifySecret } from '../src/backend/lib/password.js'
 import {
   DEFAULT_PASSWORD_RESET_TEMPLATE,
   EmailService,
+  prepareEmailHtmlForDelivery,
   renderEmailTemplate,
   validateEmailTemplate,
   type AdminEmailConfiguration,
@@ -57,6 +59,8 @@ describe('email configuration', () => {
     expect(admin).not.toContain('Automatique 4GMs')
     expect(admin).toContain('Utilise l’identifiant SMTP ou une adresse/alias que ton fournisseur autorise explicitement.')
     expect(admin).toContain('Utiliser l’identifiant SMTP')
+    expect(admin).toContain('prepareEmailPreviewHtml')
+    expect(admin).toContain('Compte courant :')
     expect(smtpButtonIndex).toBeGreaterThan(-1)
     expect(emailButtonIndex).toBeGreaterThan(smtpButtonIndex)
     expect(admin).toContain("'/api/admin/email/smtp-test'")
@@ -66,12 +70,14 @@ describe('email configuration', () => {
     const { config, database } = createFixture()
     const encryptionKey = Buffer.alloc(32, 9)
     const service = new EmailService(database, encryptionKey, config)
-    const initial = service.getAdminConfiguration()
+    const adminId = createUser(database, 'current.admin@example.com', await hashSecret('admin-password-123'), true)
+    const initial = service.getAdminConfiguration(adminId)
 
     expect(initial.delivery.method).toBe('smtp')
     expect(service.isConfigured()).toBe(false)
     expect(initial.templates.passwordReset.html).toContain('{reset_url}')
     expect(initial.preview.html).toContain('exemple-personnel')
+    expect(initial.sampleVariables.user_email).toBe('current.admin@example.com')
     expect(() => service.saveAdminConfiguration({
       delivery: initial.delivery,
       templates: initial.templates
@@ -93,11 +99,12 @@ describe('email configuration', () => {
           html: '<p>Bonjour {user_name}</p><a href="{reset_url}">Modifier</a>'
         }
       }
-    })
+    }, adminId)
 
     expect(saved.delivery).toMatchObject({ method: 'smtp', smtpHost: 'smtp.example.com', hasSmtpPassword: true })
     expect(service.isConfigured()).toBe(true)
     expect(saved.templates.passwordReset.subject).toBe('Lien pour {user_email}')
+    expect(saved.sampleVariables.user_email).toBe('current.admin@example.com')
     const rawSetting = getSetting(database, 'email_delivery_settings_v1') || ''
     expect(rawSetting).not.toContain('smtp-secret-value')
     expect(rawSetting).toContain('ciphertext')
@@ -132,6 +139,23 @@ describe('email configuration', () => {
     expect(rendered.html).toContain('body { margin: 0;')
     expect(() => validateEmailTemplate({ subject: 'Test', html: '<p>{variable_inconnue}</p>' })).toThrow('Variable email inconnue')
     expect(() => validateEmailTemplate({ subject: 'Test', html: '<script>alert(1)</script>' })).toThrow('élément actif interdit')
+  })
+
+  it('inlines template CSS and preserves body styling inside an email-safe root', () => {
+    const compatibleHtml = prepareEmailHtmlForDelivery(DEFAULT_PASSWORD_RESET_TEMPLATE.html)
+    const $ = load(compatibleHtml)
+    const rootStyle = $('[data-4gms-email-root]').attr('style') || ''
+    const cardStyle = $('.card').attr('style') || ''
+    const buttonStyle = $('.button').attr('style') || ''
+
+    expect($('style').length).toBe(0)
+    expect(rootStyle).toContain('background: #121214')
+    expect(rootStyle).toContain('padding: 24px 12px')
+    expect(cardStyle).toContain('max-width: 560px')
+    expect(cardStyle).toContain('background: #202024')
+    expect(buttonStyle).toContain('background: #f72b2b')
+    expect($('[role="main"]')).toHaveLength(1)
+    expect($('main')).toHaveLength(0)
   })
 
   it('verifies an SMTP draft without sending or saving an email', async () => {
@@ -213,6 +237,9 @@ describe('email configuration', () => {
       developerMessage: expect.stringContaining('550 5.7.1 Sender mismatch')
     })
     expect(sendMail).toHaveBeenCalledOnce()
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      html: expect.stringContaining('data-4gms-email-root')
+    }))
     expect(close).toHaveBeenCalledOnce()
     database.close()
   })
@@ -300,6 +327,18 @@ describe('email configuration', () => {
         expect.objectContaining({ id: adminId, isCurrent: true }),
         expect.objectContaining({ id: userId, email: 'gm@example.com' })
       ]))
+
+      const saved = await app.inject({
+        method: 'PUT',
+        url: '/api/admin/email',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
+        payload: { delivery: configuration.delivery, templates: configuration.templates }
+      })
+      expect(saved.statusCode).toBe(200)
+      expect(emailService.saveAdminConfiguration).toHaveBeenCalledWith(
+        expect.objectContaining({ delivery: configuration.delivery, templates: configuration.templates }),
+        adminId
+      )
 
       const smtpTest = await app.inject({
         method: 'POST',

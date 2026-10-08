@@ -1,4 +1,6 @@
 import nodemailer from 'nodemailer'
+import juice from 'juice'
+import { load } from 'cheerio'
 import type { AppConfig } from '../config.js'
 import { findUserById, getSetting, setSetting, type AppDatabase } from '../lib/database.js'
 import { decryptValue, encryptValue, type EncryptedValue } from '../lib/encryption.js'
@@ -46,7 +48,7 @@ export interface AdminEmailConfigurationInput {
 
 export interface EmailServiceActions extends PasswordResetMailer {
   getAdminConfiguration: (sampleUserId?: number) => AdminEmailConfiguration
-  saveAdminConfiguration: (input: AdminEmailConfigurationInput) => AdminEmailConfiguration
+  saveAdminConfiguration: (input: AdminEmailConfigurationInput, sampleUserId?: number) => AdminEmailConfiguration
   testSmtpConnection: (delivery: unknown) => Promise<{ host: string; port: number; secure: boolean }>
   sendTest: (userId: number, input: AdminEmailConfigurationInput) => Promise<{ recipient: string; method: EmailDeliveryMethod }>
 }
@@ -329,6 +331,52 @@ export const renderEmailTemplate = (template: EmailTemplate, variables: Record<s
   }
 }
 
+const EMAIL_JUICE_OPTIONS = {
+  applyAttributesTableElements: true,
+  applyHeightAttributes: true,
+  applyWidthAttributes: true,
+  preserveFontFaces: true,
+  preserveImportant: true,
+  preserveKeyFrames: true,
+  preserveMediaQueries: true,
+  removeStyleTags: true
+} as const
+
+// Inline editable CSS and keep document-level styles on an inner root that email clients do not strip.
+export const prepareEmailHtmlForDelivery = (html: string) => {
+  const $ = load(juice(html, EMAIL_JUICE_OPTIONS))
+
+  $('main').each((_index, element) => {
+    const source = $(element)
+    const replacement = $('<div></div>')
+    const attributes = source.attr() || {}
+
+    for (const [name, value] of Object.entries(attributes)) {
+      replacement.attr(name, value)
+    }
+    if (!replacement.attr('role')) replacement.attr('role', 'main')
+    replacement.append(source.contents())
+    source.replaceWith(replacement)
+  })
+
+  const body = $('body').first()
+  if (body.length > 0 && body.children('[data-4gms-email-root]').length === 0) {
+    const bodyStyle = body.attr('style')?.trim() || ''
+    const root = $('<div data-4gms-email-root=""></div>')
+    root.attr('style', `width: 100%; box-sizing: border-box;${bodyStyle ? ` ${bodyStyle}` : ''}`)
+    root.append(body.contents())
+    body.empty().append(root)
+    body.attr('style', 'margin: 0; padding: 0;')
+  }
+
+  return $.html()
+}
+
+export const renderEmailTemplateForDelivery = (template: EmailTemplate, variables: Record<string, string>) => {
+  const rendered = renderEmailTemplate(template, variables)
+  return { ...rendered, html: prepareEmailHtmlForDelivery(rendered.html) }
+}
+
 const htmlToText = (html: string) => html
   .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
   .replace(/<br\s*\/?>/gi, '\n')
@@ -536,7 +584,7 @@ export class EmailService implements EmailServiceActions {
       defaultTemplates: { passwordReset: DEFAULT_PASSWORD_RESET_TEMPLATE },
       variables: EMAIL_TEMPLATE_VARIABLES,
       sampleVariables,
-      preview: renderEmailTemplate(templates.passwordReset, sampleVariables)
+      preview: renderEmailTemplateForDelivery(templates.passwordReset, sampleVariables)
     }
   }
 
@@ -555,14 +603,14 @@ export class EmailService implements EmailServiceActions {
     return { delivery, templates }
   }
 
-  saveAdminConfiguration = (input: AdminEmailConfigurationInput) => {
+  saveAdminConfiguration = (input: AdminEmailConfigurationInput, sampleUserId?: number) => {
     const validated = this.validateConfiguration(input)
     const transaction = this.database.transaction(() => {
       setSetting(this.database, DELIVERY_SETTING_KEY, JSON.stringify(validated.delivery))
       setSetting(this.database, TEMPLATE_SETTING_KEY, JSON.stringify(validated.templates))
     })
     transaction()
-    return this.getAdminConfiguration()
+    return this.getAdminConfiguration(sampleUserId)
   }
 
   private createSmtpTransport = (delivery: StoredEmailDeliverySettings) => {
@@ -624,7 +672,7 @@ export class EmailService implements EmailServiceActions {
       expiresInMinutes: email.expiresInMinutes,
       requestedAt
     }, delivery.fromAddress)
-    const rendered = renderEmailTemplate(template, variables)
+    const rendered = renderEmailTemplateForDelivery(template, variables)
     await this.sendMessage(delivery, {
       to: email.to,
       subject: rendered.subject,
@@ -645,7 +693,7 @@ export class EmailService implements EmailServiceActions {
       expiresInMinutes: this.ttlMinutes,
       requestedAt: new Date()
     }, delivery.fromAddress)
-    const rendered = renderEmailTemplate(templates.passwordReset, variables)
+    const rendered = renderEmailTemplateForDelivery(templates.passwordReset, variables)
     await this.sendMessage(delivery, {
       to: user.email,
       subject: `[TEST] ${rendered.subject}`,
