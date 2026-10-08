@@ -6,7 +6,7 @@ import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
-import { prepareEmailPreviewHtml } from '../emailPreview'
+import { prepareEmailPreviewHtml, resolveEmailPreviewFrameHeight } from '../emailPreview'
 import { buildInvitationUrl } from '../invitation'
 import { renderNotificationTemplateText } from '../notificationTemplate'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
@@ -193,6 +193,8 @@ const smtpConnectionNotice = ref<{ type: 'success' | 'error'; message: string } 
 const emailPreviewHtml = ref('')
 const emailPreviewRendering = ref(false)
 const emailPreviewRenderError = ref('')
+const emailPreviewFrame = ref<HTMLIFrameElement | null>(null)
+const emailPreviewFrameHeight = ref(1)
 const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
   { value: 'months', label: 'mois' },
   { value: 'weeks', label: 'semaine(s)' },
@@ -267,7 +269,7 @@ const retryingNotificationHistoryKey = ref('')
 let notificationHistorySearchTimer: number | null = null
 const openAdminLocationPanel = ref<string | null>(null)
 const openAccountsPanel = ref<string | null>(null)
-const openPersonalizationPanel = ref<'email' | 'synchronization' | 'notifications' | null>(null)
+const openConfigurationPanel = ref<'email' | 'synchronization' | 'notifications' | null>(null)
 const openOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const openNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTemplates = ref<NotificationTemplates | null>(null)
@@ -1361,10 +1363,10 @@ const toggleAccountsPanel = (panel: string, event: Event) => {
 }
 
 // Keep the configuration sections mutually exclusive.
-const togglePersonalizationPanel = (panel: 'email' | 'synchronization' | 'notifications', event: Event) => {
+const toggleConfigurationPanel = (panel: 'email' | 'synchronization' | 'notifications', event: Event) => {
   const details = event.currentTarget as HTMLDetailsElement
-  if (details.open) openPersonalizationPanel.value = panel
-  else if (openPersonalizationPanel.value === panel) openPersonalizationPanel.value = null
+  if (details.open) openConfigurationPanel.value = panel
+  else if (openConfigurationPanel.value === panel) openConfigurationPanel.value = null
 }
 
 const EMAIL_PLACEHOLDER_PATTERN = /\{([a-z][a-z0-9_]*)\}/g
@@ -1454,13 +1456,60 @@ const emailPreviewError = computed(() => emailTemplatePreviewError.value || emai
 
 let emailPreviewTimer: number | null = null
 let emailPreviewRequestId = 0
+let emailPreviewResizeObserver: ResizeObserver | null = null
+let emailPreviewMeasureFrame: number | null = null
+
+const stopEmailPreviewMeasurement = () => {
+  emailPreviewResizeObserver?.disconnect()
+  emailPreviewResizeObserver = null
+  if (emailPreviewMeasureFrame !== null) window.cancelAnimationFrame(emailPreviewMeasureFrame)
+  emailPreviewMeasureFrame = null
+}
+
+const measureEmailPreviewFrame = () => {
+  emailPreviewMeasureFrame = null
+  const frame = emailPreviewFrame.value
+  const previewDocument = frame?.contentDocument
+  const previewRoot = previewDocument?.querySelector<HTMLElement>('[data-4gms-email-root]')
+  if (!frame || !previewDocument || !previewRoot) return
+
+  const rootBounds = previewRoot.getBoundingClientRect()
+  const contentHeight = Math.max(rootBounds.height, previewRoot.scrollHeight)
+  emailPreviewFrameHeight.value = resolveEmailPreviewFrameHeight(contentHeight, window.innerHeight)
+}
+
+const queueEmailPreviewMeasurement = () => {
+  if (emailPreviewMeasureFrame !== null) window.cancelAnimationFrame(emailPreviewMeasureFrame)
+  emailPreviewMeasureFrame = window.requestAnimationFrame(measureEmailPreviewFrame)
+}
+
+const handleEmailPreviewFrameLoad = () => {
+  stopEmailPreviewMeasurement()
+  emailPreviewFrameHeight.value = 1
+  const previewDocument = emailPreviewFrame.value?.contentDocument
+  const previewRoot = previewDocument?.querySelector<HTMLElement>('[data-4gms-email-root]')
+  if (!previewDocument || !previewRoot) return
+
+  previewDocument.addEventListener('click', event => event.preventDefault())
+  if ('ResizeObserver' in window) {
+    emailPreviewResizeObserver = new ResizeObserver(queueEmailPreviewMeasurement)
+    emailPreviewResizeObserver.observe(previewRoot)
+  }
+  for (const image of previewDocument.images) {
+    if (!image.complete) image.addEventListener('load', queueEmailPreviewMeasurement, { once: true })
+  }
+  void previewDocument.fonts?.ready.then(queueEmailPreviewMeasurement)
+  queueEmailPreviewMeasurement()
+}
 
 const scheduleEmailPreview = (source: string) => {
   emailPreviewRequestId += 1
   const requestId = emailPreviewRequestId
   if (emailPreviewTimer !== null) window.clearTimeout(emailPreviewTimer)
+  stopEmailPreviewMeasurement()
   emailPreviewTimer = null
   emailPreviewHtml.value = ''
+  emailPreviewFrameHeight.value = 1
   emailPreviewRenderError.value = ''
 
   if (!source) {
@@ -1909,7 +1958,7 @@ const insertNotificationCondition = (kind: keyof NotificationTemplates) => {
 }
 
 // Load synchronization and notification customization from the administrator settings payload.
-const loadPersonalizationSettings = async () => {
+const loadConfigurationSettings = async () => {
   loadingSyncSettings.value = true
   error.value = ''
 
@@ -2197,8 +2246,8 @@ const formatExternalApiJson = (value: unknown) => JSON.stringify(value, null, 2)
 const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
-  } else if (tab === 'personalization') {
-    await Promise.all([loadPersonalizationSettings(), loadEmailConfiguration(), loadUsers()])
+  } else if (tab === 'configuration') {
+    await Promise.all([loadConfigurationSettings(), loadEmailConfiguration(), loadUsers()])
   } else if (tab === 'api') {
     await loadExternalApi()
   } else if (tab === 'feedback') {
@@ -2417,7 +2466,7 @@ const handleAdminRouteChanged = async (event?: Event, forceLoad = false) => {
     return
   }
 
-  if (route.modal === 'notification-test' && route.adminTab === 'personalization') {
+  if (route.modal === 'notification-test' && route.adminTab === 'configuration') {
     const currentResult = notificationTestResult.value
     clearAdminRouteModals()
     if (currentResult) {
@@ -2480,6 +2529,7 @@ onUnmounted(() => {
   if (feedbackSearchTimer !== null) window.clearTimeout(feedbackSearchTimer)
   if (notificationHistorySearchTimer !== null) window.clearTimeout(notificationHistorySearchTimer)
   if (emailPreviewTimer !== null) window.clearTimeout(emailPreviewTimer)
+  stopEmailPreviewMeasurement()
   emailPreviewRequestId += 1
 })
 </script>
@@ -2512,9 +2562,9 @@ onUnmounted(() => {
       </button>
       <button
         class="admin-tab"
-        :class="{ 'admin-tab-active': activeAdminTab === 'personalization' }"
+        :class="{ 'admin-tab-active': activeAdminTab === 'configuration' }"
         type="button"
-        @click="selectAdminTab('personalization')"
+        @click="selectAdminTab('configuration')"
       >
         ⚙️ Configuration
       </button>
@@ -3061,11 +3111,11 @@ onUnmounted(() => {
       </div>
     </template>
 
-    <template v-else-if="activeAdminTab === 'personalization'">
+    <template v-else-if="activeAdminTab === 'configuration'">
       <details
         class="panel admin-accordion-panel admin-email-configuration"
-        :open="openPersonalizationPanel === 'email'"
-        @toggle="togglePersonalizationPanel('email', $event)"
+        :open="openConfigurationPanel === 'email'"
+        @toggle="toggleConfigurationPanel('email', $event)"
       >
         <summary class="admin-accordion-summary">
           <div>
@@ -3170,8 +3220,6 @@ onUnmounted(() => {
               </div>
             </section>
 
-            <hr class="themed-section-divider">
-
             <section class="admin-email-section" aria-labelledby="admin-email-template-title">
               <div>
                 <h3 id="admin-email-template-title">Template</h3>
@@ -3223,15 +3271,16 @@ onUnmounted(() => {
                 </div>
                 <iframe
                   v-else-if="!emailPreviewError && emailPreviewHtml"
+                  ref="emailPreviewFrame"
                   class="admin-email-preview-frame"
                   :srcdoc="emailPreviewHtml"
-                  sandbox=""
+                  :style="{ height: `${emailPreviewFrameHeight}px` }"
+                  sandbox="allow-same-origin"
                   title="Aperçu de l’email MDP oublié"
+                  @load="handleEmailPreviewFrameLoad"
                 ></iframe>
               </div>
             </section>
-
-            <hr class="themed-section-divider">
 
             <section class="admin-email-test-row" aria-labelledby="admin-email-test-title">
               <label class="field compact-field">
@@ -3265,12 +3314,10 @@ onUnmounted(() => {
         </div>
       </details>
 
-      <hr class="themed-section-divider">
-
       <details
         class="panel admin-accordion-panel"
-        :open="openPersonalizationPanel === 'synchronization'"
-        @toggle="togglePersonalizationPanel('synchronization', $event)"
+        :open="openConfigurationPanel === 'synchronization'"
+        @toggle="toggleConfigurationPanel('synchronization', $event)"
       >
         <summary class="admin-accordion-summary">
           <div>
@@ -3282,7 +3329,7 @@ onUnmounted(() => {
 
         <div class="admin-accordion-body">
           <div class="button-row admin-accordion-action-row">
-          <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadPersonalizationSettings">
+          <button class="button button-secondary button-small" type="button" :disabled="loadingSyncSettings" @click="loadConfigurationSettings">
             <RefreshCw :size="16" :class="{ spinning: loadingSyncSettings }" />
             Actualiser
           </button>
@@ -3396,12 +3443,10 @@ onUnmounted(() => {
         </div>
       </details>
 
-      <hr class="themed-section-divider">
-
       <details
         class="panel admin-notification-customization admin-accordion-panel"
-        :open="openPersonalizationPanel === 'notifications'"
-        @toggle="togglePersonalizationPanel('notifications', $event)"
+        :open="openConfigurationPanel === 'notifications'"
+        @toggle="toggleConfigurationPanel('notifications', $event)"
       >
         <summary class="admin-accordion-summary">
           <div>

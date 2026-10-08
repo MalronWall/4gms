@@ -590,10 +590,13 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   rememberSelectedLocation(location.id)
 
   if (broadcast) {
-    const locationUrl = new URL(window.location.href)
-    locationUrl.pathname = '/planning'
-    locationUrl.searchParams.set('locationId', String(location.id))
-    navigateTo(locationUrl, { replace: true })
+    // Hidden views stay mounted for fast tab switches, so only the active Planning route may update its URL.
+    if (getCurrentAppRoute().appTab === 'planning') {
+      const locationUrl = new URL(window.location.href)
+      locationUrl.pathname = '/planning'
+      locationUrl.searchParams.set('locationId', String(location.id))
+      navigateTo(locationUrl, { replace: true })
+    }
     window.dispatchEvent(new CustomEvent('4gms-location-selected', { detail: { locationId: location.id } }))
   }
 

@@ -1,6 +1,6 @@
 export type AppTab = 'planning' | 'stats' | 'settings' | 'feedback' | 'admin'
 export type SettingsTab = 'locations' | 'notifications' | 'planning' | 'preferences' | 'features'
-export type AdminTab = 'locations' | 'accounts' | 'personalization' | 'api' | 'feedback' | 'history' | 'logs'
+export type AdminTab = 'locations' | 'accounts' | 'configuration' | 'api' | 'feedback' | 'history' | 'logs'
 export type RouteModal =
   | 'alerts'
   | 'availability'
@@ -33,7 +33,7 @@ export interface AppRoute {
 
 export const APP_ROUTE_CHANGED_EVENT = '4gms-route-changed'
 export const SETTINGS_TABS = new Set<SettingsTab>(['locations', 'notifications', 'planning', 'preferences', 'features'])
-export const ADMIN_TABS = new Set<AdminTab>(['locations', 'accounts', 'personalization', 'api', 'feedback', 'history', 'logs'])
+export const ADMIN_TABS = new Set<AdminTab>(['locations', 'accounts', 'configuration', 'api', 'feedback', 'history', 'logs'])
 export const ROUTE_MODALS = new Set<RouteModal>([
   'alerts',
   'availability',
@@ -79,6 +79,12 @@ export const getAppTabPath = (tab: AppTab) => ({
 export const getSettingsTabPath = (tab: SettingsTab) => `/settings/${tab}`
 export const getAdminTabPath = (tab: AdminTab) => `/admin/${tab}`
 
+// Keep historical administrator links readable while exposing only the current Configuration wording.
+const normalizeAdminTab = (value: string | null | undefined): AdminTab | null => {
+  if (value === 'personalization') return 'configuration'
+  return ADMIN_TABS.has(value as AdminTab) ? value as AdminTab : null
+}
+
 // Parse canonical paths while retaining compatibility with historical notification query links.
 export const parseAppRoute = (input: string | URL, fallbackOrigin = 'https://4gms.local'): AppRoute => {
   const url = input instanceof URL ? new URL(input.href) : new URL(input, fallbackOrigin)
@@ -86,7 +92,8 @@ export const parseAppRoute = (input: string | URL, fallbackOrigin = 'https://4gm
   const root = segments[0] || ''
   const legacyTab = url.searchParams.get('tab')
   const legacyAdminTab = url.searchParams.get('adminTab')
-  const isLegacy = url.pathname === '/' && Boolean(legacyTab || legacyAdminTab)
+  const usesLegacyAdminPath = root === 'admin' && segments[1] === 'personalization'
+  const isLegacy = (url.pathname === '/' && Boolean(legacyTab || legacyAdminTab)) || usesLegacyAdminPath
   let appTab: AppTab = 'planning'
   let settingsTab: SettingsTab = 'locations'
   let adminTab: AdminTab = 'locations'
@@ -112,15 +119,15 @@ export const parseAppRoute = (input: string | URL, fallbackOrigin = 'https://4gm
     appTab = 'feedback'
   } else if (root === 'admin') {
     appTab = 'admin'
-    adminTab = ADMIN_TABS.has(segments[1] as AdminTab) ? segments[1] as AdminTab : 'locations'
+    adminTab = normalizeAdminTab(segments[1]) || 'locations'
   }
 
   if (url.pathname === '/') {
     if (legacyTab === 'stats' || legacyTab === 'settings' || legacyTab === 'feedback' || legacyTab === 'admin') {
       appTab = legacyTab
     }
-    if (legacyTab === 'admin' && ADMIN_TABS.has(legacyAdminTab as AdminTab)) {
-      adminTab = legacyAdminTab as AdminTab
+    if (legacyTab === 'admin') {
+      adminTab = normalizeAdminTab(legacyAdminTab) || 'locations'
     }
   }
 

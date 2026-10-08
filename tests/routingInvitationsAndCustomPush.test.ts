@@ -14,7 +14,7 @@ import {
   persistPendingInvitation,
   readPendingInvitation
 } from '../src/frontend/invitation.js'
-import { parseAppRoute, ROUTE_MODALS } from '../src/frontend/navigation.js'
+import { getAdminTabPath, parseAppRoute, ROUTE_MODALS } from '../src/frontend/navigation.js'
 
 const directories: string[] = []
 const read = (relativePath: string) => readFileSync(path.resolve(process.cwd(), relativePath), 'utf8')
@@ -40,6 +40,18 @@ describe('canonical application routes and invitations', () => {
       appTab: 'admin',
       adminTab: 'history',
       modal: 'notification-recipients'
+    })
+    expect(getAdminTabPath('configuration')).toBe('/admin/configuration')
+    expect(parseAppRoute('/admin/configuration')).toMatchObject({
+      appTab: 'admin',
+      adminTab: 'configuration',
+      isLegacy: false
+    })
+    expect(parseAppRoute('/admin/personalization?modal=notification-test')).toMatchObject({
+      appTab: 'admin',
+      adminTab: 'configuration',
+      modal: 'notification-test',
+      isLegacy: true
     })
     expect(parseAppRoute('/invite/AB12-CD34')).toMatchObject({
       authScreen: 'register',
@@ -111,6 +123,7 @@ describe('canonical application routes and invitations', () => {
     expect(admin).toContain("openRouteModal('feedback-create')")
     expect(admin).toContain("openRouteModal('notification-recipients'")
     expect(admin).toContain('NOTIFICATION_RECIPIENTS_STORAGE_KEY')
+    expect(planning).toMatch(/if \(broadcast\) \{\s+\/\/[^\n]+\s+if \(getCurrentAppRoute\(\)\.appTab === 'planning'\)/)
     expect(projectPrompt).toContain('Chaque page, vue, tab et modale possède obligatoirement une route canonique')
   })
 })

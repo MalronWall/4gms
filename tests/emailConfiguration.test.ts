@@ -9,6 +9,7 @@ import type { AppConfig } from '../src/backend/config.js'
 import { hashSessionToken, SESSION_COOKIE_NAME } from '../src/backend/lib/auth.js'
 import { createDatabase, createSession, createUser, getSetting } from '../src/backend/lib/database.js'
 import { hashSecret, verifySecret } from '../src/backend/lib/password.js'
+import { resolveEmailPreviewFrameHeight } from '../src/frontend/emailPreview.js'
 import {
   DEFAULT_PASSWORD_RESET_TEMPLATE,
   EmailService,
@@ -61,6 +62,8 @@ describe('email configuration', () => {
     expect(admin).toContain('Utiliser l’identifiant SMTP')
     expect(admin).toContain('prepareEmailPreviewHtml')
     expect(admin).toContain('Compte courant :')
+    expect(admin).toContain('sandbox="allow-same-origin"')
+    expect(admin).toContain('@load="handleEmailPreviewFrameLoad"')
     expect(smtpButtonIndex).toBeGreaterThan(-1)
     expect(emailButtonIndex).toBeGreaterThan(smtpButtonIndex)
     expect(admin).toContain("'/api/admin/email/smtp-test'")
@@ -156,6 +159,13 @@ describe('email configuration', () => {
     expect(buttonStyle).toContain('background: #f72b2b')
     expect($('[role="main"]')).toHaveLength(1)
     expect($('main')).toHaveLength(0)
+  })
+
+  it('fits short email previews to their content and bounds unusually long templates', () => {
+    expect(resolveEmailPreviewFrameHeight(96.2, 900)).toBe(97)
+    expect(resolveEmailPreviewFrameHeight(640, 900)).toBe(640)
+    expect(resolveEmailPreviewFrameHeight(2_000, 900)).toBe(702)
+    expect(resolveEmailPreviewFrameHeight(0, 900)).toBe(1)
   })
 
   it('verifies an SMTP draft without sending or saving an email', async () => {

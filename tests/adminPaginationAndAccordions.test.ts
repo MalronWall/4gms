@@ -42,7 +42,7 @@ describe('administrator pagination and compact accordions', () => {
     expect(admin).toMatch(/admin-feedback-list-title[\s\S]*?formatFeedbackDate\(entry\.createdAt\)[\s\S]*?entry\.email/)
   })
 
-  it('keeps notification, establishment and personalization details mutually exclusive', () => {
+  it('keeps notification, establishment and configuration details mutually exclusive', () => {
     const settings = read('src/frontend/views/SettingsView.vue')
     const admin = read('src/frontend/views/AdminView.vue')
 
@@ -51,11 +51,17 @@ describe('administrator pagination and compact accordions', () => {
     expect(settings).toContain('class="notification-settings-card"')
     expect(admin).toContain("openAdminLocationPanel === 'editor'")
     expect(admin).toContain('@toggle="toggleAdminLocationPanel(`location-${location.id}`, $event)"')
-    expect(admin).toContain("openPersonalizationPanel === 'email'")
-    expect(admin).toContain("openPersonalizationPanel === 'synchronization'")
-    expect(admin).toContain("openPersonalizationPanel === 'notifications'")
+    expect(admin).toContain("openConfigurationPanel === 'email'")
+    expect(admin).toContain("openConfigurationPanel === 'synchronization'")
+    expect(admin).toContain("openConfigurationPanel === 'notifications'")
     expect(admin).toContain('@toggle="toggleOtherSyncSetting(setting.key, $event)"')
     expect(admin).toContain('@toggle="toggleNotificationTemplate(meta.key, $event)"')
+
+    const configurationStart = admin.indexOf('<template v-else-if="activeAdminTab === \'configuration\'">')
+    const configurationEnd = admin.indexOf('<template v-else-if="activeAdminTab === \'api\'">')
+    expect(configurationStart).toBeGreaterThan(-1)
+    expect(configurationEnd).toBeGreaterThan(configurationStart)
+    expect(admin.slice(configurationStart, configurationEnd)).not.toContain('<hr')
   })
 
   it('animates only the record-session check and respects reduced-motion preferences', () => {

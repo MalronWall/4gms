@@ -131,12 +131,12 @@ describe('planning UI structure', () => {
     expect(settingsSource).toContain("addEventListener('4gms-user-context-changed', handleUserContextChanged)")
   })
 
-  it('moves synchronization controls to the Admin personalization tab', () => {
+  it('keeps synchronization controls in the Admin Configuration tab', () => {
     const adminSource = readFrontendFile('src/frontend/views/AdminView.vue')
     const settingsSource = readFrontendFile('src/frontend/views/SettingsView.vue')
     const styles = readFrontendFile('src/frontend/styles.css')
 
-    expect(adminSource).toContain("activeAdminTab === 'personalization'")
+    expect(adminSource).toContain("activeAdminTab === 'configuration'")
     expect(adminSource).toContain('Synchronisation automatique')
     expect(adminSource).toContain('/api/admin/settings/other-syncs/${setting.key}')
     expect(adminSource).toContain('class="admin-other-sync-list admin-all-sync-list"')

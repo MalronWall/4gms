@@ -4628,7 +4628,7 @@ h3 {
 }
 
 
-/* v1.0.0 administrator personalization, account actions and header refinements. */
+/* Administrator configuration, account actions and header refinements. */
 .topbar-admin-pill {
   width: 30px;
   min-width: 30px;
@@ -4819,7 +4819,7 @@ h3 {
 
 .admin-email-preview-frame {
   width: 100%;
-  height: min(680px, 72vh);
+  height: 1px;
   display: block;
   border: 0;
   background: #ffffff;

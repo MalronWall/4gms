@@ -9,6 +9,18 @@ const EMAIL_JUICE_OPTIONS = {
   removeStyleTags: true
 } as const
 
+// Fit short emails exactly and keep unusually long templates scrollable inside a bounded preview.
+export const resolveEmailPreviewFrameHeight = (contentHeight: number, viewportHeight: number) => {
+  const normalizedContentHeight = Number.isFinite(contentHeight) && contentHeight > 0
+    ? Math.ceil(contentHeight)
+    : 1
+  const normalizedViewportHeight = Number.isFinite(viewportHeight) && viewportHeight > 0
+    ? viewportHeight
+    : 920
+  const maximumHeight = Math.min(900, Math.max(160, Math.floor(normalizedViewportHeight * 0.78)))
+  return Math.min(normalizedContentHeight, maximumHeight)
+}
+
 const normalizeEmailDocument = (html: string) => {
   const document = new DOMParser().parseFromString(html, 'text/html')
 
