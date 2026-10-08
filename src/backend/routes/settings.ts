@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import { requireAdmin, requireUser } from '../lib/auth.js'
+import { hashSessionToken, requireAdmin, requireUser, SESSION_COOKIE_NAME } from '../lib/auth.js'
 import {
   addUserLocationAffiliation,
   findLocationById,
+  findUserById,
   getUserGmProfile,
   getUserLocationVerifiedAt,
   getUserNotificationPreference,
@@ -21,10 +22,12 @@ import {
   sortLocationsForUser,
   setUserPrimaryColor,
   setUserThemeBackground,
+  updateUserPassword,
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningField, PlanningViewMode, SessionReminderPreference, ThemeBackground, ThemePrimaryColor } from '../types.js'
-import { validateRegistrationCode } from '../lib/validation.js'
+import { validatePassword, validateRegistrationCode } from '../lib/validation.js'
+import { hashSecret, verifySecret } from '../lib/password.js'
 import { LogService } from '../services/logService.js'
 import {
   getPlanningSyncInterval,
@@ -165,6 +168,43 @@ export const registerSettingsRoutes = (
             notificationTemplates: getNotificationTemplates(database)
           }
         : null
+    }
+  })
+
+  app.put('/api/settings/password', {
+    config: { rateLimit: { max: 8, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const user = requireUser(database, request, reply)
+    if (!user) return
+
+    if (user.isImpersonating || user.isFreshPreview) {
+      return reply.code(403).send({ message: 'Quitte le mode aperçu pour modifier ton mot de passe' })
+    }
+
+    try {
+      const body = request.body && typeof request.body === 'object'
+        ? request.body as { currentPassword?: unknown; newPassword?: unknown }
+        : {}
+      const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : ''
+      const newPassword = validatePassword(body.newPassword)
+      const account = findUserById(database, user.id)
+
+      if (!account || !await verifySecret(currentPassword, account.password_hash)) {
+        return reply.code(400).send({ message: 'Le mot de passe actuel est incorrect' })
+      }
+      if (await verifySecret(newPassword, account.password_hash)) {
+        return reply.code(400).send({ message: 'Choisis un nouveau mot de passe différent de l’actuel' })
+      }
+
+      const sessionToken = request.cookies[SESSION_COOKIE_NAME]
+      if (!sessionToken) return reply.code(401).send({ message: 'Authentification requise' })
+      const passwordHash = await hashSecret(newPassword)
+      updateUserPassword(database, user.id, passwordHash, hashSessionToken(sessionToken))
+      logService.write('ok', 'settings', 'Mot de passe du compte modifié', { userId: user.id })
+      return { success: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Modification du mot de passe impossible'
+      return reply.code(400).send({ message })
     }
   })
 

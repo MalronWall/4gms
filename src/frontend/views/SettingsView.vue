@@ -44,6 +44,7 @@ const loading = ref(true)
 const savingPlanning = ref(false)
 const planningSaveSequence = ref(0)
 const testingPush = ref(false)
+const savingAccountPassword = ref(false)
 const busyLocationId = ref<number | null>(null)
 const settings = ref<AppSettingsResponse | null>(null)
 const selectedView = ref<PlanningViewMode>('cards')
@@ -65,6 +66,11 @@ const notificationGuide = ref<NotificationDeliveryGuide | null>(null)
 const notificationGuideDevice = ref<NotificationGuideDevice>('other')
 const pwaInstalled = ref(isPwaInstalled())
 const featureSearch = ref('')
+const accountPasswordDraft = reactive({
+  currentPassword: '',
+  newPassword: '',
+  confirmation: ''
+})
 const pushSecureContext = typeof window === 'undefined'
   || window.isSecureContext
   || ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -97,6 +103,40 @@ const sessionReminderSections: Array<{ target: SessionReminderTarget; title: str
     description: 'Première partie réservée de la journée, puis chaque nouvelle série séparée par au moins une astreinte.'
   }
 ]
+
+// Change the local 4GMs password while the backend preserves only this active session.
+const changeAccountPassword = async () => {
+  if (savingAccountPassword.value) return
+  if (accountPasswordDraft.newPassword.length < 10) {
+    error.value = getValidationErrorMessage('Le nouveau mot de passe doit contenir au moins 10 caractères')
+    return
+  }
+  if (accountPasswordDraft.newPassword !== accountPasswordDraft.confirmation) {
+    error.value = getValidationErrorMessage('Les deux nouveaux mots de passe ne correspondent pas')
+    return
+  }
+
+  savingAccountPassword.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    await apiRequest('/api/settings/password', {
+      method: 'PUT',
+      body: JSON.stringify({
+        currentPassword: accountPasswordDraft.currentPassword,
+        newPassword: accountPasswordDraft.newPassword
+      })
+    })
+    accountPasswordDraft.currentPassword = ''
+    accountPasswordDraft.newPassword = ''
+    accountPasswordDraft.confirmation = ''
+    message.value = 'Mot de passe 4GMs modifié. Tes autres sessions ont été déconnectées.'
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de modifier le mot de passe')
+  } finally {
+    savingAccountPassword.value = false
+  }
+}
 
 // Create one local credential draft without ever receiving a saved password from the backend.
 const ensureCredentialDraft = (location: SettingsLocation) => {
@@ -791,6 +831,49 @@ onUnmounted(() => {
 
     <template v-else-if="settings">
       <article v-show="activeTab === 'locations'" class="panel settings-panel">
+        <section class="settings-account-password" aria-labelledby="settings-account-password-title">
+          <div>
+            <p class="eyebrow">Sécurité du compte</p>
+            <h2 id="settings-account-password-title">🔐 Mot de passe 4GMs</h2>
+            <p class="muted compact">La modification conserve cette session et déconnecte les autres appareils.</p>
+          </div>
+
+          <div class="settings-account-password-fields">
+            <PasswordField
+              id="settings-current-password"
+              v-model="accountPasswordDraft.currentPassword"
+              label="Mot de passe actuel"
+              autocomplete="current-password"
+            />
+            <PasswordField
+              id="settings-new-password"
+              v-model="accountPasswordDraft.newPassword"
+              label="Nouveau mot de passe"
+              autocomplete="new-password"
+            />
+            <PasswordField
+              id="settings-new-password-confirmation"
+              v-model="accountPasswordDraft.confirmation"
+              label="Confirmer le nouveau mot de passe"
+              autocomplete="new-password"
+            />
+          </div>
+
+          <div class="button-row settings-account-password-action">
+            <button
+              class="button button-primary"
+              type="button"
+              :disabled="savingAccountPassword || !accountPasswordDraft.currentPassword || !accountPasswordDraft.newPassword || !accountPasswordDraft.confirmation"
+              @click="changeAccountPassword"
+            >
+              <KeyRound :size="16" />
+              {{ savingAccountPassword ? 'Modification…' : 'Modifier mon mot de passe' }}
+            </button>
+          </div>
+        </section>
+
+        <hr class="themed-section-divider">
+
         <div>
           <p class="eyebrow">Mes établissements</p>
           <h2>🪪 Identité et accès personnel</h2>

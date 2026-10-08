@@ -91,6 +91,7 @@ DELETE /api/planning/locations/:id/availability
 GET    /api/stats/locations/:id
 
 GET    /api/settings
+PUT    /api/settings/password
 PUT    /api/settings/planning
 PUT    /api/settings/theme
 POST   /api/settings/affiliations
@@ -121,6 +122,9 @@ GET    /api/admin/users
 PUT    /api/admin/users/:id
 POST   /api/admin/users/:id/password-reset-email
 DELETE /api/admin/users/:id
+GET    /api/admin/email
+PUT    /api/admin/email
+POST   /api/admin/email/test
 GET    /api/admin/notifications/history
 GET    /api/admin/notifications/history/unread-errors
 POST   /api/admin/notifications/history/read-errors
@@ -216,7 +220,9 @@ PASSWORD_RESET_TTL_MINUTES=60
 
 `VAPID_SUBJECT` est le contact déclaré aux services Web Push. En production, utiliser de préférence une adresse ou une URL valide appartenant à l'exploitant de l'instance.
 
-`APP_PUBLIC_URL` est l’origine publique utilisée dans les liens de réinitialisation. `SMTP_HOST` et `SMTP_FROM` activent l’envoi des emails ; `SMTP_USER` et `SMTP_PASSWORD` sont facultatifs pour un relais sans authentification. Les liens expirent après `PASSWORD_RESET_TTL_MINUTES` minutes, 60 par défaut.
+`APP_PUBLIC_URL` est l’origine publique utilisée dans les liens de réinitialisation. Sans réglage administrateur, l’envoi automatique utilise d’abord le relais fourni par `SMTP_HOST` et `SMTP_FROM` lorsqu’il existe, puis tente directement les serveurs MX publics du domaine destinataire. Aucun SMTP n’est donc obligatoire pour activer la récupération ; un relais dédié reste recommandé lorsque l’hébergeur bloque le port 25 ou pour mieux maîtriser la délivrabilité. Les valeurs d’environnement servent uniquement au mode automatique. Les liens expirent après `PASSWORD_RESET_TTL_MINUTES` minutes, 60 par défaut.
+
+Dans `Admin > Configuration > Envoi des emails`, l’administrateur choisit entre ce mode automatique et son propre SMTP. L’hôte, le port, TLS, l’identifiant et le mot de passe sont gérés depuis l’interface ; le mot de passe SMTP est chiffré en AES-256-GCM et n’est jamais renvoyé au navigateur. La même section édite l’objet et le HTML/CSS du template `MDP oublié`, expose les variables disponibles, affiche un aperçu sandboxé, restaure le template de base et permet d’envoyer le brouillon à n’importe quel compte sans l’enregistrer.
 
 ## Premier lancement
 
@@ -289,6 +295,8 @@ Les credentials 4escape administrateur utilisés pour la synchronisation globale
 - sont chiffrés en AES-256-GCM dans SQLite
 
 Chaque utilisateur doit également vérifier une première fois son affiliation avec son propre compte 4escape avant de consulter le planning d’une plateforme. Cette étape enregistre par défaut les identifiants personnels, sans afficher de section ni de message supplémentaire pendant l’inscription. Ils sont chiffrés en AES-256-GCM et restent récupérables par le backend uniquement pour les actions lancées par cet utilisateur, par exemple reconnecter son navigateur à 4escape et ouvrir le planning à la date d’une réservation. L’utilisateur peut ensuite décocher `Sauvegarder mes identifiants` dans `Paramètres > Établissements`. Comme ces accès doivent pouvoir être déchiffrés pour reconnecter 4escape, ils ne peuvent pas être hashés.
+
+La section toujours ouverte `Paramètres > Établissements > Mot de passe 4GMs`, placée avant les établissements, permet de saisir le mot de passe actuel puis le nouveau. Une modification conserve la session utilisée et révoque toutes les autres sessions ainsi que les anciens liens de récupération du compte.
 
 Lorsqu'un utilisateur ouvre un lien de salle vers le planning 4escape, 4GMs utilise les identifiants personnels enregistrés pour reconnecter son navigateur à 4escape. Le `returnTo` envoyé à 4escape contient uniquement `/admin/planning?date=YYYY-MM-DD`. Comme 4escape range les sessions de `00:00` à `05:59` dans le planning de la veille, cette date est automatiquement reculée d’un jour pour ces sessions, aussi bien depuis Plannings que depuis Stats. L'ouverture se fait dans le même contexte de navigation, y compris dans la PWA iPhone : la navigation interne à 4escape conserve son historique et les retours successifs reviennent finalement sur l'onglet 4GMs d'origine au lieu de fermer l'application. Le launcher intermédiaire détecte le retour navigateur afin de ne jamais soumettre une seconde fois le formulaire de connexion.
 
@@ -385,7 +393,7 @@ Exemple au lundi 10 août 2026 :
 
 ### Synchronisation automatique
 
-Dans `Admin > Personnalisation > Synchronisation automatique`, **toutes** les actualisations sont présentées à la suite avec le même éditeur :
+Dans `Admin > Configuration > Synchronisation automatique`, **toutes** les actualisations sont présentées à la suite avec le même éditeur :
 
 - `Planning de la journée` : par défaut toutes les `10 minutes`, pour la journée opérationnelle `06:00` → `06:00`, avec `0` journée opérationnelle précédente en plus
 - `Plannings en cache` : par défaut toutes les `30 minutes`, pour `3` semaines calendaires au total, semaine courante comprise, pour tous les GMs
@@ -588,7 +596,7 @@ La récupération applique le même contrat source que le Planning : pour recons
 
 ### Synchronisation Stats
 
-Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Personnalisation` avec le même champ éditable et les mêmes suggestions. Chaque passage automatique reprend la journée civile courante et les `14` journées précédentes par défaut ; cette portée est réglable de `14` à `92` jours afin d’alimenter en permanence la file des sessions à enregistrer.
+Valeur par défaut : `30 minutes`, réglable indépendamment du planning dans `Admin > Configuration` avec le même champ éditable et les mêmes suggestions. Chaque passage automatique reprend la journée civile courante et les `14` journées précédentes par défaut ; cette portée est réglable de `14` à `92` jours afin d’alimenter en permanence la file des sessions à enregistrer.
 
 Lorsqu’un mois n’a jamais été synchronisé :
 
@@ -666,9 +674,9 @@ La réponse reprend exclusivement l’historique Stats déjà disponible dans SQ
 
 L’onglet Admin sert également de banc de test : l’établissement est prérempli avec celui actuellement choisi dans la Vue Planning et le GM avec l’identité sélectionnée pour cet établissement ; l’administrateur peut ensuite les changer via les mêmes sélecteurs compacts et recherchables que le changement d’identité de la Vue Planning. Les mois utilisent le même principe dans un dropdown multi-sélection, avec des libellés français `mmmm yyyy` tout en envoyant toujours `YYYY-MM` à l’API. 4GMs injecte automatiquement les IDs dans la requête. Les boutons `Copier` et `Exécuter` permettent respectivement de récupérer un cURL complet ou d’afficher directement le retour JSON. Sous la requête générée, un `details/summary` fournit aussi un exemple explicite de réponse avec trois parties.
 
-## Personnalisation administrateur
+## Configuration administrateur
 
-`Admin > Personnalisation` présente ses grandes sections, chaque actualisation automatique et chaque modèle de notification sous forme de volets `details/summary` exclusifs pour conserver un écran compact. Il regroupe toutes les actualisations automatiques dans une liste unique et éditable :
+`Admin > Configuration` présente ses grandes sections sous forme de volets `details/summary` exclusifs et fermés par défaut pour conserver un écran compact. La première configure l’envoi d’email et ses templates. La section de synchronisation regroupe toutes les actualisations automatiques dans une liste unique et éditable :
 
 - Planning de la journée : `10 minutes` par défaut, avec la journée opérationnelle courante et `0` journée précédente en plus
 - Plannings en cache : `30 minutes` par défaut, pour `3` semaines calendaires au total et tous les GMs de chaque établissement

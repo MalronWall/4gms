@@ -110,7 +110,7 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
         items: [
           { title: 'Lien ou code d’invitation', description: 'Rejoindre un établissement depuis un code ou un lien partageable, y compris après installation mobile.' },
           { title: 'Identifiants personnels 4escape', description: 'Vérifier son GM et enregistrer automatiquement ses accès chiffrés sans alourdir l’inscription, puis désactiver leur conservation depuis Paramètres si souhaité.' },
-          { title: 'Mot de passe oublié', description: 'Recevoir par email un lien temporaire à usage unique pour choisir un nouveau mot de passe 4GMs et fermer les anciennes sessions.' },
+          { title: 'Mot de passe 4GMs', description: 'Recevoir par email un lien temporaire à usage unique en cas d’oubli, ou modifier directement son mot de passe depuis Paramètres > Établissements en conservant seulement la session active.' },
           { title: 'Sélection rapide du GM', description: 'Changer d’identité directement dans le Planning avec un champ de recherche filtré et une sélection enregistrée immédiatement.' },
           { title: 'Ordre des établissements', description: 'Réorganiser l’ordre partagé entre Paramètres et Planning.' }
         ]
@@ -160,11 +160,12 @@ export const FEATURE_CATALOG: FeatureCatalogCategory[] = [
       },
       {
         id: 'admin-observability',
-        title: 'Personnalisation et suivi',
+        title: 'Configuration et suivi',
         description: 'Piloter les tâches automatiques et diagnostiquer les échanges.',
         items: [
           { title: 'Synchronisations', description: 'Régler les fréquences et portées du planning, des stats, des GMs et des disponibilités ; dans Planning, actualiser manuellement toutes les sessions de tous les GMs du seul jour J ou tout le cache.' },
           { title: 'Modèles de notifications', description: 'Personnaliser provenance, titre, contenu, persistance et chemin interne ouvert au clic, avec dates relatives, heures comme 18h30 et conditions si/sinon validées directement dans l’aperçu.' },
+          { title: 'Emails et templates', description: 'Utiliser l’envoi automatique sans configuration ou un SMTP chiffré, modifier le HTML/CSS du modèle MDP oublié avec ses variables et son aperçu, restaurer le modèle de base puis tester le brouillon sur le compte choisi.' },
           { title: 'Historique des notifications', description: 'Voir le compteur des nouvelles erreurs, leurs détails par appareil, l’ordre reçu/envoyé stable à minute égale, les ouvrir préfiltrées, filtrer et paginer, puis relancer chaque envoi avec une relance marquée en bleu.' },
           { title: 'API externe', description: 'Gérer une clé API chiffrée, préremplir escape et GM depuis la Vue Planning, tester les Stats multi-mois et exploiter by_date / by_room avec durées et tarifs uniques par salle.' },
           { title: 'Retours et logs', description: 'Rechercher, filtrer, trier, ouvrir par ligne, modifier et paginer les retours, puis consulter ou exporter les journaux techniques.' }

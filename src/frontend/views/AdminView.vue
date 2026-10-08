@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Send, Share2, X } from 'lucide-vue-next'
+import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
@@ -13,6 +13,10 @@ import { generateRegistrationCode as createRegistrationCode } from '../registrat
 import { readLastPlanningLocationId } from '../planningStorage'
 import type {
   AdminExternalApiResponse,
+  AdminEmailConfiguration,
+  AdminEmailConfigurationResponse,
+  AdminEmailDeliverySettings,
+  AdminEmailTemplate,
   AdminLocation,
   AdminOtherSyncSetting,
   AdminOtherSyncUnit,
@@ -78,6 +82,10 @@ interface UserDraft {
   profiles: Record<string, string>
   newPassword: string
   passwordConfirmation: string
+}
+
+interface AdminEmailDeliveryDraft extends AdminEmailDeliverySettings {
+  smtpPassword: string
 }
 
 interface ExternalStatsApiResult {
@@ -170,6 +178,15 @@ const loadingSyncSettings = ref(false)
 const otherSyncs = ref<AdminOtherSyncSetting[]>([])
 const savingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const forcingOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
+const emailConfiguration = ref<AdminEmailConfiguration | null>(null)
+const emailDeliveryDraft = ref<AdminEmailDeliveryDraft | null>(null)
+const emailTemplateDraft = ref<AdminEmailTemplate | null>(null)
+const emailRecipients = ref<Array<{ id: number; email: string; isCurrent: boolean }>>([])
+const emailTestRecipientId = ref<number | null>(null)
+const loadingEmailConfiguration = ref(false)
+const savingEmailConfiguration = ref(false)
+const testingEmailConfiguration = ref(false)
+const emailConfigurationNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
   { value: 'months', label: 'mois' },
   { value: 'weeks', label: 'semaine(s)' },
@@ -244,7 +261,7 @@ const retryingNotificationHistoryKey = ref('')
 let notificationHistorySearchTimer: number | null = null
 const openAdminLocationPanel = ref<string | null>(null)
 const openAccountsPanel = ref<string | null>(null)
-const openPersonalizationPanel = ref<'synchronization' | 'notifications' | null>(null)
+const openPersonalizationPanel = ref<'email' | 'synchronization' | 'notifications' | null>(null)
 const openOtherSyncKey = ref<AdminOtherSyncSetting['key'] | null>(null)
 const openNotificationTemplateKey = ref<keyof NotificationTemplates | null>(null)
 const notificationTemplates = ref<NotificationTemplates | null>(null)
@@ -1337,11 +1354,160 @@ const toggleAccountsPanel = (panel: string, event: Event) => {
   else if (openAccountsPanel.value === panel) openAccountsPanel.value = null
 }
 
-// Keep the two personalization sections mutually exclusive.
-const togglePersonalizationPanel = (panel: 'synchronization' | 'notifications', event: Event) => {
+// Keep the configuration sections mutually exclusive.
+const togglePersonalizationPanel = (panel: 'email' | 'synchronization' | 'notifications', event: Event) => {
   const details = event.currentTarget as HTMLDetailsElement
   if (details.open) openPersonalizationPanel.value = panel
   else if (openPersonalizationPanel.value === panel) openPersonalizationPanel.value = null
+}
+
+const EMAIL_PLACEHOLDER_PATTERN = /\{([a-z][a-z0-9_]*)\}/g
+const EMAIL_FORBIDDEN_HTML_PATTERN = /<(?:script|iframe|object|embed|form|base)\b|\bon[a-z]+\s*=|javascript\s*:/i
+
+const cloneEmailTemplate = (template: AdminEmailTemplate): AdminEmailTemplate => ({
+  subject: template.subject,
+  html: template.html
+})
+
+const formatEmailVariable = (key: string) => `{${key}}`
+
+const applyEmailConfiguration = (configuration: AdminEmailConfiguration) => {
+  emailConfiguration.value = configuration
+  emailDeliveryDraft.value = {
+    ...configuration.delivery,
+    smtpPassword: ''
+  }
+  emailTemplateDraft.value = cloneEmailTemplate(configuration.templates.passwordReset)
+}
+
+// Load secrets-free delivery settings, editable templates and test recipients.
+const loadEmailConfiguration = async () => {
+  loadingEmailConfiguration.value = true
+  emailConfigurationNotice.value = null
+
+  try {
+    const response = await apiRequest<AdminEmailConfigurationResponse>('/api/admin/email')
+    applyEmailConfiguration(response)
+    emailRecipients.value = response.recipients
+    const selectionStillExists = response.recipients.some(recipient => recipient.id === emailTestRecipientId.value)
+    if (!selectionStillExists) {
+      emailTestRecipientId.value = response.recipients.find(recipient => recipient.isCurrent)?.id
+        ?? response.recipients[0]?.id
+        ?? null
+    }
+  } catch (caughtError) {
+    emailConfigurationNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible de charger la configuration des emails')
+    }
+  } finally {
+    loadingEmailConfiguration.value = false
+  }
+}
+
+const emailTemplatePreviewError = computed(() => {
+  const template = emailTemplateDraft.value
+  const configuration = emailConfiguration.value
+  if (!template || !configuration) return ''
+  if (!template.subject.trim()) return 'L’objet de l’email est obligatoire.'
+  if (/\r|\n/.test(template.subject)) return 'L’objet de l’email doit tenir sur une seule ligne.'
+  if (!template.html.trim()) return 'Le code HTML est obligatoire.'
+  if (EMAIL_FORBIDDEN_HTML_PATTERN.test(template.html)) return 'Le HTML contient un élément actif interdit dans un email.'
+
+  const allowed = new Set(configuration.variables.map(variable => variable.key))
+  const unknown = [...`${template.subject}\n${template.html}`.matchAll(EMAIL_PLACEHOLDER_PATTERN)]
+    .map(match => match[1] || '')
+    .find(variable => !allowed.has(variable))
+  return unknown ? `Variable inconnue : {${unknown}}` : ''
+})
+
+const escapeEmailPreviewValue = (value: string) => value
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#039;')
+
+const renderEmailPreviewSource = (source: string, escapeValues: boolean) => {
+  const variables = emailConfiguration.value?.sampleVariables ?? {}
+  return source.replace(EMAIL_PLACEHOLDER_PATTERN, (_match, key: string) => {
+    const value = variables[key] || ''
+    return escapeValues ? escapeEmailPreviewValue(value) : value
+  })
+}
+
+const emailPreviewSubject = computed(() => emailTemplatePreviewError.value || !emailTemplateDraft.value
+  ? ''
+  : renderEmailPreviewSource(emailTemplateDraft.value.subject, false))
+
+const emailPreviewHtml = computed(() => emailTemplatePreviewError.value || !emailTemplateDraft.value
+  ? ''
+  : renderEmailPreviewSource(emailTemplateDraft.value.html, true))
+
+const buildEmailConfigurationPayload = () => ({
+  delivery: emailDeliveryDraft.value,
+  templates: { passwordReset: emailTemplateDraft.value }
+})
+
+const saveEmailConfiguration = async () => {
+  if (!emailDeliveryDraft.value || !emailTemplateDraft.value || savingEmailConfiguration.value) return
+  if (emailTemplatePreviewError.value) {
+    emailConfigurationNotice.value = { type: 'error', message: emailTemplatePreviewError.value }
+    return
+  }
+
+  savingEmailConfiguration.value = true
+  emailConfigurationNotice.value = null
+  try {
+    const response = await apiRequest<AdminEmailConfiguration & { success: boolean }>('/api/admin/email', {
+      method: 'PUT',
+      body: JSON.stringify(buildEmailConfigurationPayload())
+    })
+    applyEmailConfiguration(response)
+    emailConfigurationNotice.value = { type: 'success', message: 'Configuration des emails enregistrée.' }
+  } catch (caughtError) {
+    emailConfigurationNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible d’enregistrer la configuration des emails')
+    }
+  } finally {
+    savingEmailConfiguration.value = false
+  }
+}
+
+const testEmailConfiguration = async () => {
+  if (!emailTestRecipientId.value || !emailDeliveryDraft.value || !emailTemplateDraft.value || testingEmailConfiguration.value) return
+  if (emailTemplatePreviewError.value) {
+    emailConfigurationNotice.value = { type: 'error', message: emailTemplatePreviewError.value }
+    return
+  }
+
+  testingEmailConfiguration.value = true
+  emailConfigurationNotice.value = null
+  try {
+    const response = await apiRequest<{ recipient: string }>('/api/admin/email/test', {
+      method: 'POST',
+      body: JSON.stringify({
+        userId: emailTestRecipientId.value,
+        ...buildEmailConfigurationPayload()
+      })
+    })
+    emailConfigurationNotice.value = { type: 'success', message: `Email de test envoyé à ${response.recipient}.` }
+  } catch (caughtError) {
+    emailConfigurationNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible d’envoyer cet email de test')
+    }
+  } finally {
+    testingEmailConfiguration.value = false
+  }
+}
+
+const resetEmailTemplate = () => {
+  const template = emailConfiguration.value?.defaultTemplates.passwordReset
+  if (!template) return
+  emailTemplateDraft.value = cloneEmailTemplate(template)
+  emailConfigurationNotice.value = { type: 'success', message: 'Le template de base est chargé. Enregistre pour le conserver.' }
 }
 
 // Keep synchronization setting cards mutually exclusive inside their section.
@@ -1695,9 +1861,9 @@ const saveNotificationTemplates = async () => {
       body: JSON.stringify(notificationTemplates.value)
     })
     notificationTemplates.value = cloneNotificationTemplates(response.notificationTemplates)
-    message.value = 'Personnalisation des notifications enregistrée.'
+    message.value = 'Configuration des notifications enregistrée.'
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Personnalisation des notifications invalide')
+    error.value = getApiErrorMessage(caughtError, 'Configuration des notifications invalide')
   } finally {
     savingNotificationTemplates.value = false
   }
@@ -1948,7 +2114,7 @@ const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'personalization') {
-    await Promise.all([loadPersonalizationSettings(), loadUsers()])
+    await Promise.all([loadPersonalizationSettings(), loadEmailConfiguration(), loadUsers()])
   } else if (tab === 'api') {
     await loadExternalApi()
   } else if (tab === 'feedback') {
@@ -2264,7 +2430,7 @@ onUnmounted(() => {
         type="button"
         @click="selectAdminTab('personalization')"
       >
-        🎨 Personnalisation
+        ⚙️ Configuration
       </button>
       <button
         class="admin-tab"
@@ -2810,6 +2976,194 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'personalization'">
+      <details
+        class="panel admin-accordion-panel admin-email-configuration"
+        :open="openPersonalizationPanel === 'email'"
+        @toggle="togglePersonalizationPanel('email', $event)"
+      >
+        <summary class="admin-accordion-summary">
+          <div>
+            <h2>✉️ Envoi des emails</h2>
+            <p class="muted">Configure la livraison, personnalise les modèles HTML et vérifie leur rendu avant l’envoi.</p>
+          </div>
+          <ChevronDown :size="20" aria-hidden="true" />
+        </summary>
+
+        <div class="admin-accordion-body admin-email-configuration-body">
+          <AppAlert
+            v-if="emailConfigurationNotice && !emailDeliveryDraft"
+            :type="emailConfigurationNotice.type"
+            :message="emailConfigurationNotice.message"
+          />
+          <p v-if="loadingEmailConfiguration && !emailDeliveryDraft" class="muted">Chargement de la configuration…</p>
+
+          <template v-else-if="emailDeliveryDraft && emailTemplateDraft && emailConfiguration">
+            <AppAlert
+              v-if="emailConfigurationNotice"
+              :type="emailConfigurationNotice.type"
+              :message="emailConfigurationNotice.message"
+            />
+
+            <section class="admin-email-section" aria-labelledby="admin-email-delivery-title">
+              <div>
+                <h3 id="admin-email-delivery-title">Méthode d’envoi</h3>
+                <p class="muted compact">Le mode automatique ne demande aucune configuration. Un SMTP dédié reste conseillé pour maîtriser la réputation et la délivrabilité.</p>
+              </div>
+
+              <div class="admin-email-method-grid">
+                <label class="admin-email-method-choice" :class="{ active: emailDeliveryDraft.method === 'default' }">
+                  <input v-model="emailDeliveryDraft.method" type="radio" value="default">
+                  <span>
+                    <strong>Automatique 4GMs</strong>
+                    <small>Utilise le relais du serveur s’il existe, puis les serveurs publics du destinataire.</small>
+                  </span>
+                </label>
+                <label class="admin-email-method-choice" :class="{ active: emailDeliveryDraft.method === 'smtp' }">
+                  <input v-model="emailDeliveryDraft.method" type="radio" value="smtp">
+                  <span>
+                    <strong>Serveur SMTP</strong>
+                    <small>Utilise le fournisseur et les identifiants renseignés ci-dessous.</small>
+                  </span>
+                </label>
+              </div>
+
+              <div class="admin-email-field-grid">
+                <label class="field">
+                  <span>Nom de l’expéditeur</span>
+                  <input v-model="emailDeliveryDraft.fromName" type="text" maxlength="100" autocomplete="off" placeholder="4GMs">
+                </label>
+                <label class="field">
+                  <span>Adresse d’expédition</span>
+                  <input v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com">
+                </label>
+              </div>
+
+              <div v-if="emailDeliveryDraft.method === 'smtp'" class="admin-email-smtp-fields">
+                <div class="admin-email-field-grid admin-email-host-grid">
+                  <label class="field">
+                    <span>Serveur SMTP</span>
+                    <input v-model="emailDeliveryDraft.smtpHost" type="text" maxlength="253" autocomplete="off" placeholder="smtp.example.com">
+                  </label>
+                  <label class="field">
+                    <span>Port</span>
+                    <input v-model.number="emailDeliveryDraft.smtpPort" type="number" min="1" max="65535" step="1" inputmode="numeric">
+                  </label>
+                </div>
+                <label class="toggle-row admin-email-secure-toggle">
+                  <span>
+                    <strong>Connexion TLS directe</strong>
+                    <small>À activer habituellement avec le port 465. Le port 587 négocie TLS automatiquement.</small>
+                  </span>
+                  <input v-model="emailDeliveryDraft.smtpSecure" type="checkbox">
+                </label>
+                <div class="admin-email-field-grid">
+                  <label class="field">
+                    <span>Identifiant SMTP <small class="muted">(facultatif)</small></span>
+                    <input v-model="emailDeliveryDraft.smtpUser" type="text" maxlength="254" autocomplete="username">
+                  </label>
+                  <PasswordField
+                    id="admin-email-smtp-password"
+                    v-model="emailDeliveryDraft.smtpPassword"
+                    label="Mot de passe SMTP"
+                    autocomplete="new-password"
+                  />
+                </div>
+                <p v-if="emailDeliveryDraft.hasSmtpPassword && !emailDeliveryDraft.smtpPassword" class="muted compact">Un mot de passe chiffré est déjà enregistré. Laisse le champ vide pour le conserver.</p>
+              </div>
+            </section>
+
+            <hr class="themed-section-divider">
+
+            <section class="admin-email-section" aria-labelledby="admin-email-template-title">
+              <div>
+                <h3 id="admin-email-template-title">Template</h3>
+                <p class="muted compact">Le HTML et le CSS sont envoyés tels qu’ils apparaissent dans l’aperçu sécurisé.</p>
+              </div>
+
+              <label class="field compact-field">
+                <span>Template sélectionné</span>
+                <CompactSearchSelector
+                  model-value="passwordReset"
+                  :options="[{ value: 'passwordReset', label: 'MDP oublié' }]"
+                  badge="Email"
+                  placeholder="Choisir un template"
+                />
+              </label>
+
+              <div class="admin-email-variable-list" aria-label="Variables disponibles pour le template">
+                <span v-for="variable in emailConfiguration.variables" :key="variable.key" class="admin-email-variable" :title="`${variable.label} · Exemple : ${variable.example}`">
+                  <code>{{ formatEmailVariable(variable.key) }}</code>
+                  <small>{{ variable.label }}</small>
+                </span>
+              </div>
+
+              <label class="field">
+                <span>Objet de l’email</span>
+                <input v-model="emailTemplateDraft.subject" type="text" maxlength="300" required>
+              </label>
+
+              <label class="field admin-email-code-field">
+                <span>Code HTML / CSS</span>
+                <textarea v-model="emailTemplateDraft.html" rows="22" maxlength="100000" spellcheck="false" required></textarea>
+              </label>
+
+              <div class="admin-email-preview" aria-label="Aperçu du template email">
+                <div class="admin-email-preview-heading">
+                  <span>
+                    <span class="eyebrow compact">Aperçu</span>
+                    <strong v-if="emailPreviewSubject">{{ emailPreviewSubject }}</strong>
+                  </span>
+                  <span v-if="emailTemplatePreviewError" class="notification-template-syntax-error" role="alert">
+                    <strong>Erreur de syntaxe</strong>
+                    {{ emailTemplatePreviewError }}
+                  </span>
+                </div>
+                <iframe
+                  v-if="!emailTemplatePreviewError"
+                  class="admin-email-preview-frame"
+                  :srcdoc="emailPreviewHtml"
+                  sandbox=""
+                  title="Aperçu de l’email MDP oublié"
+                ></iframe>
+              </div>
+            </section>
+
+            <hr class="themed-section-divider">
+
+            <section class="admin-email-test-row" aria-labelledby="admin-email-test-title">
+              <label class="field compact-field">
+                <span id="admin-email-test-title">Compte destinataire du test</span>
+                <CompactSearchSelector
+                  :model-value="emailTestRecipientId ? String(emailTestRecipientId) : ''"
+                  :options="emailRecipients.map(recipient => ({ value: String(recipient.id), label: `${recipient.isCurrent ? 'Moi — ' : ''}${recipient.email}` }))"
+                  badge="Compte"
+                  placeholder="Choisir un compte"
+                  :disabled="emailRecipients.length === 0"
+                  @update:model-value="emailTestRecipientId = Number(Array.isArray($event) ? $event[0] : $event) || null"
+                />
+              </label>
+
+              <div class="button-row admin-email-actions">
+                <button class="button button-secondary" type="button" :disabled="testingEmailConfiguration || !emailTestRecipientId || Boolean(emailTemplatePreviewError)" @click="testEmailConfiguration">
+                  <Send :size="16" />
+                  {{ testingEmailConfiguration ? 'Envoi…' : 'Tester l’envoi' }}
+                </button>
+                <button class="button button-secondary" type="button" :disabled="savingEmailConfiguration" @click="resetEmailTemplate">
+                  <RotateCcw :size="16" />
+                  Template par défaut
+                </button>
+                <button class="button button-primary" type="button" :disabled="savingEmailConfiguration || Boolean(emailTemplatePreviewError)" @click="saveEmailConfiguration">
+                  <Save :size="16" />
+                  {{ savingEmailConfiguration ? 'Enregistrement…' : 'Enregistrer' }}
+                </button>
+              </div>
+            </section>
+          </template>
+        </div>
+      </details>
+
+      <hr class="themed-section-divider">
+
       <details
         class="panel admin-accordion-panel"
         :open="openPersonalizationPanel === 'synchronization'"

@@ -18,10 +18,14 @@ const serviceWorkerBuildId = buildTimestamp.replace(/[^0-9A-Za-z]/g, '')
 const serviceWorkerVersionPlugin = () => ({
   name: '4gms-service-worker-version',
   apply: 'build' as const,
-  closeBundle() {
+  writeBundle() {
     const serviceWorkerUrl = new URL('./dist/frontend/sw.js', import.meta.url)
     const serviceWorkerPath = fileURLToPath(serviceWorkerUrl)
-    const source = readFileSync(serviceWorkerPath, 'utf8')
+    const publicServiceWorkerPath = fileURLToPath(new URL('./public/sw.js', import.meta.url))
+    const builtSource = readFileSync(serviceWorkerPath, 'utf8')
+    const source = builtSource.includes('__4GMS_VERSION__') && builtSource.includes('__4GMS_BUILD_ID__')
+      ? builtSource
+      : readFileSync(publicServiceWorkerPath, 'utf8')
 
     if (!source.includes('__4GMS_VERSION__')) {
       throw new Error('Service worker version placeholder is missing')

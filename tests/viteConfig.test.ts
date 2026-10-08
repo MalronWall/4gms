@@ -28,6 +28,7 @@ describe('Vite development proxy', () => {
     const plugin = viteConfig.plugins?.find(candidate => candidate && typeof candidate === 'object' && 'name' in candidate && candidate.name === '4gms-service-worker-version')
 
     expect(plugin).toBeTruthy()
+    expect(plugin && typeof plugin === 'object' && 'writeBundle' in plugin).toBe(true)
     expect(readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8')).toContain(".replaceAll('__4GMS_BUILD_ID__', serviceWorkerBuildId)")
     expect(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8')).toContain('__4GMS_BUILD_ID__')
   })

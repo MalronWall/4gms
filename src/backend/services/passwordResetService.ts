@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from 'node:crypto'
-import nodemailer, { type Transporter } from 'nodemailer'
 import type { AppConfig } from '../config.js'
 import {
   deletePasswordResetToken,
@@ -15,9 +14,12 @@ import { validatePassword } from '../lib/validation.js'
 import { LogService } from './logService.js'
 
 export interface PasswordResetEmail {
+  userId: number
   to: string
+  isAdmin: boolean
   resetUrl: string
   expiresInMinutes: number
+  requestedAt: string
 }
 
 export interface PasswordResetMailer {
@@ -33,48 +35,6 @@ export interface PasswordResetActions {
 }
 
 const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex')
-
-const escapeHtml = (value: string) => value
-  .replaceAll('&', '&amp;')
-  .replaceAll('<', '&lt;')
-  .replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;')
-  .replaceAll("'", '&#039;')
-
-// Deliver password recovery links through the optional SMTP account configured for this deployment.
-export class SmtpPasswordResetMailer implements PasswordResetMailer {
-  private readonly transporter: Transporter | null
-
-  constructor(private readonly config: AppConfig) {
-    this.transporter = config.smtpHost && config.smtpFrom
-      ? nodemailer.createTransport({
-          host: config.smtpHost,
-          port: config.smtpPort || 587,
-          secure: config.smtpSecure === true,
-          ...(config.smtpUser && config.smtpPassword
-            ? { auth: { user: config.smtpUser, pass: config.smtpPassword } }
-            : {})
-        })
-      : null
-  }
-
-  isConfigured = () => Boolean(this.transporter && this.config.smtpFrom)
-
-  send = async ({ to, resetUrl, expiresInMinutes }: PasswordResetEmail) => {
-    if (!this.transporter || !this.config.smtpFrom) {
-      throw new Error('L’envoi des emails de réinitialisation n’est pas encore configuré')
-    }
-
-    const safeUrl = escapeHtml(resetUrl)
-    await this.transporter.sendMail({
-      from: this.config.smtpFrom,
-      to,
-      subject: 'Réinitialiser ton mot de passe 4GMs',
-      text: `Une réinitialisation du mot de passe de ton compte 4GMs a été demandée. Ouvre ce lien dans les ${expiresInMinutes} prochaines minutes : ${resetUrl}\n\nSi tu n’es pas à l’origine de cette demande, ignore cet email.`,
-      html: `<p>Une réinitialisation du mot de passe de ton compte 4GMs a été demandée.</p><p><a href="${safeUrl}">Choisir un nouveau mot de passe</a></p><p>Ce lien expire dans ${expiresInMinutes} minutes et ne peut être utilisé qu’une fois.</p><p>Si tu n’es pas à l’origine de cette demande, ignore cet email.</p>`
-    })
-  }
-}
 
 // Create single-use recovery links and atomically revoke old sessions after a successful reset.
 export class PasswordResetService implements PasswordResetActions {
@@ -99,7 +59,7 @@ export class PasswordResetService implements PasswordResetActions {
     }
   }
 
-  private sendForAccount = async (user: { id: number; email: string }) => {
+  private sendForAccount = async (user: { id: number; email: string; is_admin: number }) => {
     this.ensureConfigured()
     const token = randomBytes(32).toString('base64url')
     const tokenHash = hashResetToken(token)
@@ -110,9 +70,12 @@ export class PasswordResetService implements PasswordResetActions {
 
     try {
       await this.mailer.send({
+        userId: user.id,
         to: user.email,
+        isAdmin: user.is_admin === 1,
         resetUrl: resetUrl.toString(),
-        expiresInMinutes: this.ttlMinutes
+        expiresInMinutes: this.ttlMinutes,
+        requestedAt: new Date().toISOString()
       })
       this.logService.write('ok', 'auth', 'Email de réinitialisation du mot de passe envoyé', { userId: user.id })
     } catch (error) {

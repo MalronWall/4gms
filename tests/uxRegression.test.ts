@@ -201,11 +201,11 @@ describe('v1.0 UX regressions', () => {
     expect(authRoute).toContain("app.post('/api/auth/revert-admin'")
   })
 
-  it('merges invitation codes into establishments and exposes personalization instead of separate registration and sync tabs', () => {
+  it('merges invitation codes into establishments and exposes configuration instead of separate registration and sync tabs', () => {
     const admin = read('src/frontend/views/AdminView.vue')
 
     expect(admin).toContain('Établissement')
-    expect(admin).toContain('Personnalisation')
+    expect(admin).toContain('Configuration')
     expect(admin).toContain('admin-location-registration')
     expect(admin).toContain('Synchronisation automatique')
     expect(admin).toContain('Enregistrer les notifications')

@@ -51,6 +51,7 @@ describe('administrator pagination and compact accordions', () => {
     expect(settings).toContain('class="notification-settings-card"')
     expect(admin).toContain("openAdminLocationPanel === 'editor'")
     expect(admin).toContain('@toggle="toggleAdminLocationPanel(`location-${location.id}`, $event)"')
+    expect(admin).toContain("openPersonalizationPanel === 'email'")
     expect(admin).toContain("openPersonalizationPanel === 'synchronization'")
     expect(admin).toContain("openPersonalizationPanel === 'notifications'")
     expect(admin).toContain('@toggle="toggleOtherSyncSetting(setting.key, $event)"')

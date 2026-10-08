@@ -8,6 +8,7 @@ import type { AppConfig } from './config.js'
 import { createDatabase, deleteExpiredPasswordResetTokens, deleteExpiredSessions, type AppDatabase } from './lib/database.js'
 import { loadOrCreateEncryptionKey } from './lib/encryption.js'
 import { registerAdminRoutes } from './routes/admin.js'
+import { registerAdminEmailRoutes } from './routes/adminEmail.js'
 import { registerAdminMaintenanceSyncRoutes } from './routes/adminMaintenanceSync.js'
 import { registerAdminPlanningSyncRoutes } from './routes/adminPlanningSync.js'
 import { registerAlertRoutes } from './routes/alerts.js'
@@ -25,7 +26,8 @@ import { registerSettingsRoutes } from './routes/settings.js'
 import { registerStatsRoutes } from './routes/stats.js'
 import { LogService } from './services/logService.js'
 import { NotificationService } from './services/notificationService.js'
-import { PasswordResetService, SmtpPasswordResetMailer, type PasswordResetActions } from './services/passwordResetService.js'
+import { EmailService, type EmailServiceActions } from './services/emailService.js'
+import { PasswordResetService, type PasswordResetActions } from './services/passwordResetService.js'
 
 interface StaticAssetReply {
   header: (name: string, value: string) => unknown
@@ -44,6 +46,7 @@ export interface AppDependencies {
   logger?: boolean
   logService?: LogService
   notificationService?: NotificationService
+  emailService?: EmailServiceActions
   passwordResetService?: PasswordResetActions
 }
 
@@ -87,8 +90,9 @@ export const createApp = async (
   const logService = dependencies.logService ?? new LogService(config.dataDir, database, config.timezone)
   const notificationService = dependencies.notificationService
     ?? new NotificationService(config.dataDir, database, logService, config.vapidSubject || 'mailto:noreply@4gms.local', config.timezone)
+  const emailService = dependencies.emailService ?? new EmailService(database, encryptionKey, config)
   const passwordResetService = dependencies.passwordResetService
-    ?? new PasswordResetService(database, new SmtpPasswordResetMailer(config), logService, config)
+    ?? new PasswordResetService(database, emailService, logService, config)
 
   // Log every mutating API action and every failed API response without recording request bodies or credentials.
   app.addHook('onResponse', async (request, reply) => {
@@ -124,6 +128,7 @@ export const createApp = async (
   registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
   registerAuthRoutes(app, database, config, logService, passwordResetService)
   registerAdminRoutes(app, database, encryptionKey, logService, notificationService, passwordResetService)
+  registerAdminEmailRoutes(app, database, emailService, logService)
   registerAdminMaintenanceSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)

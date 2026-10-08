@@ -104,6 +104,43 @@ export interface AdminUserLocation {
   gms: GmMember[]
 }
 
+export type EmailDeliveryMethod = 'default' | 'smtp'
+
+export interface AdminEmailDeliverySettings {
+  method: EmailDeliveryMethod
+  fromName: string
+  fromAddress: string
+  smtpHost: string
+  smtpPort: number
+  smtpSecure: boolean
+  smtpUser: string
+  hasSmtpPassword: boolean
+}
+
+export interface AdminEmailTemplate {
+  subject: string
+  html: string
+}
+
+export interface AdminEmailTemplateVariable {
+  key: string
+  label: string
+  example: string
+}
+
+export interface AdminEmailConfiguration {
+  delivery: AdminEmailDeliverySettings
+  templates: { passwordReset: AdminEmailTemplate }
+  defaultTemplates: { passwordReset: AdminEmailTemplate }
+  variables: AdminEmailTemplateVariable[]
+  sampleVariables: Record<string, string>
+  preview: AdminEmailTemplate
+}
+
+export interface AdminEmailConfigurationResponse extends AdminEmailConfiguration {
+  recipients: Array<{ id: number; email: string; isCurrent: boolean }>
+}
+
 export interface AdminExternalApiRoute {
   key: string
   name: string

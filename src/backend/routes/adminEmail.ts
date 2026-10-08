@@ -1,0 +1,72 @@
+import type { FastifyInstance } from 'fastify'
+import { requireAdmin } from '../lib/auth.js'
+import { listAdminUsers, type AppDatabase } from '../lib/database.js'
+import type { AdminEmailConfigurationInput, EmailServiceActions } from '../services/emailService.js'
+import { LogService } from '../services/logService.js'
+
+// Expose administrator email delivery, template preview and test controls without returning SMTP secrets.
+export const registerAdminEmailRoutes = (
+  app: FastifyInstance,
+  database: AppDatabase,
+  emailService: EmailServiceActions,
+  logService: LogService
+) => {
+  app.get('/api/admin/email', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    return {
+      ...emailService.getAdminConfiguration(admin.id),
+      recipients: listAdminUsers(database).map(user => ({
+        id: user.id,
+        email: user.email,
+        isCurrent: user.id === admin.id
+      }))
+    }
+  })
+
+  app.put('/api/admin/email', async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    try {
+      const configuration = emailService.saveAdminConfiguration(request.body as AdminEmailConfigurationInput)
+      logService.write('ok', 'admin-email', 'Configuration des emails enregistrée', {
+        adminUserId: admin.id,
+        deliveryMethod: configuration.delivery.method
+      })
+      return { success: true, ...configuration }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Configuration email invalide'
+      logService.write('warning', 'admin-email', 'Configuration des emails refusée', { adminUserId: admin.id, message })
+      return reply.code(400).send({ message })
+    }
+  })
+
+  app.post('/api/admin/email/test', {
+    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    try {
+      const body = request.body && typeof request.body === 'object'
+        ? request.body as AdminEmailConfigurationInput & { userId?: unknown }
+        : {}
+      const userId = typeof body.userId === 'number' ? body.userId : Number.parseInt(String(body.userId ?? ''), 10)
+      if (!Number.isInteger(userId) || userId <= 0) throw new Error('Choisis un compte destinataire')
+
+      const result = await emailService.sendTest(userId, body)
+      logService.write('ok', 'admin-email', 'Email de test envoyé', {
+        adminUserId: admin.id,
+        recipientUserId: userId,
+        deliveryMethod: result.method
+      })
+      return { success: true, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Envoi de test impossible'
+      logService.write('error', 'admin-email', 'Envoi de test échoué', { adminUserId: admin.id, message })
+      return reply.code(400).send({ message })
+    }
+  })
+}
