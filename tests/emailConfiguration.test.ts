@@ -55,6 +55,8 @@ describe('email configuration', () => {
 
     expect(admin).toContain('Une configuration SMTP valide est obligatoire')
     expect(admin).not.toContain('Automatique 4GMs')
+    expect(admin).toContain('Utilise l’identifiant SMTP ou une adresse/alias que ton fournisseur autorise explicitement.')
+    expect(admin).toContain('Utiliser l’identifiant SMTP')
     expect(smtpButtonIndex).toBeGreaterThan(-1)
     expect(emailButtonIndex).toBeGreaterThan(smtpButtonIndex)
     expect(admin).toContain("'/api/admin/email/smtp-test'")
@@ -157,6 +159,61 @@ describe('email configuration', () => {
     expect(sendMail).not.toHaveBeenCalled()
     expect(close).toHaveBeenCalledOnce()
     expect(getSetting(database, 'email_delivery_settings_v1')).toBeNull()
+    database.close()
+  })
+
+  it('uses an email-shaped SMTP identifier as the default sender', () => {
+    const { config, database } = createFixture()
+    config.smtpHost = 'smtp.example.com'
+    config.smtpUser = 'mailer@example.com'
+    config.smtpPassword = 'smtp-secret-value'
+    const service = new EmailService(database, Buffer.alloc(32, 6), config)
+
+    expect(service.getAdminConfiguration().delivery.fromAddress).toBe('mailer@example.com')
+    expect(service.isConfigured()).toBe(true)
+    database.close()
+  })
+
+  it('turns an SMTP sender mismatch into an actionable French error', async () => {
+    const { config, database } = createFixture()
+    const sendMail = vi.fn(async () => {
+      throw Object.assign(new Error('Message failed: 550 5.7.1 Sender mismatch'), {
+        code: 'EENVELOPE',
+        responseCode: 550,
+        command: 'MAIL FROM'
+      })
+    })
+    const close = vi.fn()
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({
+      sendMail,
+      close
+    } as unknown as ReturnType<typeof nodemailer.createTransport>)
+    const service = new EmailService(database, Buffer.alloc(32, 5), config)
+    const initial = service.getAdminConfiguration()
+    service.saveAdminConfiguration({
+      delivery: {
+        ...initial.delivery,
+        fromAddress: 'alias@example.com',
+        smtpHost: 'smtp.example.com',
+        smtpUser: 'mailer@example.com',
+        smtpPassword: 'smtp-secret-value'
+      },
+      templates: initial.templates
+    })
+
+    await expect(service.send({
+      userId: 42,
+      to: 'gm@example.com',
+      isAdmin: false,
+      resetUrl: 'https://4gms.example.test/login?passwordResetToken=test',
+      expiresInMinutes: 60,
+      requestedAt: '2026-10-08T12:00:00.000Z'
+    })).rejects.toMatchObject({
+      message: 'Le serveur SMTP refuse l’adresse d’expédition « alias@example.com ». Utilise « mailer@example.com » ou une adresse/alias explicitement autorisé par ton fournisseur SMTP.',
+      developerMessage: expect.stringContaining('550 5.7.1 Sender mismatch')
+    })
+    expect(sendMail).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
     database.close()
   })
 

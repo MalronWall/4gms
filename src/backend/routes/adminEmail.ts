@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { requireAdmin } from '../lib/auth.js'
 import { listAdminUsers, type AppDatabase } from '../lib/database.js'
-import type { AdminEmailConfigurationInput, EmailServiceActions } from '../services/emailService.js'
+import { getEmailDeliveryErrorDetails, type AdminEmailConfigurationInput, type EmailServiceActions } from '../services/emailService.js'
 import { LogService } from '../services/logService.js'
 
 // Expose administrator email delivery, template preview and test controls without returning SMTP secrets.
@@ -37,9 +37,9 @@ export const registerAdminEmailRoutes = (
       })
       return { success: true, ...configuration }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Configuration email invalide'
-      logService.write('warning', 'admin-email', 'Configuration des emails refusée', { adminUserId: admin.id, message })
-      return reply.code(400).send({ message })
+      const details = getEmailDeliveryErrorDetails(error, 'Configuration email invalide')
+      logService.write('warning', 'admin-email', 'Configuration des emails refusée', { adminUserId: admin.id, ...details })
+      return reply.code(400).send(details)
     }
   })
 
@@ -64,9 +64,9 @@ export const registerAdminEmailRoutes = (
       })
       return { success: true, ...result }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Envoi de test impossible'
-      logService.write('error', 'admin-email', 'Envoi de test échoué', { adminUserId: admin.id, message })
-      return reply.code(400).send({ message })
+      const details = getEmailDeliveryErrorDetails(error, 'Envoi de test impossible')
+      logService.write('error', 'admin-email', 'Envoi de test échoué', { adminUserId: admin.id, ...details })
+      return reply.code(400).send(details)
     }
   })
 
@@ -89,9 +89,9 @@ export const registerAdminEmailRoutes = (
       })
       return { success: true, ...result }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Connexion SMTP impossible'
-      logService.write('warning', 'admin-email', 'Test de connexion SMTP échoué', { adminUserId: admin.id, message })
-      return reply.code(400).send({ message })
+      const details = getEmailDeliveryErrorDetails(error, 'Connexion SMTP impossible')
+      logService.write('warning', 'admin-email', 'Test de connexion SMTP échoué', { adminUserId: admin.id, ...details })
+      return reply.code(400).send(details)
     }
   })
 }

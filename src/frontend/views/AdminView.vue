@@ -1446,6 +1446,21 @@ const emailPreviewHtml = computed(() => emailTemplatePreviewError.value || !emai
   ? ''
   : renderEmailPreviewSource(emailTemplateDraft.value.html, true))
 
+const smtpUserSenderSuggestion = computed(() => {
+  const smtpUser = emailDeliveryDraft.value?.smtpUser.trim() || ''
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(smtpUser) ? smtpUser : ''
+})
+
+const smtpSenderNeedsAlignment = computed(() => Boolean(
+  smtpUserSenderSuggestion.value
+  && emailDeliveryDraft.value?.fromAddress.trim().toLocaleLowerCase('en') !== smtpUserSenderSuggestion.value.toLocaleLowerCase('en')
+))
+
+const useSmtpUserAsSender = () => {
+  if (!emailDeliveryDraft.value || !smtpUserSenderSuggestion.value) return
+  emailDeliveryDraft.value.fromAddress = smtpUserSenderSuggestion.value
+}
+
 const buildEmailConfigurationPayload = () => ({
   delivery: emailDeliveryDraft.value,
   templates: { passwordReset: emailTemplateDraft.value }
@@ -3044,10 +3059,19 @@ onUnmounted(() => {
                   <span>Nom de l’expéditeur</span>
                   <input v-model="emailDeliveryDraft.fromName" type="text" maxlength="100" autocomplete="off" placeholder="4GMs" required>
                 </label>
-                <label class="field">
-                  <span>Adresse d’expédition</span>
-                  <input v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com" required>
-                </label>
+                <div class="field">
+                  <label for="admin-email-from-address">Adresse d’expédition</label>
+                  <input id="admin-email-from-address" v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com" required>
+                  <small>Utilise l’identifiant SMTP ou une adresse/alias que ton fournisseur autorise explicitement.</small>
+                  <button
+                    v-if="smtpSenderNeedsAlignment"
+                    class="button button-ghost button-small admin-email-use-smtp-user"
+                    type="button"
+                    @click="useSmtpUserAsSender"
+                  >
+                    Utiliser l’identifiant SMTP
+                  </button>
+                </div>
               </div>
 
               <div class="admin-email-smtp-fields">
@@ -3092,7 +3116,7 @@ onUnmounted(() => {
                     <RefreshCw :size="16" :class="{ spinning: testingSmtpConnection }" />
                     {{ testingSmtpConnection ? 'Connexion…' : 'Tester la connexion SMTP' }}
                   </button>
-                  <small class="muted">Vérifie le serveur, TLS et l’authentification sans envoyer d’email.</small>
+                  <small class="muted">Vérifie le serveur, TLS et l’authentification sans envoyer d’email. L’adresse d’expédition sera contrôlée lors du test d’envoi.</small>
                 </div>
                 <AppAlert
                   v-if="smtpConnectionNotice"

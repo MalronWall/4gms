@@ -4720,6 +4720,12 @@ h3 {
   gap: 10px;
 }
 
+.admin-email-use-smtp-user {
+  width: fit-content;
+  min-height: 34px;
+  justify-self: start;
+}
+
 .admin-email-variable-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));

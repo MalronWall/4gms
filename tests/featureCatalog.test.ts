@@ -144,6 +144,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('modifier directement son mot de passe depuis Paramètres > Établissements')
     expect(searchableCatalog).toContain('définir directement un nouveau mot de passe')
     expect(searchableCatalog).toContain('serveur SMTP obligatoire')
+    expect(searchableCatalog).toContain('refuse l’expéditeur')
     expect(searchableCatalog).toContain('tester sa connexion sans envoyer d’email')
     expect(searchableCatalog).toContain('modifier le HTML/CSS du modèle MDP oublié')
     expect(searchableCatalog).toContain('tous les GMs du seul jour J')

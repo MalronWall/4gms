@@ -71,6 +71,16 @@ interface RenderContext {
   requestedAt: Date
 }
 
+class EmailDeliveryError extends Error {
+  constructor(
+    message: string,
+    readonly developerMessage: string
+  ) {
+    super(message)
+    this.name = 'EmailDeliveryError'
+  }
+}
+
 const DELIVERY_SETTING_KEY = 'email_delivery_settings_v1'
 const TEMPLATE_SETTING_KEY = 'email_templates_v1'
 const TEMPLATE_PLACEHOLDER_PATTERN = /\{([a-z][a-z0-9_]*)\}/g
@@ -148,14 +158,114 @@ const parseJson = <T>(value: string | null): T | null => {
   }
 }
 
-const getConfiguredFromAddress = (configuredFrom?: string) => {
+const getConfiguredFromAddress = (configuredFrom?: string, smtpUser?: string) => {
   const bracketed = configuredFrom?.match(/<([^<>]+)>/)?.[1]
-  const candidate = bracketed || configuredFrom || 'noreply@4gms.mwserver.fr'
+  const candidates = [bracketed, configuredFrom, smtpUser, 'noreply@4gms.mwserver.fr']
 
-  try {
-    return normalizeEmail(candidate)
-  } catch {
-    return 'noreply@4gms.mwserver.fr'
+  for (const candidate of candidates) {
+    try {
+      return normalizeEmail(candidate)
+    } catch {
+      // Try the next configured sender candidate.
+    }
+  }
+
+  return 'noreply@4gms.mwserver.fr'
+}
+
+const getSmtpDeveloperMessage = (error: unknown) => {
+  if (!(error instanceof Error)) return 'Erreur SMTP inconnue'
+
+  const smtpError = error as Error & {
+    code?: unknown
+    response?: unknown
+    responseCode?: unknown
+    command?: unknown
+  }
+  const details = [
+    error.message,
+    typeof smtpError.code === 'string' ? `code=${smtpError.code}` : '',
+    typeof smtpError.responseCode === 'number' ? `responseCode=${smtpError.responseCode}` : '',
+    typeof smtpError.command === 'string' ? `command=${smtpError.command}` : '',
+    typeof smtpError.response === 'string' && smtpError.response !== error.message ? smtpError.response : ''
+  ].filter(Boolean)
+
+  return details.join(' — ').slice(0, 1_000)
+}
+
+const createSmtpDeliveryError = (
+  error: unknown,
+  delivery: StoredEmailDeliverySettings,
+  phase: 'connection' | 'send'
+) => {
+  if (error instanceof EmailDeliveryError) return error
+
+  const developerMessage = getSmtpDeveloperMessage(error)
+  const normalized = developerMessage.toLocaleLowerCase('en')
+  const smtpUserIsEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(delivery.smtpUser)
+
+  if (/sender mismatch|sender address rejected|not authorized to send|not allowed to send from|mail from.*(?:denied|rejected)|from address.*(?:denied|rejected|not allowed)/i.test(normalized)) {
+    const correction = smtpUserIsEmail
+      ? `Utilise « ${delivery.smtpUser} » ou une adresse/alias explicitement autorisé par ton fournisseur SMTP.`
+      : 'Utilise une adresse ou un alias explicitement autorisé par ton fournisseur SMTP.'
+    return new EmailDeliveryError(
+      `Le serveur SMTP refuse l’adresse d’expédition « ${delivery.fromAddress} ». ${correction}`,
+      developerMessage
+    )
+  }
+
+  if (/\beauth\b|authentication (?:failed|unsuccessful)|invalid login|535(?:\s|$)|username and password not accepted/i.test(normalized)) {
+    return new EmailDeliveryError(
+      'L’authentification SMTP a été refusée. Vérifie l’identifiant, le mot de passe et la méthode de connexion demandée par ton fournisseur.',
+      developerMessage
+    )
+  }
+
+  if (/certificate|self[- ]signed|tls|ssl/i.test(normalized)) {
+    return new EmailDeliveryError(
+      'La connexion sécurisée au serveur SMTP a échoué. Vérifie le port, l’option TLS directe et le certificat du serveur.',
+      developerMessage
+    )
+  }
+
+  if (/\betimedout\b|timeout|timed out/i.test(normalized)) {
+    return new EmailDeliveryError(
+      'Le serveur SMTP n’a pas répondu à temps. Vérifie son adresse, son port et son accessibilité réseau.',
+      developerMessage
+    )
+  }
+
+  if (/\beconnrefused\b|connection refused|\benotfound\b|getaddrinfo|\behostunreach\b/i.test(normalized)) {
+    return new EmailDeliveryError(
+      'Impossible de joindre le serveur SMTP. Vérifie son adresse, son port et son accessibilité réseau.',
+      developerMessage
+    )
+  }
+
+  if (phase === 'send' && /recipient.*(?:rejected|denied)|mailbox unavailable|5\.1\.1/i.test(normalized)) {
+    return new EmailDeliveryError(
+      'Le serveur SMTP refuse l’adresse du destinataire. Vérifie le compte choisi et les règles d’envoi du fournisseur.',
+      developerMessage
+    )
+  }
+
+  return new EmailDeliveryError(
+    phase === 'connection'
+      ? 'La connexion SMTP a échoué. Vérifie le serveur, le port, TLS et les identifiants renseignés.'
+      : 'Le serveur SMTP a refusé l’envoi. Vérifie l’adresse d’expédition, le destinataire et les règles de ton fournisseur.',
+    developerMessage
+  )
+}
+
+export const getEmailDeliveryErrorDetails = (error: unknown, fallback: string) => {
+  if (error instanceof EmailDeliveryError) {
+    return { message: error.message, developerMessage: error.developerMessage }
+  }
+
+  const message = error instanceof Error ? error.message : fallback
+  return {
+    message,
+    developerMessage: error instanceof Error ? `${error.name}: ${error.message}` : fallback
   }
 }
 
@@ -310,7 +420,7 @@ export class EmailService implements EmailServiceActions {
   private getDefaultDelivery = (): StoredEmailDeliverySettings => ({
     method: 'smtp',
     fromName: '4GMs',
-    fromAddress: getConfiguredFromAddress(this.config.smtpFrom),
+    fromAddress: getConfiguredFromAddress(this.config.smtpFrom, this.config.smtpUser),
     smtpHost: this.config.smtpHost || '',
     smtpPort: this.config.smtpPort || 587,
     smtpSecure: this.config.smtpSecure === true,
@@ -476,6 +586,8 @@ export class EmailService implements EmailServiceActions {
     const transporter = this.createSmtpTransport(delivery)
     try {
       await transporter.sendMail({ ...message, from })
+    } catch (error) {
+      throw createSmtpDeliveryError(error, delivery, 'send')
     } finally {
       transporter.close()
     }
@@ -493,6 +605,8 @@ export class EmailService implements EmailServiceActions {
     try {
       await transporter.verify()
       return { host: delivery.smtpHost, port: delivery.smtpPort, secure: delivery.smtpSecure }
+    } catch (error) {
+      throw createSmtpDeliveryError(error, delivery, 'connection')
     } finally {
       transporter.close()
     }
