@@ -104,7 +104,7 @@ export interface AdminUserLocation {
   gms: GmMember[]
 }
 
-export type EmailDeliveryMethod = 'default' | 'smtp'
+export type EmailDeliveryMethod = 'smtp'
 
 export interface AdminEmailDeliverySettings {
   method: EmailDeliveryMethod

@@ -55,7 +55,7 @@ export class PasswordResetService implements PasswordResetActions {
 
   private ensureConfigured = () => {
     if (!this.mailer.isConfigured()) {
-      throw new Error('L’envoi des emails de réinitialisation n’est pas encore configuré')
+      throw new Error('Le serveur SMTP requis pour les emails de réinitialisation n’est pas encore configuré')
     }
   }
 

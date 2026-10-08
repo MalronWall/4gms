@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import nodemailer from 'nodemailer'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from '../src/backend/app.js'
 import type { AppConfig } from '../src/backend/config.js'
@@ -47,15 +48,32 @@ const createFixture = () => {
 }
 
 describe('email configuration', () => {
+  it('shows only the required SMTP configuration and its connection test before email tests', () => {
+    const admin = readFileSync('src/frontend/views/AdminView.vue', 'utf8')
+    const smtpButtonIndex = admin.indexOf('Tester la connexion SMTP')
+    const emailButtonIndex = admin.indexOf('Tester l’envoi')
+
+    expect(admin).toContain('Une configuration SMTP valide est obligatoire')
+    expect(admin).not.toContain('Automatique 4GMs')
+    expect(smtpButtonIndex).toBeGreaterThan(-1)
+    expect(emailButtonIndex).toBeGreaterThan(smtpButtonIndex)
+    expect(admin).toContain("'/api/admin/email/smtp-test'")
+  })
+
   it('renders documented variables and encrypts a saved SMTP password', async () => {
     const { config, database } = createFixture()
     const encryptionKey = Buffer.alloc(32, 9)
     const service = new EmailService(database, encryptionKey, config)
     const initial = service.getAdminConfiguration()
 
-    expect(initial.delivery.method).toBe('default')
+    expect(initial.delivery.method).toBe('smtp')
+    expect(service.isConfigured()).toBe(false)
     expect(initial.templates.passwordReset.html).toContain('{reset_url}')
     expect(initial.preview.html).toContain('exemple-personnel')
+    expect(() => service.saveAdminConfiguration({
+      delivery: initial.delivery,
+      templates: initial.templates
+    })).toThrow('Serveur SMTP invalide')
 
     const saved = service.saveAdminConfiguration({
       delivery: {
@@ -76,6 +94,7 @@ describe('email configuration', () => {
     })
 
     expect(saved.delivery).toMatchObject({ method: 'smtp', smtpHost: 'smtp.example.com', hasSmtpPassword: true })
+    expect(service.isConfigured()).toBe(true)
     expect(saved.templates.passwordReset.subject).toBe('Lien pour {user_email}')
     const rawSetting = getSetting(database, 'email_delivery_settings_v1') || ''
     expect(rawSetting).not.toContain('smtp-secret-value')
@@ -113,6 +132,57 @@ describe('email configuration', () => {
     expect(() => validateEmailTemplate({ subject: 'Test', html: '<script>alert(1)</script>' })).toThrow('élément actif interdit')
   })
 
+  it('verifies an SMTP draft without sending or saving an email', async () => {
+    const { config, database } = createFixture()
+    const verify = vi.fn(async () => true)
+    const sendMail = vi.fn(async () => undefined)
+    const close = vi.fn()
+    vi.spyOn(nodemailer, 'createTransport').mockReturnValue({
+      verify,
+      sendMail,
+      close
+    } as unknown as ReturnType<typeof nodemailer.createTransport>)
+    const service = new EmailService(database, Buffer.alloc(32, 8), config)
+    const result = await service.testSmtpConnection({
+      ...service.getAdminConfiguration().delivery,
+      smtpHost: 'smtp.example.com',
+      smtpPort: 587,
+      smtpSecure: false,
+      smtpUser: '',
+      smtpPassword: ''
+    })
+
+    expect(result).toEqual({ host: 'smtp.example.com', port: 587, secure: false })
+    expect(verify).toHaveBeenCalledOnce()
+    expect(sendMail).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledOnce()
+    expect(getSetting(database, 'email_delivery_settings_v1')).toBeNull()
+    database.close()
+  })
+
+  it('keeps password recovery unavailable until an SMTP server is configured', async () => {
+    const { config, database, logService } = createFixture()
+    createUser(database, 'gm@example.com', await hashSecret('player-password-123'), false)
+    const app = await createApp(config, {
+      database,
+      encryptionKey: Buffer.alloc(32, 7),
+      logger: false,
+      logService
+    })
+
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/auth/password-reset/request',
+        payload: { email: 'gm@example.com' }
+      })
+      expect(response.statusCode).toBe(409)
+      expect(response.json().message).toContain('serveur SMTP requis')
+    } finally {
+      await app.close()
+    }
+  })
+
   it('protects administrator email routes and sends a draft test to a selected account', async () => {
     const { config, database, logService } = createFixture()
     const adminId = createUser(database, 'admin@example.com', await hashSecret('admin-password-123'), true)
@@ -124,7 +194,7 @@ describe('email configuration', () => {
 
     const configuration: AdminEmailConfiguration = {
       delivery: {
-        method: 'default',
+        method: 'smtp',
         fromName: '4GMs',
         fromAddress: 'noreply@example.com',
         smtpHost: '',
@@ -144,7 +214,8 @@ describe('email configuration', () => {
       send: vi.fn(async () => undefined),
       getAdminConfiguration: vi.fn(() => configuration),
       saveAdminConfiguration: vi.fn(() => configuration),
-      sendTest: vi.fn(async () => ({ recipient: 'gm@example.com', method: 'default' }))
+      testSmtpConnection: vi.fn(async () => ({ host: 'smtp.example.com', port: 587, secure: false })),
+      sendTest: vi.fn(async () => ({ recipient: 'gm@example.com', method: 'smtp' }))
     }
     const app = await createApp(config, {
       database,
@@ -172,6 +243,15 @@ describe('email configuration', () => {
         expect.objectContaining({ id: adminId, isCurrent: true }),
         expect.objectContaining({ id: userId, email: 'gm@example.com' })
       ]))
+
+      const smtpTest = await app.inject({
+        method: 'POST',
+        url: '/api/admin/email/smtp-test',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
+        payload: { delivery: configuration.delivery }
+      })
+      expect(smtpTest.statusCode).toBe(200)
+      expect(emailService.testSmtpConnection).toHaveBeenCalledWith(configuration.delivery)
 
       const sent = await app.inject({
         method: 'POST',

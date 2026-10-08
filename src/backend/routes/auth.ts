@@ -172,7 +172,7 @@ export const registerAuthRoutes = (
       const email = normalizeEmail((request.body as AuthBody).email)
 
       if (!passwordResetService.isEmailConfigured()) {
-        return reply.code(409).send({ message: 'La récupération du mot de passe par email n’est pas encore configurée' })
+        return reply.code(409).send({ message: 'Le serveur SMTP requis pour la récupération du mot de passe n’est pas encore configuré' })
       }
 
       await passwordResetService.sendForEmail(email)

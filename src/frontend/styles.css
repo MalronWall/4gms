@@ -4699,44 +4699,11 @@ h3 {
   margin: 0 0 4px;
 }
 
-.admin-email-method-grid,
 .admin-email-field-grid {
   display: grid;
   gap: 12px;
 }
 
-.admin-email-method-choice {
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--surface-raised);
-  cursor: pointer;
-}
-
-.admin-email-method-choice.active {
-  border-color: var(--primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
-}
-
-.admin-email-method-choice input {
-  width: 19px;
-  height: 19px;
-  flex: 0 0 auto;
-  margin: 1px 0 0;
-  accent-color: var(--primary);
-}
-
-.admin-email-method-choice span {
-  min-width: 0;
-  display: grid;
-  gap: 4px;
-}
-
-.admin-email-method-choice small,
 .admin-email-variable small {
   color: var(--text-muted);
   line-height: 1.35;
@@ -4744,6 +4711,13 @@ h3 {
 
 .admin-email-secure-toggle {
   margin: 0;
+}
+
+.admin-email-smtp-test {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .admin-email-variable-list {
@@ -4833,7 +4807,6 @@ h3 {
 }
 
 @media (min-width: 760px) {
-  .admin-email-method-grid,
   .admin-email-field-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -4854,6 +4827,7 @@ h3 {
   }
 
   .admin-email-actions .button,
+  .admin-email-smtp-test .button,
   .settings-account-password-action .button {
     width: 100%;
   }

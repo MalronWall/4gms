@@ -69,4 +69,29 @@ export const registerAdminEmailRoutes = (
       return reply.code(400).send({ message })
     }
   })
+
+  app.post('/api/admin/email/smtp-test', {
+    config: { rateLimit: { max: 20, timeWindow: '15 minutes' } }
+  }, async (request, reply) => {
+    const admin = requireAdmin(database, request, reply)
+    if (!admin) return
+
+    try {
+      const body = request.body && typeof request.body === 'object'
+        ? request.body as { delivery?: unknown }
+        : {}
+      const result = await emailService.testSmtpConnection(body.delivery)
+      logService.write('ok', 'admin-email', 'Connexion SMTP testée avec succès', {
+        adminUserId: admin.id,
+        smtpHost: result.host,
+        smtpPort: result.port,
+        smtpSecure: result.secure
+      })
+      return { success: true, ...result }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Connexion SMTP impossible'
+      logService.write('warning', 'admin-email', 'Test de connexion SMTP échoué', { adminUserId: admin.id, message })
+      return reply.code(400).send({ message })
+    }
+  })
 }

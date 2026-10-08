@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
 import AppAlert from '../components/AppAlert.vue'
@@ -186,7 +186,9 @@ const emailTestRecipientId = ref<number | null>(null)
 const loadingEmailConfiguration = ref(false)
 const savingEmailConfiguration = ref(false)
 const testingEmailConfiguration = ref(false)
+const testingSmtpConnection = ref(false)
 const emailConfigurationNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
+const smtpConnectionNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const otherSyncUnitOptions: Array<{ value: AdminOtherSyncUnit; label: string }> = [
   { value: 'months', label: 'mois' },
   { value: 'weeks', label: 'semaine(s)' },
@@ -1448,6 +1450,33 @@ const buildEmailConfigurationPayload = () => ({
   delivery: emailDeliveryDraft.value,
   templates: { passwordReset: emailTemplateDraft.value }
 })
+
+watch(emailDeliveryDraft, () => {
+  smtpConnectionNotice.value = null
+}, { deep: true })
+
+const testSmtpConnection = async () => {
+  if (!emailDeliveryDraft.value || testingSmtpConnection.value) return
+  testingSmtpConnection.value = true
+  smtpConnectionNotice.value = null
+  try {
+    const response = await apiRequest<{ host: string; port: number }>('/api/admin/email/smtp-test', {
+      method: 'POST',
+      body: JSON.stringify({ delivery: emailDeliveryDraft.value })
+    })
+    smtpConnectionNotice.value = {
+      type: 'success',
+      message: `Connexion SMTP établie avec ${response.host}:${response.port}. Aucun email n’a été envoyé.`
+    }
+  } catch (caughtError) {
+    smtpConnectionNotice.value = {
+      type: 'error',
+      message: getApiErrorMessage(caughtError, 'Impossible d’établir la connexion SMTP')
+    }
+  } finally {
+    testingSmtpConnection.value = false
+  }
+}
 
 const saveEmailConfiguration = async () => {
   if (!emailDeliveryDraft.value || !emailTemplateDraft.value || savingEmailConfiguration.value) return
@@ -3006,47 +3035,30 @@ onUnmounted(() => {
 
             <section class="admin-email-section" aria-labelledby="admin-email-delivery-title">
               <div>
-                <h3 id="admin-email-delivery-title">Méthode d’envoi</h3>
-                <p class="muted compact">Le mode automatique ne demande aucune configuration. Un SMTP dédié reste conseillé pour maîtriser la réputation et la délivrabilité.</p>
-              </div>
-
-              <div class="admin-email-method-grid">
-                <label class="admin-email-method-choice" :class="{ active: emailDeliveryDraft.method === 'default' }">
-                  <input v-model="emailDeliveryDraft.method" type="radio" value="default">
-                  <span>
-                    <strong>Automatique 4GMs</strong>
-                    <small>Utilise le relais du serveur s’il existe, puis les serveurs publics du destinataire.</small>
-                  </span>
-                </label>
-                <label class="admin-email-method-choice" :class="{ active: emailDeliveryDraft.method === 'smtp' }">
-                  <input v-model="emailDeliveryDraft.method" type="radio" value="smtp">
-                  <span>
-                    <strong>Serveur SMTP</strong>
-                    <small>Utilise le fournisseur et les identifiants renseignés ci-dessous.</small>
-                  </span>
-                </label>
+                <h3 id="admin-email-delivery-title">Serveur SMTP</h3>
+                <p class="muted compact">Une configuration SMTP valide est obligatoire pour envoyer les emails de 4GMs.</p>
               </div>
 
               <div class="admin-email-field-grid">
                 <label class="field">
                   <span>Nom de l’expéditeur</span>
-                  <input v-model="emailDeliveryDraft.fromName" type="text" maxlength="100" autocomplete="off" placeholder="4GMs">
+                  <input v-model="emailDeliveryDraft.fromName" type="text" maxlength="100" autocomplete="off" placeholder="4GMs" required>
                 </label>
                 <label class="field">
                   <span>Adresse d’expédition</span>
-                  <input v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com">
+                  <input v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com" required>
                 </label>
               </div>
 
-              <div v-if="emailDeliveryDraft.method === 'smtp'" class="admin-email-smtp-fields">
+              <div class="admin-email-smtp-fields">
                 <div class="admin-email-field-grid admin-email-host-grid">
                   <label class="field">
                     <span>Serveur SMTP</span>
-                    <input v-model="emailDeliveryDraft.smtpHost" type="text" maxlength="253" autocomplete="off" placeholder="smtp.example.com">
+                    <input v-model="emailDeliveryDraft.smtpHost" type="text" maxlength="253" autocomplete="off" placeholder="smtp.example.com" required>
                   </label>
                   <label class="field">
                     <span>Port</span>
-                    <input v-model.number="emailDeliveryDraft.smtpPort" type="number" min="1" max="65535" step="1" inputmode="numeric">
+                    <input v-model.number="emailDeliveryDraft.smtpPort" type="number" min="1" max="65535" step="1" inputmode="numeric" required>
                   </label>
                 </div>
                 <label class="toggle-row admin-email-secure-toggle">
@@ -3069,6 +3081,24 @@ onUnmounted(() => {
                   />
                 </div>
                 <p v-if="emailDeliveryDraft.hasSmtpPassword && !emailDeliveryDraft.smtpPassword" class="muted compact">Un mot de passe chiffré est déjà enregistré. Laisse le champ vide pour le conserver.</p>
+
+                <div class="admin-email-smtp-test">
+                  <button
+                    class="button button-secondary"
+                    type="button"
+                    :disabled="testingSmtpConnection || !emailDeliveryDraft.smtpHost || !emailDeliveryDraft.fromAddress"
+                    @click="testSmtpConnection"
+                  >
+                    <RefreshCw :size="16" :class="{ spinning: testingSmtpConnection }" />
+                    {{ testingSmtpConnection ? 'Connexion…' : 'Tester la connexion SMTP' }}
+                  </button>
+                  <small class="muted">Vérifie le serveur, TLS et l’authentification sans envoyer d’email.</small>
+                </div>
+                <AppAlert
+                  v-if="smtpConnectionNotice"
+                  :type="smtpConnectionNotice.type"
+                  :message="smtpConnectionNotice.message"
+                />
               </div>
             </section>
 

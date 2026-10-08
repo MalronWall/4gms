@@ -518,7 +518,7 @@ export const registerAdminRoutes = (
       const userId = parseNumericId(request.params.id, 'Identifiant utilisateur')
       if (!userExists(database, userId)) return reply.code(404).send({ message: 'Compte introuvable' })
       if (!passwordResetService.isEmailConfigured()) {
-        return reply.code(409).send({ message: 'La récupération du mot de passe par email n’est pas encore configurée' })
+        return reply.code(409).send({ message: 'Le serveur SMTP requis pour la récupération du mot de passe n’est pas encore configuré' })
       }
 
       await passwordResetService.sendForUser(userId)

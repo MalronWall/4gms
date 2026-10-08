@@ -1,6 +1,3 @@
-import { resolve4, resolve6, resolveMx } from 'node:dns/promises'
-import { hostname } from 'node:os'
-import { isIP } from 'node:net'
 import nodemailer from 'nodemailer'
 import type { AppConfig } from '../config.js'
 import { findUserById, getSetting, setSetting, type AppDatabase } from '../lib/database.js'
@@ -8,7 +5,7 @@ import { decryptValue, encryptValue, type EncryptedValue } from '../lib/encrypti
 import { normalizeEmail, validateShortText } from '../lib/validation.js'
 import type { PasswordResetEmail, PasswordResetMailer } from './passwordResetService.js'
 
-export type EmailDeliveryMethod = 'default' | 'smtp'
+export type EmailDeliveryMethod = 'smtp'
 export type EmailTemplateKey = 'passwordReset'
 
 export interface EmailTemplate {
@@ -50,6 +47,7 @@ export interface AdminEmailConfigurationInput {
 export interface EmailServiceActions extends PasswordResetMailer {
   getAdminConfiguration: (sampleUserId?: number) => AdminEmailConfiguration
   saveAdminConfiguration: (input: AdminEmailConfigurationInput) => AdminEmailConfiguration
+  testSmtpConnection: (delivery: unknown) => Promise<{ host: string; port: number; secure: boolean }>
   sendTest: (userId: number, input: AdminEmailConfigurationInput) => Promise<{ recipient: string; method: EmailDeliveryMethod }>
 }
 
@@ -235,49 +233,15 @@ const htmlToText = (html: string) => html
   .replace(/\n{3,}/g, '\n\n')
   .trim()
 
-const isPublicIpv4 = (address: string) => {
-  const octets = address.split('.').map(value => Number.parseInt(value, 10))
-  if (octets.length !== 4 || octets.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return false
-  const [first, second] = octets as [number, number, number, number]
-
-  return !(
-    first === 0
-    || first === 10
-    || first === 127
-    || first >= 224
-    || (first === 100 && second >= 64 && second <= 127)
-    || (first === 169 && second === 254)
-    || (first === 172 && second >= 16 && second <= 31)
-    || (first === 192 && second === 168)
-    || (first === 198 && (second === 18 || second === 19))
-  )
-}
-
-const isPublicIp = (address: string) => {
-  const family = isIP(address)
-  if (family === 4) return isPublicIpv4(address)
-  if (family !== 6) return false
-  const normalized = address.toLocaleLowerCase('en')
-  if (normalized.startsWith('::ffff:')) return isPublicIpv4(normalized.slice(7))
-  return normalized !== '::' && normalized !== '::1'
-    && !normalized.startsWith('fc') && !normalized.startsWith('fd')
-    && !/^fe[89ab]/.test(normalized)
-}
-
-const resolvePublicAddresses = async (host: string) => {
-  const results = await Promise.allSettled([resolve4(host), resolve6(host)])
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []).filter(isPublicIp)
-}
-
 const parseDeliveryInput = (
   input: unknown,
   current: StoredEmailDeliverySettings,
-  encryptionKey: Buffer
+  encryptionKey: Buffer,
+  environmentSmtpUser?: string,
+  environmentSmtpPassword?: string
 ): StoredEmailDeliverySettings => {
   if (!input || typeof input !== 'object') throw new Error('Configuration d’envoi invalide')
   const record = input as Record<string, unknown>
-  const method = record.method === 'default' || record.method === 'smtp' ? record.method : null
-  if (!method) throw new Error('Choisis une méthode d’envoi valide')
 
   const fromName = validateShortText(record.fromName, 'Nom d’expéditeur', 100)
   const fromAddress = normalizeEmail(record.fromAddress)
@@ -288,26 +252,26 @@ const parseDeliveryInput = (
 
   if (/\r|\n/.test(fromName)) throw new Error('Nom d’expéditeur invalide')
 
-  if (method === 'smtp') {
-    if (!smtpHost || smtpHost.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(smtpHost)) {
-      throw new Error('Serveur SMTP invalide')
-    }
-    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65_535) throw new Error('Port SMTP invalide')
-    if (smtpUser.length > 254) throw new Error('Identifiant SMTP invalide')
+  if (!smtpHost || smtpHost.length > 253 || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(smtpHost)) {
+    throw new Error('Serveur SMTP invalide')
   }
+  if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65_535) throw new Error('Port SMTP invalide')
+  if (smtpUser.length > 254) throw new Error('Identifiant SMTP invalide')
 
   const rawPassword = typeof record.smtpPassword === 'string' ? record.smtpPassword : ''
   if (rawPassword.length > 1_000) throw new Error('Mot de passe SMTP invalide')
+  const userChanged = smtpUser !== current.smtpUser
   const smtpPassword = rawPassword
     ? encryptValue(rawPassword, encryptionKey)
-    : current.smtpPassword
+    : userChanged ? null : current.smtpPassword
+  const hasEnvironmentPassword = Boolean(environmentSmtpPassword) && smtpUser === (environmentSmtpUser || '')
 
-  if (method === 'smtp' && smtpUser && !smtpPassword) {
+  if (smtpUser && !smtpPassword && !hasEnvironmentPassword) {
     throw new Error('Renseigne le mot de passe SMTP associé à cet identifiant')
   }
 
   return {
-    method,
+    method: 'smtp',
     fromName,
     fromAddress,
     smtpHost,
@@ -318,7 +282,7 @@ const parseDeliveryInput = (
   }
 }
 
-// Persist editable email templates and deliver reset messages through SMTP or public MX servers.
+// Persist editable email templates and deliver reset messages through the required SMTP server.
 export class EmailService implements EmailServiceActions {
   private readonly publicUrl: string
   private readonly timezone: string
@@ -334,29 +298,56 @@ export class EmailService implements EmailServiceActions {
     this.ttlMinutes = config.passwordResetTtlMinutes || 60
   }
 
-  isConfigured = () => true
+  isConfigured = () => {
+    const delivery = this.getDelivery()
+    return Boolean(
+      delivery.smtpHost
+      && delivery.fromAddress
+      && (!delivery.smtpUser || this.hasSmtpPassword(delivery))
+    )
+  }
 
   private getDefaultDelivery = (): StoredEmailDeliverySettings => ({
-    method: 'default',
+    method: 'smtp',
     fromName: '4GMs',
     fromAddress: getConfiguredFromAddress(this.config.smtpFrom),
-    smtpHost: '',
-    smtpPort: 587,
-    smtpSecure: false,
-    smtpUser: '',
+    smtpHost: this.config.smtpHost || '',
+    smtpPort: this.config.smtpPort || 587,
+    smtpSecure: this.config.smtpSecure === true,
+    smtpUser: this.config.smtpUser || '',
     smtpPassword: null
   })
 
   private getDelivery = () => {
     const stored = parseJson<StoredEmailDeliverySettings>(getSetting(this.database, DELIVERY_SETTING_KEY))
     const fallback = this.getDefaultDelivery()
-    if (!stored || (stored.method !== 'default' && stored.method !== 'smtp')) return fallback
+    if (!stored) return fallback
+
+    if (stored.method !== 'smtp') {
+      return {
+        ...fallback,
+        fromName: typeof stored.fromName === 'string' && stored.fromName.trim() ? stored.fromName : fallback.fromName,
+        fromAddress: typeof stored.fromAddress === 'string' && stored.fromAddress.trim() ? stored.fromAddress : fallback.fromAddress
+      }
+    }
 
     return {
       ...fallback,
       ...stored,
+      method: 'smtp' as const,
       smtpPassword: stored.smtpPassword || null
     }
+  }
+
+  private hasSmtpPassword = (delivery: StoredEmailDeliverySettings) => Boolean(
+    delivery.smtpPassword
+    || (this.config.smtpPassword && delivery.smtpUser === (this.config.smtpUser || ''))
+  )
+
+  private getSmtpPassword = (delivery: StoredEmailDeliverySettings) => {
+    if (delivery.smtpPassword) return decryptValue(delivery.smtpPassword, this.encryptionKey)
+    if (delivery.smtpUser === (this.config.smtpUser || '')) return this.config.smtpPassword || ''
+    return ''
   }
 
   private getTemplates = (): Record<EmailTemplateKey, EmailTemplate> => {
@@ -376,7 +367,7 @@ export class EmailService implements EmailServiceActions {
     smtpPort: delivery.smtpPort,
     smtpSecure: delivery.smtpSecure,
     smtpUser: delivery.smtpUser,
-    hasSmtpPassword: Boolean(delivery.smtpPassword)
+    hasSmtpPassword: this.hasSmtpPassword(delivery)
   })
 
   private buildVariables = (context: RenderContext, fromAddress: string) => {
@@ -441,7 +432,13 @@ export class EmailService implements EmailServiceActions {
 
   private validateConfiguration = (input: AdminEmailConfigurationInput) => {
     const currentDelivery = this.getDelivery()
-    const delivery = parseDeliveryInput(input.delivery, currentDelivery, this.encryptionKey)
+    const delivery = parseDeliveryInput(
+      input.delivery,
+      currentDelivery,
+      this.encryptionKey,
+      this.config.smtpUser,
+      this.config.smtpPassword
+    )
     if (!input.templates || typeof input.templates !== 'object') throw new Error('Templates email invalides')
     const templatesInput = input.templates as Record<string, unknown>
     const templates = { passwordReset: validateEmailTemplate(templatesInput.passwordReset) }
@@ -459,7 +456,7 @@ export class EmailService implements EmailServiceActions {
   }
 
   private createSmtpTransport = (delivery: StoredEmailDeliverySettings) => {
-    const password = delivery.smtpPassword ? decryptValue(delivery.smtpPassword, this.encryptionKey) : ''
+    const password = this.getSmtpPassword(delivery)
     return nodemailer.createTransport({
       host: delivery.smtpHost,
       port: delivery.smtpPort,
@@ -471,88 +468,34 @@ export class EmailService implements EmailServiceActions {
     })
   }
 
-  private sendThroughDirectMx = async (message: { from: string; to: string; subject: string; html: string; text: string }) => {
-    const recipientDomain = message.to.split('@')[1]
-    if (!recipientDomain) throw new Error('Domaine du destinataire invalide')
-
-    let mxHosts: string[] = []
-    try {
-      const records = await resolveMx(recipientDomain)
-      mxHosts = records.sort((left, right) => left.priority - right.priority).map(record => record.exchange).filter(Boolean)
-    } catch {
-      mxHosts = [recipientDomain]
-    }
-
-    if (mxHosts.length === 0) throw new Error('Le domaine du destinataire ne possède aucun serveur email')
-    const errors: string[] = []
-
-    for (const mxHost of mxHosts) {
-      const addresses = await resolvePublicAddresses(mxHost)
-      if (addresses.length === 0) {
-        errors.push(`${mxHost}: aucune adresse publique`)
-        continue
-      }
-
-      for (const address of addresses) {
-        try {
-          const transportOptions = {
-            host: address,
-            port: 25,
-            secure: false,
-            name: hostname() || '4gms',
-            tls: { servername: mxHost },
-            connectionTimeout: 10_000,
-            greetingTimeout: 10_000,
-            socketTimeout: 20_000
-          }
-          const transporter = nodemailer.createTransport(transportOptions)
-          await transporter.sendMail(message)
-          transporter.close()
-          return
-        } catch (error) {
-          errors.push(error instanceof Error ? error.message : 'échec de connexion')
-        }
-      }
-    }
-
-    const reason = errors.at(-1) || 'aucun serveur du destinataire n’a accepté le message'
-    throw new Error(`Envoi automatique impossible : ${reason}`)
-  }
-
   private sendMessage = async (
     delivery: StoredEmailDeliverySettings,
     message: { to: string; subject: string; html: string; text: string }
   ) => {
     const from = { name: delivery.fromName, address: delivery.fromAddress }
-
-    if (delivery.method === 'smtp') {
-      const transporter = this.createSmtpTransport(delivery)
-      try {
-        await transporter.sendMail({ ...message, from })
-      } finally {
-        transporter.close()
-      }
-      return
+    const transporter = this.createSmtpTransport(delivery)
+    try {
+      await transporter.sendMail({ ...message, from })
+    } finally {
+      transporter.close()
     }
+  }
 
-    if (this.config.smtpHost && this.config.smtpFrom) {
-      const transporter = nodemailer.createTransport({
-        host: this.config.smtpHost,
-        port: this.config.smtpPort || 587,
-        secure: this.config.smtpSecure === true,
-        ...(this.config.smtpUser && this.config.smtpPassword
-          ? { auth: { user: this.config.smtpUser, pass: this.config.smtpPassword } }
-          : {})
-      })
-      try {
-        await transporter.sendMail({ ...message, from: this.config.smtpFrom })
-      } finally {
-        transporter.close()
-      }
-      return
+  testSmtpConnection = async (input: unknown) => {
+    const delivery = parseDeliveryInput(
+      input,
+      this.getDelivery(),
+      this.encryptionKey,
+      this.config.smtpUser,
+      this.config.smtpPassword
+    )
+    const transporter = this.createSmtpTransport(delivery)
+    try {
+      await transporter.verify()
+      return { host: delivery.smtpHost, port: delivery.smtpPort, secure: delivery.smtpSecure }
+    } finally {
+      transporter.close()
     }
-
-    await this.sendThroughDirectMx({ ...message, from: `${delivery.fromName} <${delivery.fromAddress}>` })
   }
 
   send = async (email: PasswordResetEmail) => {

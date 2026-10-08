@@ -125,6 +125,7 @@ DELETE /api/admin/users/:id
 GET    /api/admin/email
 PUT    /api/admin/email
 POST   /api/admin/email/test
+POST   /api/admin/email/smtp-test
 GET    /api/admin/notifications/history
 GET    /api/admin/notifications/history/unread-errors
 POST   /api/admin/notifications/history/read-errors
@@ -220,9 +221,9 @@ PASSWORD_RESET_TTL_MINUTES=60
 
 `VAPID_SUBJECT` est le contact déclaré aux services Web Push. En production, utiliser de préférence une adresse ou une URL valide appartenant à l'exploitant de l'instance.
 
-`APP_PUBLIC_URL` est l’origine publique utilisée dans les liens de réinitialisation. Sans réglage administrateur, l’envoi automatique utilise d’abord le relais fourni par `SMTP_HOST` et `SMTP_FROM` lorsqu’il existe, puis tente directement les serveurs MX publics du domaine destinataire. Aucun SMTP n’est donc obligatoire pour activer la récupération ; un relais dédié reste recommandé lorsque l’hébergeur bloque le port 25 ou pour mieux maîtriser la délivrabilité. Les valeurs d’environnement servent uniquement au mode automatique. Les liens expirent après `PASSWORD_RESET_TTL_MINUTES` minutes, 60 par défaut.
+`APP_PUBLIC_URL` est l’origine publique utilisée dans les liens de réinitialisation. Un serveur SMTP valide est obligatoire pour activer l’envoi des emails : il peut être fourni par les variables `SMTP_*`, qui préremplissent la configuration effective, ou enregistré depuis l’administration. Aucun envoi direct vers les serveurs MX du destinataire n’est tenté. Les liens expirent après `PASSWORD_RESET_TTL_MINUTES` minutes, 60 par défaut.
 
-Dans `Admin > Configuration > Envoi des emails`, l’administrateur choisit entre ce mode automatique et son propre SMTP. L’hôte, le port, TLS, l’identifiant et le mot de passe sont gérés depuis l’interface ; le mot de passe SMTP est chiffré en AES-256-GCM et n’est jamais renvoyé au navigateur. La même section édite l’objet et le HTML/CSS du template `MDP oublié`, expose les variables disponibles, affiche un aperçu sandboxé, restaure le template de base et permet d’envoyer le brouillon à n’importe quel compte sans l’enregistrer.
+Dans `Admin > Configuration > Envoi des emails`, l’administrateur renseigne l’hôte, le port, TLS, l’identifiant et le mot de passe SMTP ; le mot de passe est chiffré en AES-256-GCM et n’est jamais renvoyé au navigateur. Un bouton teste la connexion et l’authentification du brouillon avec `SMTP verify`, sans sauvegarde et sans envoyer d’email. La même section édite l’objet et le HTML/CSS du template `MDP oublié`, expose les variables disponibles, affiche un aperçu sandboxé, restaure le template de base et permet d’envoyer le brouillon à n’importe quel compte sans l’enregistrer.
 
 ## Premier lancement
 
