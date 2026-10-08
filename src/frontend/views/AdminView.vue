@@ -3054,14 +3054,16 @@ onUnmounted(() => {
                 <p class="muted compact">Une configuration SMTP valide est obligatoire pour envoyer les emails de 4GMs.</p>
               </div>
 
-              <div class="admin-email-field-grid">
+              <div class="admin-email-field-grid admin-email-sender-grid">
                 <label class="field">
                   <span>Nom de l’expéditeur</span>
                   <input v-model="emailDeliveryDraft.fromName" type="text" maxlength="100" autocomplete="off" placeholder="4GMs" required>
                 </label>
-                <div class="field">
-                  <label for="admin-email-from-address">Adresse d’expédition</label>
-                  <input id="admin-email-from-address" v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com" required>
+                <label class="field">
+                  <span>Adresse d’expédition</span>
+                  <input v-model="emailDeliveryDraft.fromAddress" type="email" maxlength="254" autocomplete="email" placeholder="noreply@example.com" required>
+                </label>
+                <div class="admin-email-sender-guidance">
                   <small>Utilise l’identifiant SMTP ou une adresse/alias que ton fournisseur autorise explicitement.</small>
                   <button
                     v-if="smtpSenderNeedsAlignment"

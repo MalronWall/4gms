@@ -4701,6 +4701,7 @@ h3 {
 
 .admin-email-field-grid {
   display: grid;
+  align-items: start;
   gap: 12px;
 }
 
@@ -4724,6 +4725,22 @@ h3 {
   width: fit-content;
   min-height: 34px;
   justify-self: start;
+}
+
+.admin-email-sender-guidance {
+  min-width: 0;
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  margin-top: -5px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 450;
+  line-height: 1.35;
+}
+
+.admin-email-sender-guidance > small {
+  font-size: inherit;
 }
 
 .admin-email-variable-list {
@@ -4819,6 +4836,10 @@ h3 {
 
   .admin-email-host-grid {
     grid-template-columns: minmax(0, 3fr) minmax(120px, 1fr);
+  }
+
+  .admin-email-sender-guidance {
+    grid-column: 2;
   }
 }
 
