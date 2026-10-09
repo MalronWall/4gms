@@ -12,6 +12,7 @@ import type { PlanningItem } from '../types.js'
 import { LogService } from './logService.js'
 import { realtimeService } from './realtimeService.js'
 import {
+  formatNotificationDate,
   formatNotificationRelativeDate,
   getNotificationTemplates,
   renderNotificationPath,
@@ -99,12 +100,6 @@ const loadOrCreateVapidKeys = (dataDir: string): VapidKeys => {
   }
 
   return keys
-}
-
-// Format one planning timestamp as the compact French date exposed to notification templates.
-const formatPlanningDate = (value: string) => {
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  return match ? `${match[3]}/${match[2]}/${match[1]}` : value.slice(0, 10)
 }
 
 // Send Web Push notifications and automatically remove expired browser subscriptions.
@@ -275,7 +270,7 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
-    const date = formatPlanningDate(item.start)
+    const date = formatNotificationDate(item.start)
     return {
       etablissement: locationLabel,
       date,

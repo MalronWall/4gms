@@ -1920,9 +1920,9 @@ const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.pa
 
 const notificationPreviewValues: Record<string, string> = {
   etablissement: 'The Hostel',
-  date: '11/08/2026',
+  date: 'Dim. 11 Oct.',
   relative_date: 'Demain',
-  jour: 'mar.',
+  jour: 'dim.',
   statut: 'Réservé',
   statut_precedent: 'Paiement incomplet',
   heure: '18h30',
@@ -1946,8 +1946,8 @@ interface NotificationVariableDocumentation {
 
 const notificationVariableDocumentation: Record<string, NotificationVariableDocumentation> = {
   etablissement: { example: 'The Hostel' },
-  date: { example: '11/08/2026' },
-  relative_date: { values: ['Aujourd’hui', 'Demain'], example: '11/08/2026' },
+  date: { example: 'Dim. 11 Oct.' },
+  relative_date: { values: ['Aujourd’hui', 'Demain'], example: 'Dim. 11 Oct.' },
   statut: { values: ['Non réservé', 'En cours', 'Paiement incomplet', 'Réservé'] },
   statut_precedent: { values: ['Non réservé', 'En cours', 'Paiement incomplet', 'Réservé'] },
   heure: { example: '18h30' },
@@ -3607,7 +3607,8 @@ onUnmounted(() => {
             <details class="notification-condition-guide">
               <summary>Conditions « si / sinon si / sinon »</summary>
               <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{elsif statut == "En cours"}}Texte sinon si{{else}}Texte sinon{{/if}}</code></p>
-              <p class="muted compact">Ajoute autant de blocs <code v-pre>{{elsif variable == "valeur"}}</code> que nécessaire avant <code v-pre>{{else}}</code>. Les opérateurs <code>==</code> et <code>!=</code> sont acceptés, y compris dans les conditions imbriquées.</p>
+              <p>Combinaisons : <code v-pre>{{if statut == "Réservé" AND (relative_date == "Aujourd’hui" OR relative_date == "Demain")}}Texte{{/if}}</code></p>
+              <p class="muted compact">Ajoute autant de blocs <code v-pre>{{elsif variable == "valeur"}}</code> que nécessaire avant <code v-pre>{{else}}</code>. Les opérateurs <code>==</code> et <code>!=</code> sont acceptés. <code>AND</code> est prioritaire sur <code>OR</code> ; les parenthèses permettent de choisir les groupes à évaluer en premier. Les mots-clés logiques sont insensibles à la casse et les conditions restent imbriquables.</p>
               <button class="button button-secondary button-small" type="button" @click="insertNotificationCondition(meta.key)">
                 Ajouter une condition au contenu
               </button>

@@ -9,7 +9,7 @@ import { getAlertOperationalDayKey } from './alertService.js'
 import { resolveGmExternalIds } from './gmAliases.js'
 import { LogService } from './logService.js'
 import { NotificationService } from './notificationService.js'
-import { formatNotificationRelativeDate } from './notificationSettings.js'
+import { formatNotificationDate, formatNotificationRelativeDate } from './notificationSettings.js'
 import { getReservationStatusKey, getReservationStatusLabel, isAnonymousReservation } from './reservationStatus.js'
 import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, readSessionReminderPreferences } from './sessionReminderPreferences.js'
 import { parseZonedLocalDateTime } from './zonedDateTime.js'
@@ -155,7 +155,7 @@ const formatSessionReminderGameDate = (value: string, now: Date, timezone: strin
     .format(calendar)
     .replace(/^./, letter => letter.toLocaleLowerCase('fr'))
 
-  const date = `${match[3]}/${match[2]}`
+  const date = formatNotificationDate(value)
   return {
     weekday,
     date,

@@ -15,19 +15,21 @@ import {
 } from '../lib/database.js'
 import { LogService } from '../services/logService.js'
 import { NotificationService } from '../services/notificationService.js'
+import { formatNotificationDate } from '../services/notificationSettings.js'
 import { realtimeService } from '../services/realtimeService.js'
 
 interface FeedbackParams { id: string }
 
-// Format feedback creation time for administrator notification templates.
-const formatFeedbackDate = (value: Date, timezone: string) => new Intl.DateTimeFormat('fr-FR', {
-  timeZone: timezone,
-  day: '2-digit',
-  month: '2-digit',
-  year: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit'
-}).format(value).replace(/(\d{2}):(\d{2})/, '$1h$2')
+// Convert the instant to its local civil day before applying the shared notification date style.
+const formatFeedbackDate = (value: Date, timezone: string) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(value).map(part => [part.type, part.value]))
+  return formatNotificationDate(`${parts.year}-${parts.month}-${parts.day}`)
+}
 
 // Register user feedback submission and administrator triage routes.
 export const registerFeedbackRoutes = (

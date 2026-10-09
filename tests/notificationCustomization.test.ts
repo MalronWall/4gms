@@ -8,6 +8,7 @@ import { NotificationService } from '../src/backend/services/notificationService
 import {
   DEFAULT_NOTIFICATION_CLICK_PATHS,
   DEFAULT_NOTIFICATION_TEMPLATES,
+  formatNotificationDate,
   formatNotificationRelativeDate,
   getNotificationTemplates,
   parseNotificationTemplates,
@@ -77,6 +78,22 @@ describe('administrator notification customization', () => {
     expect(renderNotificationText(chained, { statut: 'Non réservé' })).toBe('Autre')
     expect(renderNotificationText(chained, { statut: 'FERMÉ' })).toBe('Fermée')
     expect(renderNotificationTemplateText(chained, { statut: 'En cours' }, ['statut'])).toBe('En cours')
+    const standardPrecedence = '{{if statut == "Réservé" OR statut == "En cours" AND relative_date == "Demain"}}Oui{{else}}Non{{/if}}'
+    expect(renderNotificationText(standardPrecedence, { statut: 'Réservé', relative_date: 'Aujourd’hui' })).toBe('Oui')
+    expect(renderNotificationText(standardPrecedence, { statut: 'En cours', relative_date: 'Demain' })).toBe('Oui')
+    expect(renderNotificationText(standardPrecedence, { statut: 'En cours', relative_date: 'Aujourd’hui' })).toBe('Non')
+    const grouped = '{{if (statut == "Réservé" or statut == "En cours") and relative_date == "Demain"}}Oui{{else}}Non{{/if}}'
+    expect(renderNotificationText(grouped, { statut: 'Réservé', relative_date: 'Aujourd’hui' })).toBe('Non')
+    expect(renderNotificationText(grouped, { statut: 'Réservé', relative_date: 'Demain' })).toBe('Oui')
+    expect(renderNotificationTemplateText(grouped, { statut: 'En cours', relative_date: 'Demain' }, ['statut', 'relative_date']))
+      .toBe('Oui')
+    const relativeDateCopy = `{{if relative_date == "Aujourd’hui"}}Aujourd'hui à {heure}{{elsif relative_date == "Demain"}}Demain à {heure}{{else}}Le {date} à {heure}{{/if}}`
+    expect(renderNotificationText(relativeDateCopy, { relative_date: 'Aujourd’hui', date: 'Dim. 11 Oct.', heure: '17h00' }))
+      .toBe("Aujourd'hui à 17h00")
+    expect(renderNotificationText(relativeDateCopy, { relative_date: 'Demain', date: 'Dim. 11 Oct.', heure: '17h00' }))
+      .toBe('Demain à 17h00')
+    expect(renderNotificationText(relativeDateCopy, { relative_date: 'Dim. 11 Oct.', date: 'Dim. 11 Oct.', heure: '17h00' }))
+      .toBe('Le Dim. 11 Oct. à 17h00')
     expect(renderNotificationTemplateText(conditional, { statut: 'Réservé', heure: '18h30' }, ['statut', 'heure']))
       .toBe('Confirmée à 18h30')
     expect(() => renderNotificationTemplateText('{{if statut = "Réservé"}}Oui{{/if}}', { statut: 'Réservé' }, ['statut']))
@@ -85,10 +102,16 @@ describe('administrator notification customization', () => {
       .toThrow('Variable inconnue')
     expect(() => renderNotificationTemplateText('{{if statut == "Réservé"}}Oui{{elsif inconnue == "x"}}Non{{/if}}', {}, ['statut']))
       .toThrow('Variable inconnue')
+    expect(() => renderNotificationTemplateText('{{if statut == "Réservé" OR inconnue == "x"}}Oui{{/if}}', { statut: 'Réservé' }, ['statut']))
+      .toThrow('Variable inconnue')
     expect(() => renderNotificationText('{{elsif statut == "Réservé"}}Oui{{/if}}', { statut: 'Réservé' }))
       .toThrow('{{elsif ...}} doit suivre')
     expect(() => renderNotificationText('{{if statut == "Réservé"}}Oui{{else}}Non{{elsif statut == "En cours"}}Peut-être{{/if}}', { statut: 'En cours' }))
       .toThrow('{{elsif ...}} doit apparaître avant {{else}}')
+    expect(() => renderNotificationText('{{if (statut == "Réservé" OR statut == "En cours"}}Oui{{/if}}', { statut: 'Réservé' }))
+      .toThrow('parenthèse fermante manquante')
+    expect(() => renderNotificationText('{{if statut == "Réservé" AND}}Oui{{/if}}', { statut: 'Réservé' }))
+      .toThrow('comparaison ou groupe')
 
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-condition-validation-'))
     const database = createDatabase(dataDir)
@@ -108,9 +131,11 @@ describe('administrator notification customization', () => {
 
   it('formats relative notification dates in the configured timezone', () => {
     const now = new Date('2026-08-24T10:00:00.000Z')
-    expect(formatNotificationRelativeDate('2026-08-24 18:30:00', now, 'Europe/Paris', '24/08/2026')).toBe('Aujourd’hui')
-    expect(formatNotificationRelativeDate('2026-08-25 18:30:00', now, 'Europe/Paris', '25/08/2026')).toBe('Demain')
-    expect(formatNotificationRelativeDate('2026-08-26 18:30:00', now, 'Europe/Paris', '26/08/2026')).toBe('26/08/2026')
+    expect(formatNotificationDate('2026-10-11 17:00:00')).toBe('Dim. 11 Oct.')
+    expect(formatNotificationDate('2026-99-99')).toBe('2026-99-99')
+    expect(formatNotificationRelativeDate('2026-08-24 18:30:00', now, 'Europe/Paris', 'Lun. 24 Août')).toBe('Aujourd’hui')
+    expect(formatNotificationRelativeDate('2026-08-25 18:30:00', now, 'Europe/Paris', 'Mar. 25 Août')).toBe('Demain')
+    expect(formatNotificationRelativeDate('2026-08-26 18:30:00', now, 'Europe/Paris', 'Mer. 26 Août')).toBe('Mer. 26 Août')
   })
 
   it('migrates retired click targets and silently removes legacy notification buttons', () => {
@@ -203,7 +228,7 @@ describe('administrator notification customization', () => {
         type_rappel: 'Partie réservée',
         statut: 'Paiement incomplet',
         jour: 'mardi',
-        date: '25/08',
+        date: 'Mar. 25 Août',
         relative_date: 'Demain',
         heure: '18h30',
         salle: 'Salle démo',
@@ -259,7 +284,7 @@ describe('administrator notification customization', () => {
       expect(focusUrl.searchParams.get('focusEnd')).toBe('2026-08-25 19:30:00')
       expect(focusUrl.searchParams.get('focusRoomId')).toBe('room-1')
       expect(focusUrl.searchParams.get('focusRoomName')).toBe('Salle démo')
-      expect(sendToUser.mock.calls[0]?.[1].body).toContain('18h30')
+      expect(sendToUser.mock.calls[0]?.[1].body).toContain('Mar. 25 Août à 18h30')
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
@@ -276,12 +301,12 @@ describe('administrator notification customization', () => {
       body: 'Le {date} à {heure} ·\n{client} · {nb_joueurs} joueurs\n{statut}'
     })
     expect(renderNotificationText(DEFAULT_NOTIFICATION_TEMPLATES.planningAssignment.body, {
-      date: '24/08/2026',
+      date: 'Lun. 24 Août',
       heure: '18h30',
       client: 'Camille MARTIN',
       nb_joueurs: '4',
       statut: 'Réservé'
-    })).toBe('Le 24/08/2026 à 18h30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
+    })).toBe('Le Lun. 24 Août à 18h30 ·\nCamille MARTIN · 4 joueurs\nRéservé')
   })
 
   it('upgrades only the former untouched closure default to the closed/open wording', () => {
@@ -305,6 +330,11 @@ describe('administrator notification customization', () => {
     const migrated = parseNotificationTemplates(legacyDefaults)
     expect(migrated.planningAssignment.title).toBe('{type_attribution} · {salle}')
     expect(migrated.sessionReminder.body).toContain('Dans {delai}')
+
+    const previousDefaults = structuredClone(DEFAULT_NOTIFICATION_TEMPLATES)
+    previousDefaults.sessionReminder.body = 'Dans {delai}, ta prochaine game ({statut}) commence le {jour} {date} à {heure}.'
+    expect(parseNotificationTemplates(previousDefaults).sessionReminder.body)
+      .toBe('Dans {delai}, ta prochaine game ({statut}) commence le {date} à {heure}.')
 
     legacyDefaults.planningAssignment.source = 'Personnalisé'
     legacyDefaults.sessionReminder.source = 'Personnalisé'
