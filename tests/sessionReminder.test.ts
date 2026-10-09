@@ -269,12 +269,12 @@ describe('session reminder scheduling', () => {
       expect(sendSpy).toHaveBeenCalledTimes(3)
       expect(buildSpy).toHaveBeenCalledWith(
         'sessionReminder',
-        expect.objectContaining({ type_rappel: 'Astreinte', statut: 'Non réservé', delai: '02h00', heure: '08h00', relative_date: 'aujourd’hui' }),
+        expect.objectContaining({ type_rappel: 'Astreinte', statut: 'Non réservé', delai: '02h00', heure: '08h00', relative_date: 'Aujourd’hui' }),
         expect.objectContaining({ tag: expect.stringContaining('on_call-120-first-on-call') })
       )
       expect(buildSpy).toHaveBeenCalledWith(
         'sessionReminder',
-        expect.objectContaining({ type_rappel: 'Partie réservée', statut: 'Paiement incomplet', delai: '01h00', heure: '09h00', relative_date: 'aujourd’hui' }),
+        expect.objectContaining({ type_rappel: 'Partie réservée', statut: 'Paiement incomplet', delai: '01h00', heure: '09h00', relative_date: 'Aujourd’hui' }),
         expect.objectContaining({ tag: expect.stringContaining('booked-60-next-booked') })
       )
       expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-08', 'on_call', 120)).toMatchObject({

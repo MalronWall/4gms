@@ -32,7 +32,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
   planningReservation: {
     etablissement: 'Escape démo',
     date: '24/08/2026',
-    relative_date: 'aujourd’hui',
+    relative_date: 'Aujourd’hui',
     statut: 'Réservé',
     statut_precedent: 'Non réservé',
     heure: '18h30',
@@ -50,7 +50,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
   planningClosure: {
     etablissement: 'Escape démo',
     date: '24/08/2026',
-    relative_date: 'aujourd’hui',
+    relative_date: 'Aujourd’hui',
     statut: 'FERMÉ',
     statut_precedent: 'OUVERT',
     heure: '18h30',
@@ -66,7 +66,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     etablissement: 'Escape démo',
     type_attribution: 'Attribution',
     date: '24/08/2026',
-    relative_date: 'aujourd’hui',
+    relative_date: 'Aujourd’hui',
     statut: 'Réservé',
     heure: '18h30',
     salle: 'Salle démo',
@@ -84,7 +84,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
     etablissement: 'Escape démo',
     jour: 'mar.',
     date: '25/08',
-    relative_date: 'demain',
+    relative_date: 'Demain',
     heure: '18h30',
     salle: 'Salle démo',
     client: 'Camille MARTIN',
@@ -121,7 +121,7 @@ const NOTIFICATION_TEMPLATE_TEST_VARIABLES: Record<NotificationTemplateKind, Rec
   feedback: {
     email: 'utilisateur@example.com',
     date: '24/08/26 18h30',
-    relative_date: 'aujourd’hui',
+    relative_date: 'Aujourd’hui',
     message: 'Ceci est un retour utilisateur de démonstration.',
     feedback_id: '1'
   }

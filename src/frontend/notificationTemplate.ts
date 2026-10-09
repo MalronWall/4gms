@@ -1,13 +1,13 @@
 interface NotificationConditionFrame {
   parentActive: boolean
-  conditionMatches: boolean
+  branchMatched: boolean
   active: boolean
   hasElse: boolean
 }
 
 const CONDITION_DIRECTIVE = /\{\{([\s\S]*?)\}\}/g
 
-// Evaluate the same bounded if/else syntax as the backend so the preview stays truthful while editing.
+// Evaluate the same bounded if/elsif/else syntax as the backend so the preview stays truthful while editing.
 const renderConditions = (template: string, variables: Record<string, string>) => {
   const frames: NotificationConditionFrame[] = []
   const conditionalVariables = new Set<string>()
@@ -21,27 +21,37 @@ const renderConditions = (template: string, variables: Record<string, string>) =
     if (isActive()) output += template.slice(cursor, match.index)
     const directive = (match[1] || '').trim()
 
-    if (directive.startsWith('if ')) {
-      const condition = directive.match(/^if\s+([a-zA-Z][a-zA-Z0-9_]*)\s*(==|!=)\s*("(?:[^"\\]|\\.)*")$/)
-      if (!condition) throw new Error('Condition invalide : utilise {{if variable == "valeur"}}')
-      const variable = condition[1] || ''
+    if (directive === 'if' || directive.startsWith('if ') || directive === 'elsif' || directive.startsWith('elsif ')) {
+      const condition = directive.match(/^(if|elsif)\s+([a-zA-Z][a-zA-Z0-9_]*)\s*(==|!=)\s*("(?:[^"\\]|\\.)*")$/)
+      if (!condition) throw new Error('Condition invalide : utilise {{if variable == "valeur"}} ou {{elsif variable == "valeur"}}')
+      const instruction = condition[1]
+      const variable = condition[2] || ''
       let expected = ''
       try {
-        expected = JSON.parse(condition[3] || '""') as string
+        expected = JSON.parse(condition[4] || '""') as string
       } catch {
         throw new Error('Valeur de condition invalide : entoure-la de guillemets doubles')
       }
       conditionalVariables.add(variable)
-      const parentActive = isActive()
       const equals = (variables[variable] ?? '') === expected
-      const conditionMatches = condition[2] === '==' ? equals : !equals
-      frames.push({ parentActive, conditionMatches, active: parentActive && conditionMatches, hasElse: false })
+      const conditionMatches = condition[3] === '==' ? equals : !equals
+
+      if (instruction === 'if') {
+        const parentActive = isActive()
+        frames.push({ parentActive, branchMatched: conditionMatches, active: parentActive && conditionMatches, hasElse: false })
+      } else {
+        const frame = frames[frames.length - 1]
+        if (!frame) throw new Error('{{elsif ...}} doit suivre une condition {{if ...}}')
+        if (frame.hasElse) throw new Error('{{elsif ...}} doit apparaître avant {{else}}')
+        frame.active = frame.parentActive && !frame.branchMatched && conditionMatches
+        frame.branchMatched = frame.branchMatched || conditionMatches
+      }
     } else if (directive === 'else') {
       const frame = frames[frames.length - 1]
       if (!frame) throw new Error('{{else}} doit suivre une condition {{if ...}}')
       if (frame.hasElse) throw new Error('Une condition ne peut contenir qu’un seul {{else}}')
       frame.hasElse = true
-      frame.active = frame.parentActive && !frame.conditionMatches
+      frame.active = frame.parentActive && !frame.branchMatched
     } else if (directive === '/if') {
       if (!frames.pop()) throw new Error('{{/if}} ne correspond à aucune condition ouverte')
     } else {

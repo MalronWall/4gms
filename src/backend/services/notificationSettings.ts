@@ -116,14 +116,14 @@ const cloneTemplates = (templates: NotificationTemplates): NotificationTemplates
 
 interface NotificationConditionFrame {
   parentActive: boolean
-  conditionMatches: boolean
+  branchMatched: boolean
   active: boolean
   hasElse: boolean
 }
 
 const NOTIFICATION_CONDITION_DIRECTIVE = /\{\{([\s\S]*?)\}\}/g
 
-// Parse and evaluate the intentionally small mobile-friendly if/else language used by notification fields.
+// Parse and evaluate the intentionally small mobile-friendly if/elsif/else language used by notification fields.
 const renderNotificationConditions = (template: string, variables: Record<string, string>) => {
   const frames: NotificationConditionFrame[] = []
   const conditionalVariables = new Set<string>()
@@ -137,31 +137,41 @@ const renderNotificationConditions = (template: string, variables: Record<string
     if (isActive()) output += template.slice(cursor, match.index)
     const directive = (match[1] || '').trim()
 
-    if (directive.startsWith('if ')) {
-      const condition = directive.match(/^if\s+([a-zA-Z][a-zA-Z0-9_]*)\s*(==|!=)\s*("(?:[^"\\]|\\.)*")$/)
+    if (directive === 'if' || directive.startsWith('if ') || directive === 'elsif' || directive.startsWith('elsif ')) {
+      const condition = directive.match(/^(if|elsif)\s+([a-zA-Z][a-zA-Z0-9_]*)\s*(==|!=)\s*("(?:[^"\\]|\\.)*")$/)
       if (!condition) {
-        throw new Error('Condition invalide : utilise {{if variable == "valeur"}}')
+        throw new Error('Condition invalide : utilise {{if variable == "valeur"}} ou {{elsif variable == "valeur"}}')
       }
 
-      const variable = condition[1] || ''
-      const operator = condition[2]
+      const instruction = condition[1]
+      const variable = condition[2] || ''
+      const operator = condition[3]
       let expected = ''
       try {
-        expected = JSON.parse(condition[3] || '""') as string
+        expected = JSON.parse(condition[4] || '""') as string
       } catch {
         throw new Error('Valeur de condition invalide : entoure-la de guillemets doubles')
       }
       conditionalVariables.add(variable)
-      const parentActive = isActive()
       const equals = (variables[variable] ?? '') === expected
       const conditionMatches = operator === '==' ? equals : !equals
-      frames.push({ parentActive, conditionMatches, active: parentActive && conditionMatches, hasElse: false })
+
+      if (instruction === 'if') {
+        const parentActive = isActive()
+        frames.push({ parentActive, branchMatched: conditionMatches, active: parentActive && conditionMatches, hasElse: false })
+      } else {
+        const frame = frames[frames.length - 1]
+        if (!frame) throw new Error('{{elsif ...}} doit suivre une condition {{if ...}}')
+        if (frame.hasElse) throw new Error('{{elsif ...}} doit apparaître avant {{else}}')
+        frame.active = frame.parentActive && !frame.branchMatched && conditionMatches
+        frame.branchMatched = frame.branchMatched || conditionMatches
+      }
     } else if (directive === 'else') {
       const frame = frames[frames.length - 1]
       if (!frame) throw new Error('{{else}} doit suivre une condition {{if ...}}')
       if (frame.hasElse) throw new Error('Une condition ne peut contenir qu’un seul {{else}}')
       frame.hasElse = true
-      frame.active = frame.parentActive && !frame.conditionMatches
+      frame.active = frame.parentActive && !frame.branchMatched
     } else if (directive === '/if') {
       if (!frames.pop()) throw new Error('{{/if}} ne correspond à aucune condition ouverte')
     } else {
@@ -388,8 +398,8 @@ export const formatNotificationRelativeDate = (
     const targetDay = Date.UTC(Number(targetMatch[1]), Number(targetMatch[2]) - 1, Number(targetMatch[3]))
     const currentDay = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))
     const dayDifference = Math.round((targetDay - currentDay) / 86_400_000)
-    if (dayDifference === 0) return 'aujourd’hui'
-    if (dayDifference === 1) return 'demain'
+    if (dayDifference === 0) return 'Aujourd’hui'
+    if (dayDifference === 1) return 'Demain'
   } catch {
     return fallback
   }

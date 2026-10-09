@@ -54,7 +54,7 @@ export const registerFeedbackRoutes = (
     const notificationPayload = notificationService.buildTemplatePayload('feedback', {
       email: user.email,
       date: formatFeedbackDate(createdAt, timezone),
-      relative_date: 'aujourd’hui',
+      relative_date: 'Aujourd’hui',
       message: message.length > 180 ? `${message.slice(0, 177)}…` : message,
       feedback_id: String(id)
     }, {

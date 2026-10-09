@@ -1921,7 +1921,7 @@ const cloneNotificationTemplates = (templates: NotificationTemplates) => JSON.pa
 const notificationPreviewValues: Record<string, string> = {
   etablissement: 'The Hostel',
   date: '11/08/2026',
-  relative_date: 'demain',
+  relative_date: 'Demain',
   jour: 'mar.',
   statut: 'Réservé',
   statut_precedent: 'Paiement incomplet',
@@ -1937,6 +1937,58 @@ const notificationPreviewValues: Record<string, string> = {
   gm: 'Alice GM',
   message: 'Prévenir les autres GMs que la situation peut nécessiter de l’aide',
   email: 'gm@example.com'
+}
+
+interface NotificationVariableDocumentation {
+  values?: string[]
+  example?: string
+}
+
+const notificationVariableDocumentation: Record<string, NotificationVariableDocumentation> = {
+  etablissement: { example: 'The Hostel' },
+  date: { example: '11/08/2026' },
+  relative_date: { values: ['Aujourd’hui', 'Demain'], example: '11/08/2026' },
+  statut: { values: ['Non réservé', 'En cours', 'Paiement incomplet', 'Réservé'] },
+  statut_precedent: { values: ['Non réservé', 'En cours', 'Paiement incomplet', 'Réservé'] },
+  heure: { example: '18h30' },
+  salle: { example: 'La Chambre' },
+  client: { example: 'Jean DUPONT' },
+  nb_joueurs: { example: '5' },
+  reference: { example: 'TH-12345' },
+  jour: { values: ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'] },
+  delai: { example: '02h00' },
+  type_attribution: { values: ['Attribution', 'Désattribution'] },
+  type_rappel: { values: ['Astreinte', 'Partie réservée'] },
+  type: { values: ['Joueurs compliqués', 'Abandon partiel'] },
+  gm: { example: 'Alice GM' },
+  message: { example: 'La situation peut nécessiter de l’aide' },
+  email: { example: 'gm@example.com' },
+  location_id: { example: '7' },
+  cache_key: { example: 'slot:2026-08-11:18h30' },
+  booking_id: { example: 'booking-12345' },
+  start: { example: '2026-08-11 18:30:00' },
+  end: { example: '2026-08-11 19:30:00' },
+  room_id: { example: 'room-7' },
+  feedback_id: { example: '42' }
+}
+
+const getNotificationVariableDocumentation = (
+  kind: keyof NotificationTemplates,
+  wrappedVariable: string
+): NotificationVariableDocumentation => {
+  const variable = wrappedVariable.slice(1, -1)
+  if ((variable === 'statut' || variable === 'statut_precedent') && kind === 'planningClosure') {
+    return { values: ['FERMÉ', 'OUVERT'] }
+  }
+  return notificationVariableDocumentation[variable] ?? { example: notificationPreviewValues[variable] || 'valeur' }
+}
+
+const formatNotificationVariableDocumentation = (kind: keyof NotificationTemplates, wrappedVariable: string) => {
+  const documentation = getNotificationVariableDocumentation(kind, wrappedVariable)
+  const details: string[] = []
+  if (documentation.values?.length) details.push(`Valeurs : ${documentation.values.join(' · ')}`)
+  if (documentation.example) details.push(`Exemple : ${documentation.example}`)
+  return details.join(' — ')
 }
 
 const getNotificationContentVariables = (kind: keyof NotificationTemplates) => notificationTemplateMeta
@@ -1975,7 +2027,7 @@ const hasNotificationTemplateErrors = () => Boolean(notificationTemplates.value 
   getNotificationPreviewError(meta.key, notificationTemplates.value?.[meta.key] as NotificationTemplate)
 )))
 
-// Insert a complete editable block in the body so a condition is practical on a phone keyboard.
+// Insert a complete editable block in the body so an if/elsif/else condition is practical on a phone keyboard.
 const insertNotificationCondition = (kind: keyof NotificationTemplates) => {
   const template = notificationTemplates.value?.[kind]
   if (!template) return
@@ -1983,7 +2035,9 @@ const insertNotificationCondition = (kind: keyof NotificationTemplates) => {
   const variable = ['statut', 'type_attribution', 'type_rappel', 'type', 'relative_date']
     .find(candidate => variables.includes(candidate)) || variables[0] || 'statut'
   const expected = notificationPreviewValues[variable] || 'valeur'
-  const block = `{{if ${variable} == ${JSON.stringify(expected)}}}Texte si oui{{else}}Texte sinon{{/if}}`
+  const documentation = getNotificationVariableDocumentation(kind, `{${variable}}`)
+  const alternative = documentation.values?.find(value => value !== expected) || 'autre valeur'
+  const block = `{{if ${variable} == ${JSON.stringify(expected)}}}Texte si oui{{elsif ${variable} == ${JSON.stringify(alternative)}}}Texte sinon si{{else}}Texte sinon{{/if}}`
   template.body = `${template.body.trimEnd()}${template.body.trim() ? '\n' : ''}${block}`
 }
 
@@ -3535,19 +3589,25 @@ onUnmounted(() => {
               </div>
 
             <div class="notification-variable-list" aria-label="Variables disponibles">
-              <span class="muted compact">Variables du contenu :</span>
-              <code v-for="variable in meta.variables" :key="variable">{{ variable }}</code>
+              <span class="muted compact notification-variable-list-label">Variables du contenu :</span>
+              <span v-for="variable in meta.variables" :key="variable" class="notification-variable-item">
+                <code>{{ variable }}</code>
+                <small>{{ formatNotificationVariableDocumentation(meta.key, variable) }}</small>
+              </span>
             </div>
 
             <div class="notification-variable-list" aria-label="Variables disponibles pour le chemin au clic">
-              <span class="muted compact">Variables du chemin :</span>
-              <code v-for="variable in meta.pathVariables" :key="variable">{{ variable }}</code>
+              <span class="muted compact notification-variable-list-label">Variables du chemin :</span>
+              <span v-for="variable in meta.pathVariables" :key="variable" class="notification-variable-item">
+                <code>{{ variable }}</code>
+                <small>{{ formatNotificationVariableDocumentation(meta.key, variable) }}</small>
+              </span>
             </div>
 
             <details class="notification-condition-guide">
-              <summary>Conditions « si / sinon »</summary>
-              <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{else}}Texte sinon{{/if}}</code></p>
-              <p class="muted compact">Les opérateurs <code>==</code> et <code>!=</code> sont acceptés. Les conditions peuvent utiliser toutes les variables du contenu affichées ci-dessus.</p>
+              <summary>Conditions « si / sinon si / sinon »</summary>
+              <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{elsif statut == "En cours"}}Texte sinon si{{else}}Texte sinon{{/if}}</code></p>
+              <p class="muted compact">Ajoute autant de blocs <code v-pre>{{elsif variable == "valeur"}}</code> que nécessaire avant <code v-pre>{{else}}</code>. Les opérateurs <code>==</code> et <code>!=</code> sont acceptés, y compris dans les conditions imbriquées.</p>
               <button class="button button-secondary button-small" type="button" @click="insertNotificationCondition(meta.key)">
                 Ajouter une condition au contenu
               </button>

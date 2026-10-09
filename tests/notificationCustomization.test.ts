@@ -63,20 +63,32 @@ describe('administrator notification customization', () => {
     }
   })
 
-  it('renders mobile-friendly if/else conditions and rejects malformed semantics in previews and saves', () => {
+  it('renders mobile-friendly if/elsif/else conditions and rejects malformed semantics in previews and saves', () => {
     const conditional = '{{if statut == "Réservé"}}Confirmée à {heure}{{else}}À contrôler{{/if}}'
     expect(renderNotificationText(conditional, { statut: 'Réservé', heure: '18h30' })).toBe('Confirmée à 18h30')
     expect(renderNotificationText(conditional, { statut: 'En cours', heure: '18h30' })).toBe('À contrôler')
     expect(renderNotificationText(
-      '{{if statut != "Réservé"}}{{if relative_date == "demain"}}Demain{{else}}Plus tard{{/if}}{{else}}Confirmée{{/if}}',
-      { statut: 'En cours', relative_date: 'demain' }
+      '{{if statut != "Réservé"}}{{if relative_date == "Demain"}}Demain{{else}}Plus tard{{/if}}{{else}}Confirmée{{/if}}',
+      { statut: 'En cours', relative_date: 'Demain' }
     )).toBe('Demain')
+    const chained = '{{if statut == "Réservé"}}Réservée{{elsif statut == "En cours"}}En cours{{elsif statut != "FERMÉ"}}Autre{{else}}Fermée{{/if}}'
+    expect(renderNotificationText(chained, { statut: 'Réservé' })).toBe('Réservée')
+    expect(renderNotificationText(chained, { statut: 'En cours' })).toBe('En cours')
+    expect(renderNotificationText(chained, { statut: 'Non réservé' })).toBe('Autre')
+    expect(renderNotificationText(chained, { statut: 'FERMÉ' })).toBe('Fermée')
+    expect(renderNotificationTemplateText(chained, { statut: 'En cours' }, ['statut'])).toBe('En cours')
     expect(renderNotificationTemplateText(conditional, { statut: 'Réservé', heure: '18h30' }, ['statut', 'heure']))
       .toBe('Confirmée à 18h30')
     expect(() => renderNotificationTemplateText('{{if statut = "Réservé"}}Oui{{/if}}', { statut: 'Réservé' }, ['statut']))
       .toThrow('Condition invalide')
     expect(() => renderNotificationTemplateText('{{if inconnue == "x"}}Oui{{/if}}', {}, ['statut']))
       .toThrow('Variable inconnue')
+    expect(() => renderNotificationTemplateText('{{if statut == "Réservé"}}Oui{{elsif inconnue == "x"}}Non{{/if}}', {}, ['statut']))
+      .toThrow('Variable inconnue')
+    expect(() => renderNotificationText('{{elsif statut == "Réservé"}}Oui{{/if}}', { statut: 'Réservé' }))
+      .toThrow('{{elsif ...}} doit suivre')
+    expect(() => renderNotificationText('{{if statut == "Réservé"}}Oui{{else}}Non{{elsif statut == "En cours"}}Peut-être{{/if}}', { statut: 'En cours' }))
+      .toThrow('{{elsif ...}} doit apparaître avant {{else}}')
 
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-condition-validation-'))
     const database = createDatabase(dataDir)
@@ -96,8 +108,8 @@ describe('administrator notification customization', () => {
 
   it('formats relative notification dates in the configured timezone', () => {
     const now = new Date('2026-08-24T10:00:00.000Z')
-    expect(formatNotificationRelativeDate('2026-08-24 18:30:00', now, 'Europe/Paris', '24/08/2026')).toBe('aujourd’hui')
-    expect(formatNotificationRelativeDate('2026-08-25 18:30:00', now, 'Europe/Paris', '25/08/2026')).toBe('demain')
+    expect(formatNotificationRelativeDate('2026-08-24 18:30:00', now, 'Europe/Paris', '24/08/2026')).toBe('Aujourd’hui')
+    expect(formatNotificationRelativeDate('2026-08-25 18:30:00', now, 'Europe/Paris', '25/08/2026')).toBe('Demain')
     expect(formatNotificationRelativeDate('2026-08-26 18:30:00', now, 'Europe/Paris', '26/08/2026')).toBe('26/08/2026')
   })
 
@@ -192,7 +204,7 @@ describe('administrator notification customization', () => {
         statut: 'Paiement incomplet',
         jour: 'mardi',
         date: '25/08',
-        relative_date: 'demain',
+        relative_date: 'Demain',
         heure: '18h30',
         salle: 'Salle démo',
         client: 'Camille',

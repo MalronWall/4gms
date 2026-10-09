@@ -123,7 +123,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('vrai clic extérieur')
     expect(searchableCatalog).toContain('zoom verrouillé à 100 %')
     expect(searchableCatalog).toContain('enregistrer automatiquement ses accès chiffrés')
-    expect(searchableCatalog).toContain('conditions si/sinon')
+    expect(searchableCatalog).toContain('conditions si/sinon si/sinon')
     expect(searchableCatalog).toContain('aperçu photo stable')
     expect(searchableCatalog).toContain('appareils ciblés')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')

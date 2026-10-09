@@ -234,7 +234,8 @@ h3 {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
   min-height: 48px;
   padding: 11px 13px;
@@ -246,15 +247,23 @@ h3 {
   transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
 }
 
-.field input::placeholder {
+.field input::placeholder,
+.field textarea::placeholder {
   color: #68778a;
 }
 
 .field input:focus,
-.field select:focus {
+.field select:focus,
+.field textarea:focus {
   border-color: var(--primary);
   background: var(--surface-raised);
   box-shadow: 0 0 0 3px rgba(152, 27, 43, 0.16);
+}
+
+.field textarea {
+  min-height: 112px;
+  line-height: 1.5;
+  resize: vertical;
 }
 
 .password-control {
@@ -4944,19 +4953,38 @@ h3 {
 }
 
 .notification-variable-list {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 7px;
 }
 
-.notification-variable-list code {
-  padding: 4px 6px;
+.notification-variable-list-label {
+  grid-column: 1 / -1;
+}
+
+.notification-variable-item {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 7px 8px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 9px;
   background: var(--surface);
+}
+
+.notification-variable-item code {
   color: var(--text);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+.notification-variable-item small {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .notification-condition-guide {
