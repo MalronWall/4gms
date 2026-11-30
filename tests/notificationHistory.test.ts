@@ -24,7 +24,7 @@ const root = path.resolve(process.cwd())
 const read = (file: string) => readFileSync(path.join(root, file), 'utf8')
 
 describe('administrator notification history', () => {
-  it('reports accepted and expired devices independently while removing stale subscriptions', async () => {
+  it('reports accepted and expired devices independently while invalidating stale subscriptions for renewal', async () => {
     const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-notification-delivery-report-'))
     const database = createDatabase(dataDir)
     const logService = { write: vi.fn() } as unknown as LogService
@@ -73,7 +73,7 @@ describe('administrator notification history', () => {
             label: 'iPhone expiré',
             status: 'expired',
             statusCode: 410,
-            message: 'Abonnement Push expiré et supprimé (HTTP 410)'
+            message: 'Abonnement Push expiré, à renouveler à la réouverture de 4GMs (HTTP 410)'
           },
           {
             label: 'Safari refusé',

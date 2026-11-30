@@ -1,8 +1,6 @@
 const CACHE_NAME = '4gms-shell-v__4GMS_VERSION__-__4GMS_BUILD_ID__'
 const NOTIFICATION_BADGE = '/icons/notification-badge.png'
-const MULTIPLE_NOTIFICATION_BADGE = '/icons/notification-badge-multiple.png'
-const GROUPED_NOTIFICATION_TAG = '4gms-grouped-notifications'
-const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg', NOTIFICATION_BADGE, MULTIPLE_NOTIFICATION_BADGE]
+const APP_SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-light.svg', NOTIFICATION_BADGE]
 
 // Cache only the public application shell during installation and wait for explicit user activation on updates.
 self.addEventListener('install', event => {
@@ -65,48 +63,19 @@ self.addEventListener('fetch', event => {
   )
 })
 
-const readNotificationTags = notification => {
-  const storedTags = notification.data?.notificationTags
-  if (Array.isArray(storedTags)) return storedTags.filter(tag => typeof tag === 'string' && tag)
-  return notification.tag && notification.tag !== GROUPED_NOTIFICATION_TAG ? [notification.tag] : []
-}
-
-const readNotificationCount = notification => {
-  const storedCount = Number(notification.data?.notificationCount)
-  return Number.isInteger(storedCount) && storedCount > 0 ? storedCount : 1
-}
-
-// Keep one branded status-bar entry when several distinct 4GMs notifications are active.
+// Use a consistent monochrome badge and replace only repeated pushes for the same event.
 const displayPushNotification = async (payload, actions) => {
-  const incomingTag = typeof payload.tag === 'string' && payload.tag ? payload.tag : '4gms-planning'
-  const activeNotifications = typeof self.registration.getNotifications === 'function'
-    ? await self.registration.getNotifications()
-    : []
-  const notificationTags = new Set(activeNotifications.flatMap(readNotificationTags))
-  notificationTags.add(incomingTag)
-  const notificationCount = Math.max(
-    notificationTags.size,
-    ...activeNotifications.map(readNotificationCount),
-    1
-  )
-  const hasMultipleNotifications = notificationCount > 1
-
-  if (hasMultipleNotifications) {
-    activeNotifications.forEach(notification => notification.close())
-  }
-
+  const tag = typeof payload.tag === 'string' && payload.tag ? payload.tag : '4gms-planning'
   await self.registration.showNotification(payload.title, {
     body: payload.body,
     icon: '/icons/icon-192.png',
-    badge: hasMultipleNotifications ? MULTIPLE_NOTIFICATION_BADGE : NOTIFICATION_BADGE,
-    tag: hasMultipleNotifications ? GROUPED_NOTIFICATION_TAG : incomingTag,
+    badge: NOTIFICATION_BADGE,
+    tag,
     renotify: true,
     requireInteraction: payload.requireInteraction === true,
     actions: actions.map(action => ({ action: action.action, title: action.title })),
     data: {
       url: payload.url || '/',
-      notificationCount,
-      notificationTags: [...notificationTags],
       clickHandler: payload.clickHandler || { behavior: 'navigate', url: payload.url || '/' },
       actionHandlers: Object.fromEntries(
         actions
@@ -138,6 +107,25 @@ self.addEventListener('push', event => {
   const displayPromise = notificationDisplayQueue.then(() => displayPushNotification(payload, actions))
   notificationDisplayQueue = displayPromise.catch(() => undefined)
   event.waitUntil(displayPromise)
+})
+
+// Persist subscriptions that the browser rotates while the application is closed.
+self.addEventListener('pushsubscriptionchange', event => {
+  const subscription = event.newSubscription
+  if (!subscription) return
+
+  event.waitUntil(fetch('/api/push/subscriptions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({
+      ...subscription.toJSON(),
+      endpoint: subscription.endpoint,
+      expirationTime: subscription.expirationTime,
+      replaceEndpoint: event.oldSubscription?.endpoint,
+      userAgent: self.navigator.userAgent
+    })
+  }).catch(() => undefined))
 })
 
 // Execute an action that replies to a GM alert without opening the application.

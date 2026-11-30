@@ -7,7 +7,7 @@ import {
   getFeatureHighlightSegments,
   type FeatureCatalogCategory
 } from '../src/frontend/featureCatalog.js'
-import { getSettingsTabPath, parseAppRoute } from '../src/frontend/navigation.js'
+import { getAppTabPath, getSettingsTabPath, parseAppRoute } from '../src/frontend/navigation.js'
 
 const read = (relativePath: string) => readFileSync(path.resolve(process.cwd(), relativePath), 'utf8')
 
@@ -36,6 +36,10 @@ const catalog: FeatureCatalogCategory[] = [{
 
 describe('settings feature reference', () => {
   it('gives the new settings tab a canonical route that survives direct loading', () => {
+    expect(getAppTabPath('settings')).toBe('/settings/planning')
+    expect(parseAppRoute('/settings')).toMatchObject({ appTab: 'settings', settingsTab: 'planning' })
+    expect(parseAppRoute('/settings/locations')).toMatchObject({ appTab: 'settings', settingsTab: 'locations' })
+    expect(parseAppRoute('/admin/configuration?modal=container-restart')).toMatchObject({ adminTab: 'configuration', modal: 'container-restart' })
     expect(getSettingsTabPath('features')).toBe('/settings/features')
     expect(parseAppRoute('/settings/features')).toMatchObject({ appTab: 'settings', settingsTab: 'features' })
   })
@@ -118,12 +122,17 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('centre toujours le compteur x/n réservé(s)')
     expect(searchableCatalog).toContain('4 px sur ordinateur et 3 px sur mobile ou tablette')
     expect(searchableCatalog).toContain('sans rattrapage tardif')
-    expect(searchableCatalog).toContain('pictogramme monochrome 4GMs')
-    expect(searchableCatalog).toContain('4+ au-dessus de GMs')
+    expect(searchableCatalog).toContain('un 4 et un chronomètre')
+    expect(searchableCatalog).toContain('une fois par jour à l’ouverture')
+    expect(searchableCatalog).toContain('douze heures avant l’expiration')
+    expect(searchableCatalog).toContain('dernier succès')
+    expect(searchableCatalog).toContain('Historique des synchronisations du planning')
+    expect(searchableCatalog).toContain('Redémarrage du conteneur')
+    expect(searchableCatalog).toContain('même si l’application est fermée')
     expect(searchableCatalog).toContain('vrai clic extérieur')
     expect(searchableCatalog).toContain('zoom verrouillé à 100 %')
     expect(searchableCatalog).toContain('enregistrer automatiquement ses accès chiffrés')
-    expect(searchableCatalog).toContain('conditions if/elsif/else combinables avec AND, OR et parenthèses')
+    expect(searchableCatalog).toContain('conditions if/elsif/else/endif avec AND, OR et parenthèses')
     expect(searchableCatalog).toContain('aperçu photo stable')
     expect(searchableCatalog).toContain('appareils ciblés')
     expect(searchableCatalog).toContain('chemin interne ouvert au clic')
@@ -154,7 +163,6 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('hauteur suit le contenu')
     expect(searchableCatalog).toContain('CSS préparé pour les clients mail')
     expect(searchableCatalog).toContain('tous les GMs du seul jour J')
-    expect(searchableCatalog).toContain('plusieurs notifications actives sont rassemblées')
     expect(searchableCatalog.toLocaleLowerCase('fr')).not.toContain('refusé')
   })
 })

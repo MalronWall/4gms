@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getDistinctPlanningObservations } from '../../backend/lib/planningComments'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-vue-next'
 import {
@@ -306,6 +307,11 @@ const detailStatusRows = computed(() => {
   ]
 })
 
+const detailObservations = computed(() => getDistinctPlanningObservations(
+  props.selectedItem?.bookingObservation,
+  props.selectedItem?.clientObservation,
+  props.selectedItem?.orderComments
+))
 const uniquePlanningObservation = computed(() => props.selectedItem ? getUniquePlanningObservation(props.selectedItem) : null)
 const detailIconUrls = computed(() => props.selectedItem?.iconUrls ?? [])
 
@@ -440,11 +446,11 @@ onBeforeUnmount(() => {
         <button type="button" :class="{ active: primaryView === 'list' }" @click="primaryView = 'list'">Liste</button>
       </div>
 
-      <div v-if="loading" class="full-planning-state">
+      <div v-if="loading && !schedule" class="full-planning-state">
         <strong>{{ loadingFromFourEscape ? 'Recherche des informations sur 4escape…' : 'Chargement du planning…' }}</strong>
         <small v-if="loadingFromFourEscape">Cette consultation est temporaire et ne sera pas enregistrée dans 4GMs.</small>
       </div>
-      <div v-else-if="error" class="full-planning-state full-planning-state-error">{{ error }}</div>
+      <div v-else-if="error && !schedule" class="full-planning-state full-planning-state-error">{{ error }}</div>
       <div v-else-if="!schedule || schedule.items.length === 0" class="full-planning-state">
         <strong>Aucun créneau sur cette journée.</strong>
         <small v-if="schedule?.source === 'stats'">Journée lue depuis l’historique Stats.</small>
@@ -452,6 +458,7 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else>
+        <p v-if="error" class="full-planning-state-error" role="alert">{{ error }}</p>
         <p v-if="schedule.source === 'stats'" class="full-planning-source-note">Historique chargé depuis les données Stats disponibles dans 4GMs.</p>
         <p v-else-if="schedule.source === '4escape'" class="full-planning-source-note">Planning chargé directement depuis 4escape · aucune donnée de cette consultation n’a été enregistrée dans 4GMs.</p>
 
@@ -667,10 +674,10 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
-        <section v-if="selectedItem.bookingObservation || selectedItem.clientObservation || uniquePlanningObservation" class="full-planning-detail-section">
+        <section v-if="detailObservations.bookingObservation || detailObservations.clientObservation || uniquePlanningObservation" class="full-planning-detail-section">
           <h3>Commentaires et observations</h3>
-          <p v-if="selectedItem.bookingObservation"><strong>Réservation :</strong> {{ selectedItem.bookingObservation }}</p>
-          <p v-if="selectedItem.clientObservation"><strong>Client :</strong> {{ selectedItem.clientObservation }}</p>
+          <p v-if="detailObservations.bookingObservation"><strong>Réservation :</strong> {{ detailObservations.bookingObservation }}</p>
+          <p v-if="detailObservations.clientObservation"><strong>Client :</strong> {{ detailObservations.clientObservation }}</p>
           <p v-if="uniquePlanningObservation"><strong>Planning :</strong> {{ uniquePlanningObservation }}</p>
         </section>
 

@@ -17,6 +17,7 @@ export type RouteModal =
   | 'feedback-create'
   | 'feedback'
   | 'notification-recipients'
+  | 'container-restart'
 
 export interface AppRoute {
   url: URL
@@ -49,10 +50,11 @@ export const ROUTE_MODALS = new Set<RouteModal>([
   'notification-test',
   'feedback-create',
   'feedback',
-  'notification-recipients'
+  'notification-recipients',
+  'container-restart'
 ])
 
-const MODAL_CONTEXT_KEYS = ['bookingId', 'cacheKey', 'userId', 'feedbackId', 'historyId', 'day']
+const MODAL_CONTEXT_KEYS = ['bookingId', 'cacheKey', 'userId', 'feedbackId', 'historyId', 'day', 'instanceId']
 let browserNavigationStarted = false
 
 // Keep malformed user-provided paths from breaking the application shell.
@@ -71,7 +73,7 @@ export const getDefaultAppTab = (): AppTab => 'planning'
 export const getAppTabPath = (tab: AppTab) => ({
   planning: '/planning',
   stats: '/stats',
-  settings: '/settings/locations',
+  settings: '/settings/planning',
   feedback: '/feedback',
   admin: '/admin/locations'
 })[tab]
@@ -95,7 +97,7 @@ export const parseAppRoute = (input: string | URL, fallbackOrigin = 'https://4gm
   const usesLegacyAdminPath = root === 'admin' && segments[1] === 'personalization'
   const isLegacy = (url.pathname === '/' && Boolean(legacyTab || legacyAdminTab)) || usesLegacyAdminPath
   let appTab: AppTab = 'planning'
-  let settingsTab: SettingsTab = 'locations'
+  let settingsTab: SettingsTab = 'planning'
   let adminTab: AdminTab = 'locations'
   let authScreen: AppRoute['authScreen'] = null
   let setupScreen = false
@@ -114,7 +116,7 @@ export const parseAppRoute = (input: string | URL, fallbackOrigin = 'https://4gm
     appTab = 'stats'
   } else if (root === 'settings') {
     appTab = 'settings'
-    settingsTab = SETTINGS_TABS.has(segments[1] as SettingsTab) ? segments[1] as SettingsTab : 'locations'
+    settingsTab = SETTINGS_TABS.has(segments[1] as SettingsTab) ? segments[1] as SettingsTab : 'planning'
   } else if (root === 'feedback') {
     appTab = 'feedback'
   } else if (root === 'admin') {

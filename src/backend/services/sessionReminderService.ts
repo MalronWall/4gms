@@ -1,4 +1,5 @@
 import {
+  getUserPlanningPreferences,
   listGmMembers,
   listPlanningCache,
   type AppDatabase
@@ -12,6 +13,7 @@ import { NotificationService } from './notificationService.js'
 import { formatNotificationDate, formatNotificationRelativeDate } from './notificationSettings.js'
 import { getReservationStatusKey, getReservationStatusLabel, isAnonymousReservation } from './reservationStatus.js'
 import { DEFAULT_SESSION_REMINDER_LEAD_MINUTES, readSessionReminderPreferences } from './sessionReminderPreferences.js'
+import { isPlanningSyncRunning } from './planningSyncHistory.js'
 import { parseZonedLocalDateTime } from './zonedDateTime.js'
 
 const MAX_SESSION_REMINDER_ATTEMPTS = 3
@@ -137,7 +139,7 @@ export const formatSessionReminderLead = (leadMinutes: number) => {
 }
 
 // Format a cached local game timestamp without shifting its civil date through UTC.
-const formatSessionReminderGameDate = (value: string, now: Date, timezone: string) => {
+const formatSessionReminderGameDate = (value: string, now: Date, timezone: string, dayStartHour: 0 | 6) => {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
 
   if (!match) {
@@ -145,7 +147,7 @@ const formatSessionReminderGameDate = (value: string, now: Date, timezone: strin
     return {
       weekday: '',
       date,
-      relativeDate: formatNotificationRelativeDate(value, now, timezone, date),
+      relativeDate: formatNotificationRelativeDate(value, now, timezone, date, dayStartHour),
       time: value
     }
   }
@@ -159,13 +161,13 @@ const formatSessionReminderGameDate = (value: string, now: Date, timezone: strin
   return {
     weekday,
     date,
-    relativeDate: formatNotificationRelativeDate(value, now, timezone, date),
+    relativeDate: formatNotificationRelativeDate(value, now, timezone, date, dayStartHour),
     time: `${match[4]}h${match[5]}`
   }
 }
 
 // Read every configured rule together with the verified GM identity required to filter the cache.
-const listSessionReminderPreferences = (database: AppDatabase) => {
+const listSessionReminderPreferences = (database: AppDatabase, locationId?: number) => {
   const rows = database.prepare(`
   SELECT
     preferences.user_id AS userId,
@@ -182,9 +184,10 @@ const listSessionReminderPreferences = (database: AppDatabase) => {
   INNER JOIN escape_locations AS locations
     ON locations.id = preferences.location_id
   WHERE profiles.verified_at IS NOT NULL
+    AND (? IS NULL OR preferences.location_id = ?)
     AND (preferences.session_reminders_json <> '[]' OR preferences.session_reminder_enabled = 1)
   ORDER BY preferences.location_id ASC, preferences.user_id ASC
-  `).all() as Array<{
+  `).all(locationId ?? null, locationId ?? null) as Array<{
     userId: number
     locationId: number
     locationLabel: string
@@ -345,7 +348,8 @@ const getExactSessionReminderDelivery = (
 // Keep durable deduplication state long enough for late planning changes without growing forever.
 export const purgeSessionReminderDeliveries = (
   database: AppDatabase,
-  now = new Date()
+  now = new Date(),
+  locationId?: number
 ) => {
   const cutoff = new Date(now.getTime() - SESSION_REMINDER_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
   return database.prepare(`
@@ -381,16 +385,19 @@ export const sendDueSessionReminders = async (
   timezone: string,
   notificationService: NotificationService,
   logService: LogService,
-  now = new Date()
+  now = new Date(),
+  locationId?: number
 ) => {
   const attemptedAt = now.toISOString()
   const retryCutoff = new Date(now.getTime() - SESSION_REMINDER_RETRY_MINUTES * 60 * 1000).toISOString()
   let attempted = 0
   let delivered = 0
 
-  purgeSessionReminderDeliveries(database, now)
+  if (locationId === undefined) purgeSessionReminderDeliveries(database, now)
 
-  for (const preference of listSessionReminderPreferences(database)) {
+  for (const preference of listSessionReminderPreferences(database, locationId)) {
+    // A concurrent refresh may change the first assigned reservation before this reminder is due.
+    if (isPlanningSyncRunning(database, preference.locationId)) continue
     const members = listGmMembers(database, preference.locationId)
     const aliases = new Set(resolveGmExternalIds(members, preference.gmExternalId))
     const assignedItems = listPlanningCache(database, preference.locationId)
@@ -445,7 +452,8 @@ export const sendDueSessionReminders = async (
       if (!claimed) continue
       attempted += 1
 
-      const formatted = formatSessionReminderGameDate(candidate.item.start, now, timezone)
+      const { dayStartHour } = getUserPlanningPreferences(database, preference.userId)
+      const formatted = formatSessionReminderGameDate(candidate.item.start, now, timezone, dayStartHour)
       const payload = notificationService.buildTemplatePayload('sessionReminder', {
         etablissement: preference.locationLabel,
         jour: formatted.weekday,

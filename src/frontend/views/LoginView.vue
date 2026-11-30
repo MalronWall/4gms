@@ -96,6 +96,7 @@ const requestPasswordReset = async () => {
   try {
     const response = await apiRequest<{ message: string }>('/api/auth/password-reset/request', {
       method: 'POST',
+      headers: { Prefer: 'respond-async' },
       body: JSON.stringify({ email: email.value })
     })
     success.value = response.message

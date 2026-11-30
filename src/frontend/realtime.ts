@@ -1,8 +1,9 @@
 interface RealtimeEventPayload {
-  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated' | 'notification-history-updated'
+  type: 'planning-updated' | 'planning-sync-state' | 'background-tasks-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated' | 'notification-history-updated'
   locationId?: number
   userId?: number
   syncedAt?: string
+  syncRunning?: boolean
   feedbackId?: number
 }
 
@@ -15,6 +16,7 @@ export const startRealtimeUpdates = () => {
   }
 
   eventSource = new EventSource('/api/events')
+  eventSource.onopen = () => window.dispatchEvent(new Event('4gms-realtime-connected'))
   eventSource.onmessage = event => {
     try {
       const payload = JSON.parse(event.data) as RealtimeEventPayload

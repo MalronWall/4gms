@@ -1602,6 +1602,13 @@ h3 {
   text-align: right;
 }
 
+.sync-meta-label {
+  display: inline-flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .4rem;
+}
+
 .sync-meta small {
   color: #d9bf70;
   font-size: 0.68rem;
@@ -8703,4 +8710,15 @@ h3 {
   .compact-search-bulk-actions {
     grid-template-columns: 1fr;
   }
+}
+
+.admin-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+}
+
+.container-restart-modal {
+  max-width: 32rem;
 }

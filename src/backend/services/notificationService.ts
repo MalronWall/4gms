@@ -3,7 +3,8 @@ import path from 'node:path'
 import webpush from 'web-push'
 import {
   createNotificationHistoryEntry,
-  deletePushSubscription,
+  invalidatePushSubscription,
+  getUserPlanningPreferences,
   listPushSubscriptionsForUser,
   MISSING_PUSH_DEVICE_ERROR_MESSAGE,
   type AppDatabase
@@ -47,6 +48,7 @@ export interface NotificationSendOptions {
   senderUserId?: number | null
   historyBatchId?: string | null
   isRetry?: boolean
+  sessionHash?: string
 }
 
 export type PushDeviceDeliveryStatus = 'accepted' | 'expired' | 'failed'
@@ -147,10 +149,14 @@ export class NotificationService {
 
   // Send one arbitrary notification and retain a truthful provider-level result for every registered device.
   async sendToUserDetailed(userId: number, payload: PushPayload, options: NotificationSendOptions = {}): Promise<PushDeliveryReport> {
-    const subscriptions = listPushSubscriptionsForUser(this.database, userId)
+    const subscriptions = listPushSubscriptionsForUser(this.database, userId, options.sessionHash)
     const devices: PushDeviceDeliveryResult[] = []
 
     for (const subscription of subscriptions) {
+      const sessionTtl = subscription.sessionExpiresAt
+        ? Math.max(0, Math.floor((Date.parse(subscription.sessionExpiresAt) - Date.now()) / 1000))
+        : 86_400
+
       try {
         await webpush.sendNotification({
           endpoint: subscription.endpoint,
@@ -159,8 +165,9 @@ export class NotificationService {
             auth: subscription.auth
           }
         }, JSON.stringify(payload), {
-          TTL: 86_400,
-          urgency: 'high'
+          TTL: Math.min(86_400, sessionTtl),
+          urgency: 'high',
+          timeout: 10_000
         })
         devices.push({
           label: subscription.deviceLabel,
@@ -174,13 +181,13 @@ export class NotificationService {
           : 0
 
         if (statusCode === 404 || statusCode === 410) {
-          deletePushSubscription(this.database, subscription.endpoint)
-          this.logService.write('warning', 'push', 'Subscription Push expirée supprimée', { userId, statusCode })
+          invalidatePushSubscription(this.database, subscription.endpoint, subscription.p256dh, subscription.auth)
+          this.logService.write('warning', 'push', 'Abonnement Push à renouveler', { userId, statusCode })
           devices.push({
             label: subscription.deviceLabel,
             status: 'expired',
             statusCode,
-            message: `Abonnement Push expiré et supprimé (HTTP ${statusCode})`
+            message: `Abonnement Push expiré, à renouveler à la réouverture de 4GMs (HTTP ${statusCode})`
           })
           continue
         }
@@ -263,6 +270,7 @@ export class NotificationService {
 
   // Build the shared planning placeholder dictionary used by status, closure and assignment templates.
   private getPlanningVariables(
+    userId: number,
     locationId: number,
     locationLabel: string,
     item: PlanningItem,
@@ -271,10 +279,11 @@ export class NotificationService {
   ) {
     const time = item.start.match(/\b(\d{2}:\d{2})/)?.[1] || item.start
     const date = formatNotificationDate(item.start)
+    const { dayStartHour } = getUserPlanningPreferences(this.database, userId)
     return {
       etablissement: locationLabel,
       date,
-      relative_date: formatNotificationRelativeDate(item.start, new Date(), this.timezone, date),
+      relative_date: formatNotificationRelativeDate(item.start, new Date(), this.timezone, date, dayStartHour),
       statut: getReservationStatusLabel(currentStatus),
       statut_precedent: getReservationStatusLabel(previousStatus),
       heure: time.replace(':', 'h'),
@@ -301,6 +310,7 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const payload = this.buildTemplatePayload('planningReservation', this.getPlanningVariables(
+      userId,
       locationId,
       locationLabel,
       item,
@@ -323,6 +333,7 @@ export class NotificationService {
     currentStatus: ReservationStatusKey
   ) {
     const variables = this.getPlanningVariables(
+      userId,
       locationId,
       locationLabel,
       item,
@@ -350,6 +361,7 @@ export class NotificationService {
   ) {
     const variables = {
       ...this.getPlanningVariables(
+        userId,
         locationId,
         locationLabel,
         item,

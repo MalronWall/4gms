@@ -250,6 +250,7 @@ export interface FullPlanningScheduleProbeResponse {
   dayStartHour: 0 | 6
   source: FullPlanningScheduleSource
   requiresRemoteFetch: boolean
+  planningSyncedAt: string | null
 }
 
 export interface FullPlanningScheduleResponse {
@@ -261,6 +262,7 @@ export interface FullPlanningScheduleResponse {
   currentLocalTimestamp: string
   lastSyncAt: string | null
   lastSyncError: string | null
+  planningSyncedAt: string | null
 }
 
 export type PlanningViewMode = 'cards' | 'table' | 'timeline'

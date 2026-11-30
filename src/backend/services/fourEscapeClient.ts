@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
 import * as cheerio from 'cheerio'
 import type { AvailabilityCatalogOption, AvailabilitySlot, GmMember, PlanningItem, PlanningOrderComment } from '../types.js'
+import { formatPlanningComments } from '../lib/planningComments.js'
 import { APP_VERSION } from '../version.js'
 import { getFourEscapePlanningDate } from './fourEscapePlanningDate.js'
+
+export { formatPlanningComments } from '../lib/planningComments.js'
 
 interface FourEscapePremise {
   id: string
@@ -1544,43 +1547,6 @@ export const parseOrderCommentsTemplate = (html: string): PlanningOrderComment[]
       return left.ordinal - right.ordinal
     })
     .map(({ ordinal: _ordinal, ...comment }) => comment)
-}
-
-// Shorten a 4escape author name without exposing more identity than requested in the planning.
-const formatOrderCommentAuthor = (value: string) => {
-  const parts = value.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
-  if (parts.length <= 1) return parts[0] || 'Auteur inconnu'
-
-  const initial = parts.at(-1)?.charAt(0).toLocaleUpperCase('fr') || ''
-  return `${parts[0]} ${initial}.`
-}
-
-// Render all three comment categories into the backward-compatible planning field.
-export const formatPlanningComments = (
-  bookingObservation: string | null | undefined,
-  clientObservation: string | null | undefined,
-  orderComments: PlanningOrderComment[] = []
-) => {
-  const lines: string[] = []
-
-  if (bookingObservation) lines.push(`Observation : ${bookingObservation}`)
-  if (clientObservation) lines.push(`Client : ${clientObservation}`)
-
-  if (orderComments.length > 0) {
-    lines.push(orderComments.length === 1
-      ? `💬 ${orderComments[0]?.content || ''}`
-      : `💬 ${orderComments.length} commentaires`)
-
-    for (const comment of orderComments) {
-      const match = comment.createdAt?.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
-      const date = match
-        ? `${match[3]}/${match[2]}/${match[1]?.slice(-2)} ${match[4]}:${match[5]}`
-        : '--/--/-- --:--'
-      lines.push(`- ${date} -> ${formatOrderCommentAuthor(comment.author)} : ${comment.content}`)
-    }
-  }
-
-  return lines.join('\n') || null
 }
 
 // Extract the player count from known 4escape event shapes.

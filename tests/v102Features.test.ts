@@ -47,7 +47,7 @@ describe('v1.0.2 planning and notification refinements', () => {
     expect(push).toContain('getNotificationDeliveryGuide')
     expect(push).toContain("getHighEntropyValues?.(['model'])")
     expect(push).toContain('getAndroidModelFromUserAgent')
-    expect(service).toContain('TTL: 86_400')
+    expect(service).toContain('TTL: Math.min(86_400, sessionTtl)')
     expect(service).toContain("urgency: 'high'")
   })
 
@@ -72,10 +72,12 @@ describe('v1.0.2 planning and notification refinements', () => {
     const notificationService = read('src/backend/services/notificationService.ts')
     const serviceWorker = read('public/sw.js')
 
-    expect(admin).toContain("'{date}'")
-    expect(admin).toContain("'{statut_precedent}'")
+    expect(admin).toContain('NOTIFICATION_TEMPLATE_VARIABLES')
+    const variables = read('src/backend/lib/notificationTemplate.ts')
+    expect(variables).toContain("'date'")
+    expect(variables).toContain("'statut_precedent'")
     expect(admin).toContain("'{cache_key}'")
-    expect(notificationSettings).toContain("'statut_precedent'")
+
     expect(notificationSettings).toContain('DEFAULT_NOTIFICATION_CLICK_PATHS')
     expect(notificationService).toContain('renderNotificationPath')
     expect(serviceWorker).toContain('const navigated = await existing.navigate(targetUrl)')

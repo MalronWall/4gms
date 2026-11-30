@@ -6,9 +6,11 @@ import { scheduleDailyGmSync } from './jobs/gmSync.js'
 import { scheduleAvailabilityCatalogSync } from './jobs/availabilityCatalogSync.js'
 import { schedulePlanningSync, syncDuePlanningLocations } from './jobs/planningSync.js'
 import { runSessionReminderStartupSequence, scheduleSessionReminders } from './jobs/sessionReminder.js'
+import { scheduleSessionExpiryNotices } from './jobs/sessionExpiryNotice.js'
 import { scheduleStatsSync, syncDueStatsLocations } from './jobs/statsSync.js'
 import { LogService } from './services/logService.js'
 import { NotificationService } from './services/notificationService.js'
+import { realtimeService } from './services/realtimeService.js'
 import { sendDueSessionReminders } from './services/sessionReminderService.js'
 
 const config = loadConfig()
@@ -20,7 +22,10 @@ const app = await createApp(config, {
   database,
   encryptionKey,
   logService,
-  notificationService
+  notificationService,
+  restartContainer: config.isProduction && process.env.APP_CONTAINER_RESTART === 'true'
+    ? () => process.exit(75)
+    : undefined
 })
 const gmSyncTask = scheduleDailyGmSync(
   database,
@@ -49,6 +54,14 @@ const sessionReminderTask = scheduleSessionReminders(
   sessionReminderReadiness,
   () => isClosing
 )
+const sessionExpiryNoticeTask = scheduleSessionExpiryNotices(database, config.timezone, notificationService, logService)
+const unsubscribePlanningReminders = realtimeService.subscribe(event => {
+  if (event.type !== 'planning-updated' || !event.locationId) return
+  const locationId = event.locationId
+  void sessionReminderReadiness.then(() => {
+    if (!isClosing) return sendDueSessionReminders(database, config.timezone, notificationService, logService, new Date(), locationId)
+  }).catch(() => logService.write('error', 'session-reminder', 'Échec de l’évaluation après actualisation du planning', { locationId }))
+})
 const statsSyncTask = scheduleStatsSync(database, encryptionKey, config.timezone, logService)
 const startupSyncTimer = setTimeout(() => {
   void runSessionReminderStartupSequence(
@@ -81,6 +94,8 @@ app.addHook('onClose', async () => {
   availabilityCatalogSyncTask.stop()
   planningSyncTask.stop()
   sessionReminderTask.stop()
+  unsubscribePlanningReminders()
+  sessionExpiryNoticeTask.stop()
   statsSyncTask.stop()
 })
 

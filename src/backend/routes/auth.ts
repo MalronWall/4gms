@@ -8,11 +8,12 @@ import {
   revertSessionImpersonation,
   type AppDatabase
 } from '../lib/database.js'
-import { clearLoginSession, createLoginSession, getCurrentUser, hashSessionToken, requireUser, SESSION_COOKIE_NAME } from '../lib/auth.js'
+import { clearLoginSession, createLoginSession, getCurrentUser, hashSessionToken, renewLoginSession, requireUser, SESSION_COOKIE_NAME } from '../lib/auth.js'
 import { hashSecret, verifySecret } from '../lib/password.js'
 import { findLocationIdByRegistrationCode } from '../services/registrationCodeService.js'
 import { normalizeEmail, validatePassword, validateRegistrationCode } from '../lib/validation.js'
 import { LogService } from '../services/logService.js'
+import { prefersBackgroundTask, type BackgroundTasks } from '../services/backgroundTasks.js'
 import type { PasswordResetActions } from '../services/passwordResetService.js'
 
 
@@ -35,8 +36,19 @@ export const registerAuthRoutes = (
   database: AppDatabase,
   config: AppConfig,
   logService: LogService,
-  passwordResetService: PasswordResetActions
+  passwordResetService: PasswordResetActions,
+  tasks: BackgroundTasks
 ) => {
+  tasks.register<number>('password-recovery', async userId => {
+    try {
+      await passwordResetService.sendForUser(userId)
+      return { type: 'success', message: 'Email de réinitialisation envoyé.' }
+    } catch {
+      logService.write('error', 'auth', 'Échec de l’envoi de l’email de réinitialisation', { userId })
+      return { type: 'error', message: 'Impossible d’envoyer l’email de réinitialisation.' }
+    }
+  })
+
   app.get('/api/setup/status', async () => ({
     needsSetup: countUsers(database) === 0
   }))
@@ -175,6 +187,15 @@ export const registerAuthRoutes = (
         return reply.code(409).send({ message: 'Le serveur SMTP requis pour la récupération du mot de passe n’est pas encore configuré' })
       }
 
+      const message = 'Si un compte correspond à cette adresse, un email de réinitialisation sera envoyé.'
+      if (prefersBackgroundTask(request)) {
+        const account = findUserByEmail(database, email)
+        if (account) {
+          tasks.enqueue({ userId: account.id, actorUserId: account.id }, 'password-recovery', '', account.id)
+        }
+        return reply.header('Preference-Applied', 'respond-async').code(202).send({ success: true, message })
+      }
+
       await passwordResetService.sendForEmail(email)
       return {
         success: true,
@@ -236,6 +257,8 @@ export const registerAuthRoutes = (
       return
     }
 
+    reply.header('Cache-Control', 'no-store')
+    renewLoginSession(database, config, request, reply)
     return { user }
   })
 }

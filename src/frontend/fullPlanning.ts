@@ -1,3 +1,4 @@
+import { formatPlanningComments, normalizePlanningComment, refreshCachedPlanningComments } from '../backend/lib/planningComments'
 import type { GmMember, PlanningItem } from './types'
 
 export type FullPlanningSlotState = 'empty' | 'recorded' | 'unrecorded' | 'unrecorded-comment'
@@ -100,27 +101,21 @@ export const getPlanningGmInitials = (item: PlanningItem, members: GmMember[]) =
   return badges.length > 0 ? badges.map(badge => badge.initials).join('/') : '—'
 }
 
-const normalizeObservation = (value: string) => normalizePlanningSearch(value)
-  .replace(/^observation\s*:\s*/, '')
-  .replace(/\s+/g, ' ')
-
-// Remove the generated Planning copy when its content already appears in the dedicated observation fields.
+// Remove generated text already displayed in the dedicated observation and comment sections.
 export const getUniquePlanningObservation = (item: PlanningItem) => {
-  const planning = item.observations?.trim()
-  if (!planning) return null
-  const duplicates = new Set([
-    item.bookingObservation,
-    item.clientObservation,
-    ...(item.orderComments ?? []).map(comment => comment.content)
-  ].filter((value): value is string => Boolean(value?.trim())).map(normalizeObservation))
-  const uniqueLines = planning.split('\n').filter(line => {
-    const normalized = normalizeObservation(line)
-    if (!normalized || duplicates.has(normalized)) return false
-    if ((item.orderComments?.length ?? 0) > 0 && /commentaire/.test(normalized) && /[^a-z0-9]?\d+/.test(normalized)) return false
-    return ![...duplicates].some(duplicate => duplicate && normalized.endsWith(duplicate))
-  })
+  const { bookingObservation, clientObservation, orderComments } = item
+  const planning = refreshCachedPlanningComments(item.observations ?? null, bookingObservation ?? null, clientObservation ?? null, orderComments)
+  if (!planning || planning === formatPlanningComments(bookingObservation, clientObservation, orderComments)) return null
 
-  return uniqueLines.join('\n').trim() || null
+  const duplicates = new Set([
+    bookingObservation,
+    clientObservation,
+    ...(orderComments ?? []).map(comment => comment.content)
+  ].map(normalizePlanningComment))
+  return planning.split('\n').filter(line => {
+    const value = line.replace(/^(?:Observation|Client)\s*:\s*/i, '')
+    return !duplicates.has(normalizePlanningComment(value))
+  }).join('\n').trim() || null
 }
 
 // Treat every available comment-like source as a reason to highlight an unrecorded reservation.

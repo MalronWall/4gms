@@ -1,3 +1,4 @@
+import { getBackgroundTaskScope, prefersBackgroundTask, type BackgroundTasks } from '../services/backgroundTasks.js'
 import type { FastifyInstance } from 'fastify'
 import { requireUser } from '../lib/auth.js'
 import {
@@ -239,8 +240,63 @@ export const registerPlanningSessionRoutes = (
   database: AppDatabase,
   encryptionKey: Buffer,
   timezone: string,
-  logService: LogService
+  logService: LogService,
+  tasks: BackgroundTasks
 ) => {
+  interface RecordingInput {
+    locationId: number
+    bookingId: string
+    mutation: BookingSessionMutation
+    developerDetails: boolean
+  }
+
+  const execute = async (userId: number, { locationId, bookingId, mutation }: RecordingInput) => {
+    const result = await recordUserBookingSession(database, encryptionKey, userId, locationId, bookingId, mutation, timezone)
+    logService.write('ok', 'booking-session', 'Session 4escape enregistrée', {
+      userId, locationId, bookingId, thanksRequested: mutation.sendThanks, thanksSent: result.thanksSent
+    })
+    return result
+  }
+
+  const getRecordingError = (error: unknown, userId: number, locationId: number | null, bookingId: string) => {
+    const status = getErrorStatus(error)
+    const actionError = error instanceof FourEscapeActionError ? error : null
+    const message = actionError?.message || 'Impossible d’enregistrer cette session'
+    const developerMessage = actionError?.developerMessage || (error instanceof Error ? error.message : 'Erreur inconnue')
+    const sessionRecorded = actionError?.sessionRecorded === true
+    logService.write(status >= 500 || status === 424 ? 'error' : 'warning', 'booking-session', 'Enregistrement de session 4escape impossible', {
+      userId,
+      ...(locationId ? { locationId } : {}),
+      bookingId: bookingId.slice(0, 100),
+      status,
+      step: actionError?.step ?? null,
+      upstreamStatus: actionError?.upstreamStatus ?? null,
+      sessionRecorded,
+      developerMessage
+    })
+    return { status, message, sessionRecorded, step: actionError?.step, developerMessage }
+  }
+
+  tasks.register<RecordingInput>('booking-session', async (input, { userId }) => {
+    try {
+      const result = await execute(userId, input)
+      return {
+        type: 'success',
+        message: result.thanksSent
+          ? 'Session enregistrée et emails de remerciement envoyés.'
+          : 'Session enregistrée avec succès.'
+      }
+    } catch (error) {
+      const details = getRecordingError(error, userId, input.locationId, input.bookingId)
+      return {
+        type: details.sessionRecorded ? 'warning' : 'error',
+        status: details.status,
+        message: details.message,
+        ...(input.developerDetails ? { developerMessage: details.developerMessage } : {})
+      }
+    }
+  })
+
   app.get<{ Params: LocationIdParams }>('/api/planning/locations/:id/unrecorded-sessions', async (request, reply) => {
     const user = requireUser(database, request, reply)
     if (!user) return
@@ -294,44 +350,15 @@ export const registerPlanningSessionRoutes = (
       }
 
       const mutation = await parseBookingSessionMultipart(request.body, request.headers['content-type'] || '')
-      const result = await recordUserBookingSession(
-        database,
-        encryptionKey,
-        user.id,
-        locationId,
-        bookingId,
-        mutation,
-        timezone
-      )
-      logService.write('ok', 'booking-session', 'Session 4escape enregistrée', {
-        userId: user.id,
-        locationId,
-        bookingId,
-        thanksRequested: mutation.sendThanks,
-        thanksSent: result.thanksSent
-      })
-      return { success: true, ...result }
+      const input = { locationId, bookingId, mutation, developerDetails: user.isAdmin || user.isImpersonating === true }
+      if (prefersBackgroundTask(request)) {
+        const task = tasks.enqueue(getBackgroundTaskScope(database, request, user), 'booking-session', locationId + ':' + bookingId, input, locationId)
+        return reply.header('Preference-Applied', 'respond-async').code(202).send({ task })
+      }
+      return { success: true, ...await execute(user.id, input) }
     } catch (error) {
-      const status = getErrorStatus(error)
-      const message = error instanceof Error ? error.message : 'Impossible d’enregistrer cette session'
-      const actionError = error instanceof FourEscapeActionError ? error : null
-      const developerMessage = actionError?.developerMessage || (error instanceof Error ? `${error.name}: ${error.message}` : 'Erreur inconnue')
-      logService.write(status >= 500 || status === 424 ? 'error' : 'warning', 'booking-session', 'Enregistrement de session 4escape impossible', {
-        userId: user.id,
-        ...(locationId ? { locationId } : {}),
-        bookingId: bookingId.slice(0, 100),
-        status,
-        step: actionError?.step ?? null,
-        upstreamStatus: actionError?.upstreamStatus ?? null,
-        sessionRecorded: actionError?.sessionRecorded === true,
-        developerMessage
-      })
-      return reply.code(status).send({
-        message,
-        sessionRecorded: actionError?.sessionRecorded === true,
-        step: actionError?.step,
-        ...(user.isAdmin || user.isImpersonating ? { developerMessage } : {})
-      })
+      const { status, developerMessage, ...body } = getRecordingError(error, user.id, locationId, bookingId)
+      return reply.code(status).send({ ...body, ...(user.isAdmin || user.isImpersonating ? { developerMessage } : {}) })
     }
   })
 }

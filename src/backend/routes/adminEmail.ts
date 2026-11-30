@@ -1,3 +1,4 @@
+import { getBackgroundTaskScope, prefersBackgroundTask, type BackgroundTasks } from '../services/backgroundTasks.js'
 import type { FastifyInstance } from 'fastify'
 import { requireAdmin } from '../lib/auth.js'
 import { listAdminUsers, type AppDatabase } from '../lib/database.js'
@@ -9,8 +10,29 @@ export const registerAdminEmailRoutes = (
   app: FastifyInstance,
   database: AppDatabase,
   emailService: EmailServiceActions,
-  logService: LogService
+  logService: LogService,
+  tasks: BackgroundTasks
 ) => {
+  type EmailTestInput = AdminEmailConfigurationInput & { userId: number }
+  const sendTest = async (adminUserId: number, body: EmailTestInput) => {
+    const result = await emailService.sendTest(body.userId, body)
+    logService.write('ok', 'admin-email', 'Email de test envoyé', {
+      adminUserId, recipientUserId: body.userId, deliveryMethod: result.method
+    })
+    return result
+  }
+
+  tasks.register<EmailTestInput>('email-test', async (body, { userId }) => {
+    try {
+      const result = await sendTest(userId, body)
+      return { type: 'success', message: 'Email de test envoyé à ' + result.recipient + '.' }
+    } catch (error) {
+      const details = getEmailDeliveryErrorDetails(error, 'Envoi de test impossible')
+      logService.write('error', 'admin-email', 'Envoi de test échoué', { adminUserId: userId, ...details })
+      return { type: 'error', status: 400, ...details }
+    }
+  })
+
   app.get('/api/admin/email', async (request, reply) => {
     const admin = requireAdmin(database, request, reply)
     if (!admin) return
@@ -56,13 +78,12 @@ export const registerAdminEmailRoutes = (
       const userId = typeof body.userId === 'number' ? body.userId : Number.parseInt(String(body.userId ?? ''), 10)
       if (!Number.isInteger(userId) || userId <= 0) throw new Error('Choisis un compte destinataire')
 
-      const result = await emailService.sendTest(userId, body)
-      logService.write('ok', 'admin-email', 'Email de test envoyé', {
-        adminUserId: admin.id,
-        recipientUserId: userId,
-        deliveryMethod: result.method
-      })
-      return { success: true, ...result }
+      const input = { ...body, userId }
+      if (prefersBackgroundTask(request)) {
+        const task = tasks.enqueue(getBackgroundTaskScope(database, request, admin), 'email-test', String(userId), input)
+        return reply.header('Preference-Applied', 'respond-async').code(202).send({ task })
+      }
+      return { success: true, ...await sendTest(admin.id, input) }
     } catch (error) {
       const details = getEmailDeliveryErrorDetails(error, 'Envoi de test impossible')
       logService.write('error', 'admin-email', 'Envoi de test échoué', { adminUserId: admin.id, ...details })

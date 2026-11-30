@@ -1,13 +1,9 @@
 import { getSetting, setSetting, type AppDatabase } from '../lib/database.js'
+import { getTemplateVariables, normalizeNotificationTemplate, NOTIFICATION_TEMPLATE_VARIABLES, type NotificationTemplateKind } from '../lib/notificationTemplate.js'
+import { getFourEscapePlanningDate } from './fourEscapePlanningDate.js'
+import { getCurrentPlanningDayKeys } from './planningWindow.js'
 
-export type NotificationTemplateKind =
-  | 'planningReservation'
-  | 'planningClosure'
-  | 'planningAssignment'
-  | 'sessionReminder'
-  | 'gmAlert'
-  | 'gmArrival'
-  | 'feedback'
+export { renderNotificationText, type NotificationTemplateKind } from '../lib/notificationTemplate.js'
 
 export interface NotificationTemplate {
   source: string
@@ -28,17 +24,6 @@ export interface NotificationTemplates {
 }
 
 const NOTIFICATION_TEMPLATES_KEY = 'notification_templates_v1'
-const COMMON_VARIABLES = new Set(['etablissement'])
-const TEMPLATE_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
-  planningReservation: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'statut_precedent', 'heure', 'salle', 'client', 'reference', 'nb_joueurs']),
-  planningClosure: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'statut_precedent', 'heure', 'salle']),
-  planningAssignment: new Set([...COMMON_VARIABLES, 'date', 'relative_date', 'statut', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'type_attribution']),
-  sessionReminder: new Set([...COMMON_VARIABLES, 'jour', 'date', 'relative_date', 'heure', 'salle', 'client', 'reference', 'nb_joueurs', 'delai', 'type_rappel', 'statut']),
-  gmAlert: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
-  gmArrival: new Set([...COMMON_VARIABLES, 'type', 'salle', 'gm', 'message']),
-  feedback: new Set(['email', 'date', 'relative_date', 'message'])
-}
-
 const CLICK_PATH_VARIABLES: Record<NotificationTemplateKind, Set<string>> = {
   planningReservation: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
   planningClosure: new Set(['location_id', 'cache_key', 'booking_id', 'start', 'end', 'room_id']),
@@ -113,247 +98,6 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplates = {
 
 // Clone notification templates so callers cannot mutate shared defaults.
 const cloneTemplates = (templates: NotificationTemplates): NotificationTemplates => JSON.parse(JSON.stringify(templates)) as NotificationTemplates
-
-interface NotificationConditionFrame {
-  parentActive: boolean
-  branchMatched: boolean
-  active: boolean
-  hasElse: boolean
-}
-
-const NOTIFICATION_CONDITION_DIRECTIVE = /\{\{([\s\S]*?)\}\}/g
-
-type NotificationConditionTokenType = 'identifier' | 'operator' | 'string' | 'and' | 'or' | 'leftParenthesis' | 'rightParenthesis'
-
-interface NotificationConditionToken {
-  type: NotificationConditionTokenType
-  value: string
-}
-
-type NotificationConditionExpression =
-  | { type: 'comparison'; variable: string; operator: '==' | '!='; expected: string }
-  | { type: 'logical'; operator: 'and' | 'or'; left: NotificationConditionExpression; right: NotificationConditionExpression }
-
-// Split one condition into a deliberately small set of safe tokens.
-const tokenizeNotificationCondition = (expression: string) => {
-  const tokens: NotificationConditionToken[] = []
-  let cursor = 0
-
-  while (cursor < expression.length) {
-    const character = expression[cursor] || ''
-    if (/\s/.test(character)) {
-      cursor += 1
-      continue
-    }
-
-    if (character === '(' || character === ')') {
-      tokens.push({
-        type: character === '(' ? 'leftParenthesis' : 'rightParenthesis',
-        value: character
-      })
-      cursor += 1
-      continue
-    }
-
-    const operator = expression.slice(cursor, cursor + 2)
-    if (operator === '==' || operator === '!=') {
-      tokens.push({ type: 'operator', value: operator })
-      cursor += 2
-      continue
-    }
-
-    if (character === '"') {
-      let closingQuote = -1
-      let escaped = false
-      for (let index = cursor + 1; index < expression.length; index += 1) {
-        const candidate = expression[index] || ''
-        if (escaped) {
-          escaped = false
-        } else if (candidate === '\\') {
-          escaped = true
-        } else if (candidate === '"') {
-          closingQuote = index
-          break
-        }
-      }
-      if (closingQuote < 0) throw new Error('Condition invalide : guillemet double fermant manquant')
-
-      const serialized = expression.slice(cursor, closingQuote + 1)
-      try {
-        const value = JSON.parse(serialized) as unknown
-        if (typeof value !== 'string') throw new Error('invalid string')
-        tokens.push({ type: 'string', value })
-      } catch {
-        throw new Error('Condition invalide : valeur entre guillemets doubles incorrecte')
-      }
-      cursor = closingQuote + 1
-      continue
-    }
-
-    const identifier = expression.slice(cursor).match(/^[a-zA-Z][a-zA-Z0-9_]*/)?.[0]
-    if (identifier) {
-      const keyword = identifier.toUpperCase()
-      tokens.push({
-        type: keyword === 'AND' ? 'and' : keyword === 'OR' ? 'or' : 'identifier',
-        value: identifier
-      })
-      cursor += identifier.length
-      continue
-    }
-
-    throw new Error(`Condition invalide : caractère « ${character} » inattendu`)
-  }
-
-  return tokens
-}
-
-// Apply the usual AND-before-OR precedence while parentheses can override any grouping.
-const parseNotificationConditionExpression = (source: string): NotificationConditionExpression => {
-  const tokens = tokenizeNotificationCondition(source)
-  let cursor = 0
-  const current = () => tokens[cursor]
-
-  const parsePrimary = (): NotificationConditionExpression => {
-    const token = current()
-    if (token?.type === 'leftParenthesis') {
-      cursor += 1
-      const expression = parseOr()
-      if (current()?.type !== 'rightParenthesis') {
-        throw new Error('Condition invalide : parenthèse fermante manquante')
-      }
-      cursor += 1
-      return expression
-    }
-
-    if (token?.type !== 'identifier') {
-      throw new Error('Condition invalide : comparaison ou groupe entre parenthèses attendu')
-    }
-    cursor += 1
-
-    const operator = current()
-    if (operator?.type !== 'operator') {
-      throw new Error(`Condition invalide : ajoute == ou != après ${token.value}`)
-    }
-    cursor += 1
-
-    const expected = current()
-    if (expected?.type !== 'string') {
-      throw new Error('Condition invalide : entoure la valeur comparée de guillemets doubles')
-    }
-    cursor += 1
-
-    return {
-      type: 'comparison',
-      variable: token.value,
-      operator: operator.value as '==' | '!=',
-      expected: expected.value
-    }
-  }
-
-  const parseAnd = (): NotificationConditionExpression => {
-    let expression = parsePrimary()
-    while (current()?.type === 'and') {
-      cursor += 1
-      expression = { type: 'logical', operator: 'and', left: expression, right: parsePrimary() }
-    }
-    return expression
-  }
-
-  function parseOr(): NotificationConditionExpression {
-    let expression = parseAnd()
-    while (current()?.type === 'or') {
-      cursor += 1
-      expression = { type: 'logical', operator: 'or', left: expression, right: parseAnd() }
-    }
-    return expression
-  }
-
-  if (tokens.length === 0) throw new Error('Condition invalide : ajoute au moins une comparaison')
-  const expression = parseOr()
-  const remaining = current()
-  if (remaining) {
-    if (remaining.type === 'rightParenthesis') throw new Error('Condition invalide : parenthèse fermante sans parenthèse ouvrante')
-    throw new Error(`Condition invalide près de « ${remaining.value} » : utilise AND ou OR entre deux comparaisons`)
-  }
-  return expression
-}
-
-// Evaluate every branch so variables remain validated even when boolean evaluation could short-circuit.
-const evaluateNotificationCondition = (
-  expression: NotificationConditionExpression,
-  variables: Record<string, string>,
-  conditionalVariables: Set<string>
-): boolean => {
-  if (expression.type === 'comparison') {
-    conditionalVariables.add(expression.variable)
-    const equals = (variables[expression.variable] ?? '') === expression.expected
-    return expression.operator === '==' ? equals : !equals
-  }
-
-  const left = evaluateNotificationCondition(expression.left, variables, conditionalVariables)
-  const right = evaluateNotificationCondition(expression.right, variables, conditionalVariables)
-  return expression.operator === 'and' ? left && right : left || right
-}
-
-// Parse and evaluate the intentionally small mobile-friendly if/elsif/else language used by notification fields.
-const renderNotificationConditions = (template: string, variables: Record<string, string>) => {
-  const frames: NotificationConditionFrame[] = []
-  const conditionalVariables = new Set<string>()
-  let output = ''
-  let cursor = 0
-  let match: RegExpExecArray | null
-  const isActive = () => frames.length === 0 || frames[frames.length - 1]?.active === true
-
-  NOTIFICATION_CONDITION_DIRECTIVE.lastIndex = 0
-  while ((match = NOTIFICATION_CONDITION_DIRECTIVE.exec(template)) !== null) {
-    if (isActive()) output += template.slice(cursor, match.index)
-    const directive = (match[1] || '').trim()
-
-    const conditionalInstruction = directive.match(/^(if|elsif)\b([\s\S]*)$/)
-    if (conditionalInstruction) {
-      const instruction = conditionalInstruction[1]
-      const expression = parseNotificationConditionExpression((conditionalInstruction[2] || '').trim())
-      const conditionMatches = evaluateNotificationCondition(expression, variables, conditionalVariables)
-
-      if (instruction === 'if') {
-        const parentActive = isActive()
-        frames.push({ parentActive, branchMatched: conditionMatches, active: parentActive && conditionMatches, hasElse: false })
-      } else {
-        const frame = frames[frames.length - 1]
-        if (!frame) throw new Error('{{elsif ...}} doit suivre une condition {{if ...}}')
-        if (frame.hasElse) throw new Error('{{elsif ...}} doit apparaître avant {{else}}')
-        frame.active = frame.parentActive && !frame.branchMatched && conditionMatches
-        frame.branchMatched = frame.branchMatched || conditionMatches
-      }
-    } else if (directive === 'else') {
-      const frame = frames[frames.length - 1]
-      if (!frame) throw new Error('{{else}} doit suivre une condition {{if ...}}')
-      if (frame.hasElse) throw new Error('Une condition ne peut contenir qu’un seul {{else}}')
-      frame.hasElse = true
-      frame.active = frame.parentActive && !frame.branchMatched
-    } else if (directive === '/if') {
-      if (!frames.pop()) throw new Error('{{/if}} ne correspond à aucune condition ouverte')
-    } else {
-      throw new Error(`Instruction de condition inconnue : {{${directive}}}`)
-    }
-
-    cursor = match.index + match[0].length
-  }
-
-  if (frames.length > 0) throw new Error('Condition incomplète : ajoute {{/if}}')
-  output += template.slice(cursor)
-  return { text: output, conditionalVariables }
-}
-
-// Return every placeholder and conditional variable referenced by one template field.
-const getTemplateVariables = (value: string) => {
-  const conditional = renderNotificationConditions(value, {})
-  const plainTemplate = value.replace(NOTIFICATION_CONDITION_DIRECTIVE, '')
-  const placeholders = [...plainTemplate.matchAll(/\{([a-zA-Z0-9_]+)\}/g)]
-    .map(match => match[1])
-    .filter((variable): variable is string => Boolean(variable))
-  return [...new Set([...placeholders, ...conditional.conditionalVariables])]
-}
 
 // Convert the retired click-target selector to the closest internal path during a transparent migration.
 const resolveLegacyClickPath = (kind: NotificationTemplateKind, target: unknown) => {
@@ -430,7 +174,7 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
     throw new Error('Contenu de notification invalide')
   }
 
-  const allowedVariables = TEMPLATE_VARIABLES[kind]
+  const allowedVariables = NOTIFICATION_TEMPLATE_VARIABLES[kind]
 
   for (const field of [source, title, body]) {
     for (const variable of getTemplateVariables(field)) {
@@ -447,7 +191,13 @@ const parseTemplate = (kind: NotificationTemplateKind, value: unknown): Notifica
     }
   }
 
-  return { source, title, body, requireInteraction, clickPath }
+  return {
+    source: normalizeNotificationTemplate(source),
+    title: normalizeNotificationTemplate(title),
+    body: normalizeNotificationTemplate(body),
+    requireInteraction,
+    clickPath
+  }
 }
 
 // Upgrade the former closure default so reopening alerts cannot keep saying "Créneau fermé".
@@ -578,21 +328,16 @@ export const formatNotificationRelativeDate = (
   targetTimestamp: string,
   now: Date,
   timezone: string,
-  fallback: string
+  fallback: string,
+  dayStartHour: 0 | 6 = 0
 ) => {
-  const targetMatch = targetTimestamp.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (!targetMatch || !Number.isFinite(now.getTime())) return fallback
+  if (!/^\d{4}-\d{2}-\d{2}/.test(targetTimestamp) || !Number.isFinite(now.getTime())) return fallback
 
   try {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    }).formatToParts(now).map(part => [part.type, part.value]))
-    const targetDay = Date.UTC(Number(targetMatch[1]), Number(targetMatch[2]) - 1, Number(targetMatch[3]))
-    const currentDay = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))
-    const dayDifference = Math.round((targetDay - currentDay) / 86_400_000)
+    const keys = getCurrentPlanningDayKeys(now, timezone)
+    const currentKey = dayStartHour === 6 ? keys.operational : keys.civil
+    const targetKey = dayStartHour === 6 ? getFourEscapePlanningDate(targetTimestamp) : targetTimestamp.slice(0, 10)
+    const dayDifference = (Date.parse(targetKey) - Date.parse(currentKey)) / 86_400_000
     if (dayDifference === 0) return 'Aujourd’hui'
     if (dayDifference === 1) return 'Demain'
   } catch {
@@ -601,31 +346,6 @@ export const formatNotificationRelativeDate = (
 
   return fallback
 }
-
-// Remove separators left behind by optional empty placeholders on one rendered line.
-const cleanRenderedLine = (value: string) => value
-  .replace(/[\t ]+/g, ' ')
-  .replace(/(?:\s*·\s*){2,}/g, ' · ')
-  .replace(/^\s*[·:–-]+\s*/, '')
-  .replace(/\s*[·:–-]+\s*$/, '')
-  .replace(/\s+([,:;.])/g, '$1')
-  .trim()
-
-// Preserve administrator-authored line breaks while cleaning each individual notification line.
-const cleanRenderedText = (value: string) => value
-  .replace(/\r\n?/g, '\n')
-  .replace(/·(?=\s*\n)/g, '\uE000')
-  .split('\n')
-  .map(cleanRenderedLine)
-  .join('\n')
-  .replace(/\uE000/g, '·')
-  .replace(/^\n+|\n+$/g, '')
-
-// Render one customizable field from a bounded placeholder dictionary.
-export const renderNotificationText = (template: string, variables: Record<string, string>) => cleanRenderedText(
-  renderNotificationConditions(template, variables).text
-    .replace(/\{([a-zA-Z0-9_]+)\}/g, (_, variable: string) => variables[variable] ?? '')
-)
 
 // Render placeholders as URL components while preserving the administrator-authored internal route.
 export const renderNotificationPath = (template: string, variables: Record<string, string>) => {

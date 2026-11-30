@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { isPlanningSyncRunning } from '../services/planningSyncHistory.js'
 import { requireUser } from '../lib/auth.js'
 import {
   findLocationById,
@@ -312,7 +313,8 @@ export const registerPlanningRoutes = (
         verifiedAt: getUserLocationVerifiedAt(database, user.id, location.id),
         hasStoredCredentials: hasUserEscapeCredentials(database, user.id, location.id),
         lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
-        lastSyncError: location.lastPlanningSyncError
+        lastSyncError: location.lastPlanningSyncError,
+        syncRunning: isPlanningSyncRunning(database, location.id)
       }))
     }
   })
@@ -492,7 +494,8 @@ export const registerPlanningRoutes = (
           dayKey,
           dayStartHour,
           source,
-          requiresRemoteFetch: source === '4escape'
+          requiresRemoteFetch: source === '4escape',
+          planningSyncedAt: getLatestPlanningSyncAt(database, locationId, location.lastPlanningSyncAt)
         }
       }
 
@@ -559,6 +562,7 @@ export const registerPlanningRoutes = (
         gms: responseMembers,
         currentLocalTimestamp,
         lastSyncAt: loadedAt,
+        planningSyncedAt: getLatestPlanningSyncAt(database, locationId, location.lastPlanningSyncAt),
         lastSyncError: source === 'planning-cache' ? location.lastPlanningSyncError : null
       }
     } catch (error) {
@@ -632,7 +636,8 @@ export const registerPlanningRoutes = (
         },
         items,
         lastSyncAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
-        lastSyncError: location.lastPlanningSyncError
+        lastSyncError: location.lastPlanningSyncError,
+        syncRunning: isPlanningSyncRunning(database, location.id)
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Impossible de lire le planning en cache'

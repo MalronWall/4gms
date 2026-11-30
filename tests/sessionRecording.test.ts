@@ -80,7 +80,9 @@ describe('session recording form', () => {
 
     expect(closeIndex).toBeGreaterThanOrEqual(0)
     expect(closeIndex).toBeLessThan(requestIndex)
-    expect(planning).toContain('<span>Enregistrement en cours</span>')
+    expect(planning).toContain('Transmission au serveur en cours…')
+    expect(planning).toContain('await submitBackgroundTask(')
+    expect(readFileSync('src/frontend/App.vue', 'utf8')).toContain('Tu peux fermer l’application.')
     expect(planning).toContain('<AppAlert v-if="recordingSubmitting" type="warning" :persistent="false" :auto-dismiss="false">')
     expect(planning).toContain('class="recording-progress-content"')
     expect(planning).toContain('LoaderCircle class="spinning"')

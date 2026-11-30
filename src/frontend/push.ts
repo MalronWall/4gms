@@ -60,15 +60,17 @@ const getServiceWorkerRegistration = async () => {
 }
 
 // Persist the browser subscription and compact device metadata on the backend.
-const persistSubscription = async (subscription: PushSubscription) => {
+const persistSubscription = async (subscription: PushSubscription, replaceEndpoint: string | null) => {
   const serialized = subscription.toJSON()
   const metadata = await getDeviceMetadata()
 
-  await apiRequest('/api/push/subscriptions', {
+  return apiRequest<{ renew?: boolean }>('/api/push/subscriptions', {
     method: 'POST',
     body: JSON.stringify({
       endpoint: subscription.endpoint,
       keys: serialized.keys,
+      expirationTime: subscription.expirationTime,
+      replaceEndpoint,
       ...metadata
     })
   })
@@ -106,25 +108,70 @@ export const enablePushOnCurrentDevice = async (forceRenew = false) => {
     throw new Error('Autorisation de notification refusée dans le navigateur')
   }
 
-  const registration = await getServiceWorkerRegistration()
+  await getServiceWorkerRegistration()
+  const registration = await navigator.serviceWorker.ready
   const { publicKey } = await apiRequest<{ publicKey: string }>('/api/push/public-key')
   const applicationServerKey = urlBase64ToUint8Array(publicKey)
+  const subscribe = () => registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
   let subscription = await registration.pushManager.getSubscription()
+  let replaceEndpoint: string | null = null
+  const expiresSoon = subscription?.expirationTime != null && subscription.expirationTime <= Date.now() + 86_400_000
 
-  if (subscription && (forceRenew || !hasMatchingApplicationServerKey(subscription, applicationServerKey))) {
-    await removeSubscription(subscription)
+  if (subscription && (forceRenew || expiresSoon || !hasMatchingApplicationServerKey(subscription, applicationServerKey))) {
+    replaceEndpoint = subscription.endpoint
+    await subscription.unsubscribe()
     subscription = null
   }
 
-  if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey
-    })
+  subscription ??= await subscribe()
+  let result = await persistSubscription(subscription, replaceEndpoint)
+  if (result.renew) {
+    replaceEndpoint = subscription.endpoint
+    await subscription.unsubscribe()
+    subscription = await subscribe()
+    result = await persistSubscription(subscription, replaceEndpoint)
+    if (result.renew) throw new Error('Le fournisseur Push n’a pas encore renouvelé cet abonnement.')
   }
 
-  await persistSubscription(subscription)
   return subscription
+}
+
+const DAILY_PUSH_CHECK_MS = 86_400_000
+const pushChecks = new Map<number, Promise<boolean>>()
+const pushCheckAttempts = new Map<number, number>()
+
+// Reconcile an already authorized installation at most once per day across ordinary launches.
+export const renewPushOnOpen = (userId: number, afterLogin = false) => {
+  if (!('Notification' in window) || !('PushManager' in window) || Notification.permission !== 'granted' || !navigator.onLine) {
+    return Promise.resolve(false)
+  }
+
+  const inProgress = pushChecks.get(userId)
+  if (inProgress) return inProgress
+  const storageKey = '4gms:push-checked:' + userId
+  let lastSuccessfulCheck = 0
+  try {
+    lastSuccessfulCheck = Number(window.localStorage.getItem(storageKey)) || 0
+  } catch {
+    // In-memory throttling remains available for this browser window.
+  }
+
+  const now = Date.now()
+  const retryAfter = pushCheckAttempts.get(userId) ?? 0
+  if (!afterLogin && (lastSuccessfulCheck + DAILY_PUSH_CHECK_MS > now || retryAfter > now)) return Promise.resolve(false)
+
+  pushCheckAttempts.set(userId, now + 5 * 60_000)
+  const check = enablePushOnCurrentDevice().then(() => {
+    pushCheckAttempts.set(userId, now + DAILY_PUSH_CHECK_MS)
+    try {
+      window.localStorage.setItem(storageKey, String(now))
+    } catch {
+      // Push repair remains available when browser storage is disabled.
+    }
+    return true
+  }, () => false).finally(() => pushChecks.delete(userId))
+  pushChecks.set(userId, check)
+  return check
 }
 
 // Remove the current browser subscription both locally and from the backend.

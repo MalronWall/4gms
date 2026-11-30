@@ -1,8 +1,9 @@
 export interface RealtimeEvent {
-  type: 'planning-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated' | 'notification-history-updated'
+  type: 'planning-updated' | 'planning-sync-state' | 'background-tasks-updated' | 'stats-updated' | 'locations-updated' | 'affiliation-updated' | 'settings-updated' | 'feedback-updated' | 'notification-history-updated'
   locationId?: number
   userId?: number
   syncedAt?: string
+  syncRunning?: boolean
   feedbackId?: number
 }
 

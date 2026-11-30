@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { BarChart3, CalendarDays, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
+import { BarChart3, CalendarDays, LoaderCircle, LogOut, Settings as SettingsIcon, ShieldCheck, TriangleAlert, Vote, X } from 'lucide-vue-next'
 import { ApiError, apiRequest, getApiErrorMessage, setApiAdminDebugMode } from './api'
 import { dismissServiceCommunicationAlert, globalServiceCommunicationAlert } from './alerts'
+import { backgroundTaskLabels, backgroundTaskNotices, loadBackgroundTasks, pendingBackgroundTasks, resetBackgroundTasks } from './backgroundTasks'
 import AppAlert from './components/AppAlert.vue'
 import CompactSearchSelector from './components/CompactSearchSelector.vue'
 import type { AppSettingsResponse, PlanningLocation, ThemeBackground, ThemePrimaryColor, User } from './types'
@@ -29,7 +30,7 @@ import {
   readPendingInvitation
 } from './invitation'
 import { readLastPlanningLocationId } from './planningStorage'
-import { enablePushOnCurrentDevice } from './push'
+import { enablePushOnCurrentDevice, renewPushOnOpen } from './push'
 import { applyPwaUpdate, checkForPwaUpdate, isPwaUpdateAvailable, restorePwaUpdateRoute, setPwaInstallPromptCaptureEnabled } from './pwa'
 import { startRealtimeUpdates, stopRealtimeUpdates } from './realtime'
 import { applyThemeBackground, applyThemePrimary } from './theme'
@@ -74,6 +75,10 @@ const adminFeedbackCount = ref(0)
 const notificationDeviceWarning = ref<{ id: number; createdAt: string } | null>(null)
 const notificationDeviceRefreshNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 let checkingNotificationDeviceWarning = false
+let nextForegroundSessionCheck = 0
+let renewingDevice = false
+let backgroundTaskTimer: number | null = null
+const dailySessionCheckMs = 86_400_000
 const NOTIFICATION_DEVICE_WARNING_SNOOZE_MS = 60 * 60 * 1000
 const alertModalOpen = ref(false)
 const alertLocations = ref<PlanningLocation[]>([])
@@ -179,11 +184,11 @@ const refreshAdminFeedbackCount = async () => {
   }
 }
 
-const getNotificationDeviceWarningStorageKey = (suffix: 'handled' | 'snooze') => (
+const getNotificationDeviceWarningStorageKey = (suffix: 'handled' | 'snooze' | 'renewed-at') => (
   `4gms:notification-device-warning:${user.value?.id || 'anonymous'}:${suffix}`
 )
 
-const readNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze') => {
+const readNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze' | 'renewed-at') => {
   try {
     const value = Number(window.localStorage.getItem(getNotificationDeviceWarningStorageKey(suffix)))
     return Number.isFinite(value) ? value : 0
@@ -192,7 +197,7 @@ const readNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze') => {
   }
 }
 
-const writeNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze', value: number) => {
+const writeNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze' | 'renewed-at', value: number) => {
   try {
     window.localStorage.setItem(getNotificationDeviceWarningStorageKey(suffix), String(value))
   } catch {
@@ -202,7 +207,7 @@ const writeNotificationDeviceWarningNumber = (suffix: 'handled' | 'snooze', valu
 
 // Detect the latest missing-device delivery failure without loading the administrator history.
 const checkNotificationDeviceWarning = async () => {
-  if (!user.value || checkingNotificationDeviceWarning || notificationDeviceWarning.value) return
+  if (!user.value || user.value.isImpersonating || renewingDevice || checkingNotificationDeviceWarning || notificationDeviceWarning.value) return
   if (readNotificationDeviceWarningNumber('snooze') > Date.now()) return
 
   const checkedUserId = user.value.id
@@ -211,7 +216,8 @@ const checkNotificationDeviceWarning = async () => {
     const response = await apiRequest<{ warning: { id: number; createdAt: string } | null }>('/api/push/device-warning')
     if (user.value?.id !== checkedUserId) return
     const handledId = readNotificationDeviceWarningNumber('handled')
-    notificationDeviceWarning.value = response.warning && response.warning.id > handledId
+    const repairedAt = readNotificationDeviceWarningNumber('renewed-at')
+    notificationDeviceWarning.value = response.warning && response.warning.id > handledId && Date.parse(response.warning.createdAt) > repairedAt
       ? response.warning
       : null
   } catch {
@@ -230,6 +236,44 @@ const showNotificationDeviceRefreshNotice = async (type: 'success' | 'error', me
   notificationDeviceRefreshNotice.value = null
   await nextTick()
   notificationDeviceRefreshNotice.value = { type, message }
+}
+
+const refreshPushAtOpen = async (account: User, afterLogin = false) => {
+  if (account.isImpersonating || renewingDevice) return
+  renewingDevice = true
+  try {
+    if (await renewPushOnOpen(account.id, afterLogin) && user.value?.id === account.id && !user.value.isImpersonating) {
+      writeNotificationDeviceWarningNumber('renewed-at', Date.now())
+      notificationDeviceWarning.value = null
+    }
+  } finally {
+    renewingDevice = false
+    void checkNotificationDeviceWarning()
+  }
+}
+
+const handleVisibleApp = async () => {
+  if (document.visibilityState === 'hidden' || !navigator.onLine) return
+  void loadBackgroundTasks()
+  const account = user.value
+  if (!account) return
+  if (nextForegroundSessionCheck > Date.now()) {
+    void refreshPushAtOpen(account)
+    return
+  }
+
+  // Reopening a suspended PWA runs the same session renewal as a fresh page load.
+  nextForegroundSessionCheck = Date.now() + 60_000
+  try {
+    await apiRequest('/api/auth/me', { cache: 'no-store' })
+    if (user.value !== account) return
+    nextForegroundSessionCheck = Date.now() + dailySessionCheckMs
+    void refreshPushAtOpen(account)
+  } catch (caughtError) {
+    if (user.value === account && caughtError instanceof ApiError && caughtError.status === 401) {
+      clearAuthenticatedUser()
+    }
+  }
 }
 
 // Close immediately, then rebuild and persist the browser subscription without blocking the active view.
@@ -305,7 +349,7 @@ const applyPendingInvitation = async () => {
 
 
 // Choose the first application tab according to the authenticated role and restore server-side theme preferences.
-const setAuthenticatedUser = (authenticatedUser: User) => {
+const setAuthenticatedUser = (authenticatedUser: User, afterLogin = true) => {
   bootstrapError.value = ''
   setApiAdminDebugMode(authenticatedUser.isAdmin || authenticatedUser.isImpersonating === true)
   user.value = authenticatedUser
@@ -313,7 +357,9 @@ const setAuthenticatedUser = (authenticatedUser: User) => {
   applyAuthenticatedRoute(authenticatedUser)
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
-  void checkNotificationDeviceWarning()
+  nextForegroundSessionCheck = Date.now() + dailySessionCheckMs
+  resetBackgroundTasks(true)
+  void refreshPushAtOpen(authenticatedUser, afterLogin)
   void applyPendingInvitation()
   startRealtimeUpdates()
   window.queueMicrotask(() => navigateTo(window.location.href, { replace: true }))
@@ -333,7 +379,7 @@ const bootstrap = async () => {
     } else {
       try {
         const response = await apiRequest<{ user: User }>('/api/auth/me')
-        setAuthenticatedUser(response.user)
+        setAuthenticatedUser(response.user, false)
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 401) {
           throw error
@@ -370,7 +416,22 @@ const refreshAuthenticatedUser = async () => {
   }))
   void syncThemeFromServer()
   void refreshAdminFeedbackCount()
-  void checkNotificationDeviceWarning()
+  nextForegroundSessionCheck = Date.now() + dailySessionCheckMs
+  resetBackgroundTasks(true)
+  void refreshPushAtOpen(response.user)
+}
+
+const clearAuthenticatedUser = () => {
+  stopRealtimeUpdates()
+  resetBackgroundTasks(false)
+  setApiAdminDebugMode(false)
+  user.value = null
+  notificationDeviceWarning.value = null
+  brandTooltipOpen.value = false
+  adminFeedbackCount.value = 0
+  authScreen.value = 'login'
+  activeTab.value = getDefaultAppTab()
+  navigateTo('/login', { replace: true })
 }
 
 // Close the backend session, or return to the original administrator when impersonating another account.
@@ -384,15 +445,7 @@ const logout = async () => {
   try {
     await apiRequest('/api/auth/logout', { method: 'POST' })
   } finally {
-    stopRealtimeUpdates()
-    setApiAdminDebugMode(false)
-    user.value = null
-    notificationDeviceWarning.value = null
-    brandTooltipOpen.value = false
-    adminFeedbackCount.value = 0
-    authScreen.value = 'login'
-    activeTab.value = getDefaultAppTab()
-    navigateTo('/login', { replace: true })
+    clearAuthenticatedUser()
   }
 }
 
@@ -536,6 +589,8 @@ const handleRealtimeFeedback = (event: Event) => {
 
   if (detail?.type === 'feedback-updated') {
     void refreshAdminFeedbackCount()
+  } else if (detail?.type === 'background-tasks-updated') {
+    void loadBackgroundTasks()
   } else if (detail?.type === 'notification-history-updated') {
     void checkNotificationDeviceWarning()
   }
@@ -589,6 +644,13 @@ onMounted(() => {
   window.addEventListener('4gms-theme-changed', handleThemeChanged)
   window.addEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.addEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.addEventListener('4gms-realtime-connected', loadBackgroundTasks)
+  window.addEventListener('pageshow', handleVisibleApp)
+  window.addEventListener('online', handleVisibleApp)
+  document.addEventListener('visibilitychange', handleVisibleApp)
+  backgroundTaskTimer = window.setInterval(() => {
+    if (pendingBackgroundTasks.value.length) void loadBackgroundTasks()
+  }, 15_000)
   window.addEventListener(APP_ROUTE_CHANGED_EVENT, handleBrowserRouteChanged)
   void bootstrap()
 })
@@ -600,6 +662,11 @@ onUnmounted(() => {
   window.removeEventListener('4gms-theme-changed', handleThemeChanged)
   window.removeEventListener('4gms-auth-user-changed', handleAuthenticatedUserChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeFeedback)
+  window.removeEventListener('4gms-realtime-connected', loadBackgroundTasks)
+  window.removeEventListener('pageshow', handleVisibleApp)
+  window.removeEventListener('online', handleVisibleApp)
+  document.removeEventListener('visibilitychange', handleVisibleApp)
+  if (backgroundTaskTimer !== null) window.clearInterval(backgroundTaskTimer)
   window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handleBrowserRouteChanged)
 })
 </script>
@@ -624,6 +691,13 @@ onUnmounted(() => {
       </button>
     </div>
   </div>
+  <AppAlert v-for="task in pendingBackgroundTasks" :key="task.id" type="warning" :persistent="false" :auto-dismiss="false">
+    <span class="recording-progress-content">
+      <LoaderCircle class="spinning" :size="19" aria-hidden="true" />
+      <span>{{ backgroundTaskLabels[task.kind] }}. Le serveur a reçu la demande. Tu peux fermer l’application.</span>
+    </span>
+  </AppAlert>
+  <AppAlert v-for="notice in backgroundTaskNotices" :key="notice.id" :type="notice.type" :message="notice.message" />
   <AppAlert
     v-if="notificationDeviceRefreshNotice"
     :type="notificationDeviceRefreshNotice.type"

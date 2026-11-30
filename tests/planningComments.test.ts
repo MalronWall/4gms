@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatPlanningComments, getDistinctPlanningObservations, refreshCachedPlanningComments } from '../src/backend/lib/planningComments.js'
 import { FourEscapeClient } from '../src/backend/services/fourEscapeClient.js'
 import { enrichPlanningItemsWithOrderComments } from '../src/backend/services/planningSyncService.js'
 import type { PlanningItem, PlanningOrderComment } from '../src/backend/types.js'
@@ -36,6 +37,18 @@ afterEach(() => {
 })
 
 describe('planning order comments', () => {
+  it('keeps an order comment only once when the observation repeats it, including legacy cache rows', () => {
+    const comment = { author: 'Alice Test', createdAt: '2026-08-10 12:30', content: 'Prévoir une chaise' }
+    const legacy = 'Observation : Prévoir une chaise\n💬 Prévoir une chaise\n- 10/08/26 12:30 -> Alice T. : Prévoir une chaise'
+    const expected = '💬 Commentaire\n- 10/08/26 12:30 -> Alice T. : Prévoir une chaise'
+
+    expect(formatPlanningComments('Prévoir   une chaise', null, [comment])).toBe(expected)
+    expect(refreshCachedPlanningComments(legacy, comment.content, null, [comment])).toBe(expected)
+    expect(getDistinctPlanningObservations(comment.content, comment.content, [comment]))
+      .toEqual({ bookingObservation: null, clientObservation: null })
+    expect(formatPlanningComments(comment.content, comment.content)).toBe('Client : Prévoir une chaise')
+  })
+
   it('deduplicates requests, clears successful empty listings and preserves cached comments on failures', async () => {
     const oldComment: PlanningOrderComment = {
       author: 'Ancien AUTEUR',

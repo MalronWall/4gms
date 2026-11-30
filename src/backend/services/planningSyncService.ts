@@ -8,7 +8,6 @@ import {
   mergeGmMembers,
   replacePlanningCache,
   replacePlanningCacheRange,
-  setPlanningSyncError,
   type AppDatabase
 } from '../lib/database.js'
 import type { PlanningItem } from '../types.js'
@@ -29,10 +28,10 @@ import {
   splitPlanningCacheWindow
 } from './planningWindow.js'
 import { readLocationCredentials } from './locationService.js'
-import { realtimeService } from './realtimeService.js'
+import { beginPlanningSyncRun, finishPlanningSyncRun } from './planningSyncHistory.js'
 import { getReservationStatusKey, type ReservationStatusKey } from './reservationStatus.js'
 
-const syncQueues = new Map<number, Promise<unknown>>()
+const syncQueuesByDatabase = new WeakMap<AppDatabase, Map<number, Promise<unknown>>>()
 const ORDER_COMMENT_CONCURRENCY = 5
 
 type PlanningSyncNow = Date | (() => Date)
@@ -373,7 +372,9 @@ const notifyReservationTransitions = async (
 }
 
 // Serialize planning refreshes per location so a short-day update can never race a full cache replacement.
-const enqueueLocationPlanningSync = <T>(locationId: number, operation: () => Promise<T>): Promise<T> => {
+const enqueueLocationPlanningSync = <T>(database: AppDatabase, locationId: number, operation: () => Promise<T>): Promise<T> => {
+  const syncQueues = syncQueuesByDatabase.get(database) ?? new Map<number, Promise<unknown>>()
+  syncQueuesByDatabase.set(database, syncQueues)
   const previous = syncQueues.get(locationId) ?? Promise.resolve()
   const task = previous
     .catch(() => undefined)
@@ -413,6 +414,8 @@ const performLocationPlanningSync = async (
 
   const range = getPlanningWindow(now, timezone, calendarWeeks, pastDays)
   const previous = listPlanningCache(database, locationId)
+
+  const runId = beginPlanningSyncRun(database, locationId, 'all', trigger)
 
   logService.write('info', 'planning-sync', 'Synchronisation du cache planning démarrée', {
     locationId,
@@ -469,10 +472,13 @@ const performLocationPlanningSync = async (
     }
     const syncedAt = new Date().toISOString()
 
-    mergeGmMembers(database, locationId, snapshot.planningMembers)
-    mergeEscapeRooms(database, locationId, snapshot.rooms)
-    replacePlanningCache(database, locationId, snapshot.items, range, syncedAt)
-    setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
+    database.transaction(() => {
+      mergeGmMembers(database, locationId, snapshot.planningMembers)
+      mergeEscapeRooms(database, locationId, snapshot.rooms)
+      replacePlanningCache(database, locationId, snapshot.items, range, syncedAt)
+      setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
+    })()
+    finishPlanningSyncRun(database, locationId, runId, { syncedAt, itemCount: snapshot.items.length })
     const members = listGmMembers(database, locationId)
     const previousInRange = previous.filter(item => isPlanningItemInsideOperationalWindow(item.start, range))
     const transitions = previousInRange.length > 0
@@ -485,7 +491,13 @@ const performLocationPlanningSync = async (
       location.label,
       members,
       transitions
-    )
+    ).catch(error => {
+      logService.write('error', 'push', 'Échec des notifications après la synchronisation du planning', {
+        locationId,
+        message: error instanceof Error ? error.message : 'Erreur de notification inconnue'
+      })
+      return 0
+    })
 
     logService.write('ok', 'planning-sync', 'Synchronisation du cache planning terminée', {
       locationId,
@@ -496,7 +508,6 @@ const performLocationPlanningSync = async (
       populatedDayCount: snapshot.diagnostics.populatedDayCount,
       notificationsSent
     })
-    realtimeService.publish({ type: 'planning-updated', locationId, syncedAt })
 
     return {
       locationId,
@@ -508,7 +519,7 @@ const performLocationPlanningSync = async (
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erreur de synchronisation inconnue'
-    setPlanningSyncError(database, locationId, message)
+    finishPlanningSyncRun(database, locationId, runId, { error: message })
     logService.write('error', 'planning-sync', 'Synchronisation du cache planning échouée', {
       locationId,
       trigger,
@@ -540,6 +551,8 @@ const performLocationPlanningTodaySync = async (
   const range = getOperationalPlanningWindow(now, timezone, pastDays)
   const cachedPlanning = listPlanningCache(database, locationId)
   const previous = cachedPlanning.filter(item => isPlanningItemInsideOperationalWindow(item.start, currentRange))
+
+  const runId = beginPlanningSyncRun(database, locationId, 'today', trigger)
 
   logService.write('info', 'planning-today-sync', 'Synchronisation du planning de la journée démarrée', {
     locationId,
@@ -573,10 +586,13 @@ const performLocationPlanningTodaySync = async (
       })
     }
 
-    mergeGmMembers(database, locationId, snapshot.planningMembers)
-    mergeEscapeRooms(database, locationId, snapshot.rooms)
-    replacePlanningCacheRange(database, locationId, range.start, range.end, items, syncedAt)
-    setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
+    database.transaction(() => {
+      mergeGmMembers(database, locationId, snapshot.planningMembers)
+      mergeEscapeRooms(database, locationId, snapshot.rooms)
+      replacePlanningCacheRange(database, locationId, range.start, range.end, items, syncedAt)
+      setOtherSyncLastRunAt(database, 'planningToday', locationId, syncedAt)
+    })()
+    finishPlanningSyncRun(database, locationId, runId, { syncedAt, itemCount: items.length })
     const members = listGmMembers(database, locationId)
     const transitions = previous.length > 0
       ? findReservationTransitions(previous, currentItems)
@@ -588,7 +604,13 @@ const performLocationPlanningTodaySync = async (
       location.label,
       members,
       transitions
-    )
+    ).catch(error => {
+      logService.write('error', 'push', 'Échec des notifications après la synchronisation du planning', {
+        locationId,
+        message: error instanceof Error ? error.message : 'Erreur de notification inconnue'
+      })
+      return 0
+    })
 
     logService.write('ok', 'planning-today-sync', 'Synchronisation du planning de la journée terminée', {
       locationId,
@@ -597,7 +619,6 @@ const performLocationPlanningTodaySync = async (
       daysRequested: snapshot.diagnostics.daysRequested,
       notificationsSent
     })
-    realtimeService.publish({ type: 'planning-updated', locationId, syncedAt })
 
     return {
       locationId,
@@ -609,6 +630,7 @@ const performLocationPlanningTodaySync = async (
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Erreur de synchronisation inconnue'
+    finishPlanningSyncRun(database, locationId, runId, { error: message })
     logService.write('error', 'planning-today-sync', 'Synchronisation du planning de la journée échouée', {
       locationId,
       trigger,
@@ -630,7 +652,7 @@ export const syncLocationPlanning = (
   calendarWeeks = 3,
   pastDays = 0,
   now: PlanningSyncNow = () => new Date()
-) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningSync(
+) => enqueueLocationPlanningSync(database, locationId, () => performLocationPlanningSync(
   database,
   encryptionKey,
   timezone,
@@ -654,7 +676,7 @@ export const syncLocationPlanningToday = (
   trigger: 'manual' | 'automatic' | 'startup',
   pastDays = 0,
   now: PlanningSyncNow = () => new Date()
-) => enqueueLocationPlanningSync(locationId, () => performLocationPlanningTodaySync(
+) => enqueueLocationPlanningSync(database, locationId, () => performLocationPlanningTodaySync(
   database,
   encryptionKey,
   timezone,

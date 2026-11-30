@@ -273,10 +273,13 @@ describe('v0.9 Stats and settings UX', () => {
       planningSource.indexOf('// Share quick Planning choices')
     )
 
-    expect(refreshSource).toContain('planningMemory.delete(locationId)')
-    expect(refreshSource).toContain('await loadPlanningCache()')
-    expect(refreshSource).toContain('if (fullPlanningModalOpen.value)')
-    expect(refreshSource).toContain('await loadFullPlanning(locationId, true')
+    expect(refreshSource).toContain('await submitBackgroundTask(')
+    const realtime = planningSource.slice(planningSource.indexOf('const handleRealtimeUpdate'), planningSource.indexOf('const handlePlanningRouteChanged'))
+    expect(realtime).toContain("detail.type === 'planning-updated'")
+    expect(realtime).toContain('void loadPlanningCache()')
+    expect(realtime).toContain('if (fullPlanningModalOpen.value) void loadFullPlanning(detail.locationId, true)')
+    expect(planningSource).toContain('planningSyncedAt !== response.lastSyncAt')
+    expect(planningSource).toContain('<LoaderCircle v-if="syncRunning"')
   })
 
 })

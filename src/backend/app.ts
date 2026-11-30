@@ -1,3 +1,7 @@
+import { registerBackgroundTaskRoutes } from './routes/backgroundTasks.js'
+import { registerContainerRestartRoutes } from './routes/containerRestart.js'
+import { BackgroundTasks } from './services/backgroundTasks.js'
+import { interruptPlanningSyncRuns } from './services/planningSyncHistory.js'
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
@@ -41,6 +45,7 @@ export const setStaticAssetHeaders = (response: StaticAssetReply, filePath: stri
 }
 
 export interface AppDependencies {
+  restartContainer?: () => void
   database?: AppDatabase
   encryptionKey?: Buffer
   logger?: boolean
@@ -124,16 +129,25 @@ export const createApp = async (
     bodyLimit: 13 * 1024 * 1024
   }, (_request, body, done) => done(null, body))
 
+  const tasks = new BackgroundTasks(database, encryptionKey)
+  app.addHook('onReady', async () => {
+    interruptPlanningSyncRuns(database)
+    tasks.start()
+  })
+  app.addHook('preClose', async () => tasks.close())
+
   registerHealthRoutes(app)
+  registerBackgroundTaskRoutes(app, database, tasks)
+  registerContainerRestartRoutes(app, database, logService, dependencies.restartContainer)
   registerFeedbackRoutes(app, database, logService, notificationService, config.timezone)
-  registerAuthRoutes(app, database, config, logService, passwordResetService)
-  registerAdminRoutes(app, database, encryptionKey, logService, notificationService, passwordResetService)
-  registerAdminEmailRoutes(app, database, emailService, logService)
-  registerAdminMaintenanceSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
-  registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService)
+  registerAuthRoutes(app, database, config, logService, passwordResetService, tasks)
+  registerAdminRoutes(app, database, encryptionKey, logService, notificationService, passwordResetService, tasks)
+  registerAdminEmailRoutes(app, database, emailService, logService, tasks)
+  registerAdminMaintenanceSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService, tasks)
+  registerAdminPlanningSyncRoutes(app, database, encryptionKey, config.timezone, logService, notificationService, tasks)
   registerPlanningRoutes(app, database, encryptionKey, config.timezone, logService)
   registerPlanningAvailabilityRoutes(app, database, encryptionKey, logService)
-  registerPlanningSessionRoutes(app, database, encryptionKey, config.timezone, logService)
+  registerPlanningSessionRoutes(app, database, encryptionKey, config.timezone, logService, tasks)
   registerSettingsRoutes(app, database, logService)
   registerStatsRoutes(app, database, encryptionKey, config.timezone, logService)
   registerExternalApiRoutes(app, database, encryptionKey, config.timezone, logService)

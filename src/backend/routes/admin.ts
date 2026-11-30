@@ -1,3 +1,5 @@
+import { getBackgroundTaskScope, prefersBackgroundTask, type BackgroundTasks } from '../services/backgroundTasks.js'
+import { listPlanningSyncRuns } from '../services/planningSyncHistory.js'
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { hashSessionToken, requireAdmin, SESSION_COOKIE_NAME } from '../lib/auth.js'
 import {
@@ -145,8 +147,39 @@ export const registerAdminRoutes = (
   encryptionKey: Buffer,
   logService: LogService,
   notificationService: NotificationService,
-  passwordResetService: PasswordResetActions
+  passwordResetService: PasswordResetActions,
+  tasks: BackgroundTasks
 ) => {
+  const sendPasswordResetEmail = async (userId: number, adminUserId: number) => {
+    await passwordResetService.sendForUser(userId)
+    logService.write('ok', 'admin', 'Email de réinitialisation demandé par un administrateur', { adminUserId, userId })
+  }
+
+  tasks.register<number>('password-reset-email', async (targetUserId, { userId }) => {
+    try {
+      await sendPasswordResetEmail(targetUserId, userId)
+      return { type: 'success', message: 'Email de réinitialisation envoyé.' }
+    } catch (error) {
+      return {
+        type: 'error',
+        status: 400,
+        message: error instanceof Error ? error.message : 'Impossible d’envoyer l’email de réinitialisation'
+      }
+    }
+  })
+
+  app.get<{ Querystring: { page?: string; pageSize?: string; status?: string; search?: string } }>('/api/admin/planning-sync/history', async (request, reply) => {
+    if (!requireAdmin(database, request, reply)) return
+    const { page, pageSize, status, search } = request.query
+    return listPlanningSyncRuns(
+      database,
+      Math.max(1, Number.parseInt(page || '', 10) || 1),
+      Math.min(100, Math.max(1, Number.parseInt(pageSize || '', 10) || 20)),
+      status === 'ok' || status === 'error' || status === 'running' ? status : '',
+      String(search || '').trim().slice(0, 200)
+    )
+  })
+
   app.get('/api/admin/locations', async (request, reply) => {
     if (!requireAdmin(database, request, reply)) {
       return
@@ -521,11 +554,11 @@ export const registerAdminRoutes = (
         return reply.code(409).send({ message: 'Le serveur SMTP requis pour la récupération du mot de passe n’est pas encore configuré' })
       }
 
-      await passwordResetService.sendForUser(userId)
-      logService.write('ok', 'admin', 'Email de réinitialisation demandé par un administrateur', {
-        adminUserId: admin.id,
-        userId
-      })
+      if (prefersBackgroundTask(request)) {
+        const task = tasks.enqueue(getBackgroundTaskScope(database, request, admin), 'password-reset-email', String(userId), userId)
+        return reply.header('Preference-Applied', 'respond-async').code(202).send({ task })
+      }
+      await sendPasswordResetEmail(userId, admin.id)
       return { success: true }
     } catch (error) {
       return sendOperationError(reply, error)

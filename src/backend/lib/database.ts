@@ -1,3 +1,4 @@
+import { refreshCachedPlanningComments } from './planningComments.js'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import Database from 'better-sqlite3'
@@ -77,6 +78,8 @@ export const createDatabase = (dataDir: string) => {
       impersonator_user_id INTEGER,
       impersonation_mode TEXT,
       expires_at TEXT NOT NULL,
+      expiration_notice_sent_for TEXT,
+      expiration_notice_attempt_at TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (impersonator_user_id) REFERENCES users(id) ON DELETE SET NULL
@@ -231,6 +234,40 @@ export const createDatabase = (dataDir: string) => {
 
     CREATE INDEX IF NOT EXISTS idx_planning_cache_location_start
       ON planning_cache(location_id, start_at);
+
+    CREATE TABLE IF NOT EXISTS background_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      actor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      dedupe_key TEXT NOT NULL,
+      location_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'queued',
+      payload BLOB,
+      created_at TEXT NOT NULL,
+      finished_at TEXT,
+      result_json TEXT,
+      seen_at TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_background_tasks_status ON background_tasks(status, id);
+    CREATE INDEX IF NOT EXISTS idx_background_tasks_owner ON background_tasks(user_id, actor_user_id, seen_at, id);
+    CREATE INDEX IF NOT EXISTS idx_background_tasks_finished ON background_tasks(finished_at);
+
+    CREATE TABLE IF NOT EXISTS planning_sync_runs (
+      id INTEGER PRIMARY KEY,
+      location_id INTEGER NOT NULL REFERENCES escape_locations(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      item_count INTEGER,
+      error_message TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_planning_sync_runs_location_status ON planning_sync_runs(location_id, status);
+    CREATE INDEX IF NOT EXISTS idx_planning_sync_runs_started ON planning_sync_runs(started_at DESC);
 
     CREATE TABLE IF NOT EXISTS planning_history (
       location_id INTEGER NOT NULL,
@@ -431,6 +468,9 @@ export const createDatabase = (dataDir: string) => {
       auth TEXT NOT NULL,
       device_label TEXT NOT NULL DEFAULT 'Appareil',
       user_agent TEXT,
+      session_hash TEXT,
+      provider_expires_at TEXT,
+      invalidated_at TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -508,6 +548,10 @@ export const createDatabase = (dataDir: string) => {
 
   if (!sessionColumns.some(column => column.name === 'impersonation_mode')) {
     database.exec('ALTER TABLE sessions ADD COLUMN impersonation_mode TEXT')
+  }
+
+  for (const column of ['expiration_notice_sent_for', 'expiration_notice_attempt_at']) {
+    if (!sessionColumns.some(existing => existing.name === column)) database.exec('ALTER TABLE sessions ADD COLUMN ' + column + ' TEXT')
   }
 
   const profileColumns = database.prepare('PRAGMA table_info(user_escape_profiles)').all() as Array<{ name: string }>
@@ -753,7 +797,10 @@ export const createDatabase = (dataDir: string) => {
   const pushSubscriptionColumns = database.prepare('PRAGMA table_info(push_subscriptions)').all() as Array<{ name: string }>
   const pushSubscriptionMigrations = [
     ['device_label', "TEXT NOT NULL DEFAULT 'Appareil'"],
-    ['user_agent', 'TEXT']
+    ['user_agent', 'TEXT'],
+    ['session_hash', 'TEXT'],
+    ['provider_expires_at', 'TEXT'],
+    ['invalidated_at', 'TEXT']
   ] as const
 
   for (const [column, type] of pushSubscriptionMigrations) {
@@ -761,6 +808,8 @@ export const createDatabase = (dataDir: string) => {
       database.exec(`ALTER TABLE push_subscriptions ADD COLUMN ${column} ${type}`)
     }
   }
+
+  database.exec('CREATE INDEX IF NOT EXISTS idx_push_subscriptions_session ON push_subscriptions(session_hash)')
 
   const statsHistoryMigrationKey = 'migration_stats_history_v1'
   const statsHistoryMigration = database.prepare('SELECT value FROM app_settings WHERE key = ?').get(statsHistoryMigrationKey) as { value: string } | undefined
@@ -1225,7 +1274,7 @@ export const countFeedbackByStatus = (
   }
 
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    const pattern = `%${search.replace(/[\\%_]/g, '$&')}%`
     clauses.push(`(
       COALESCE(feedback.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE
       OR feedback.message LIKE ? ESCAPE '\\' COLLATE NOCASE
@@ -1288,7 +1337,7 @@ export const listFeedbackPage = (
   }
 
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    const pattern = `%${search.replace(/[\\%_]/g, '$&')}%`
     clauses.push(`(
       COALESCE(feedback.title, '') LIKE ? ESCAPE '\\' COLLATE NOCASE
       OR feedback.message LIKE ? ESCAPE '\\' COLLATE NOCASE
@@ -1951,6 +2000,12 @@ export const touchUserLastLogin = (database: AppDatabase, userId: number) => {
 }
 
 // Return all accounts with their configured 4escape identities for administrator management.
+const ACTIVE_PUSH_DEVICE = `
+  push.invalidated_at IS NULL
+  AND (push.provider_expires_at IS NULL OR push.provider_expires_at > @now)
+  AND (push.session_hash IS NULL OR (COALESCE(session.impersonator_user_id, session.user_id) = push.user_id AND session.expires_at > @now))
+`
+
 export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
   const users = database.prepare(`
     SELECT id, email, is_admin, created_at, last_login_at
@@ -2003,11 +2058,12 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
     ORDER BY location_id ASC
   `)
   const deviceQuery = database.prepare(`
-    SELECT device_label AS label, updated_at AS updatedAt
-    FROM push_subscriptions
-    WHERE user_id = ?
-    ORDER BY updated_at DESC, id DESC
+    SELECT push.device_label AS label, push.updated_at AS updatedAt
+    FROM push_subscriptions AS push LEFT JOIN sessions AS session ON session.token_hash = push.session_hash
+    WHERE push.user_id = @userId AND ${ACTIVE_PUSH_DEVICE}
+    ORDER BY push.updated_at DESC, push.id DESC
   `)
+  const now = new Date().toISOString()
 
   return users.map(user => {
     const notificationPreferences = (notificationQuery.all(user.id) as Array<{
@@ -2076,7 +2132,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
         .filter(preference => preference.reservationEnabled)
         .map(preference => preference.locationId),
       notificationPreferences,
-      pushDevices: deviceQuery.all(user.id) as AdminUser['pushDevices']
+      pushDevices: deviceQuery.all({ userId: user.id, now }) as AdminUser['pushDevices']
     }
   })
 }
@@ -2252,7 +2308,7 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     clientObservation: row.client_observation,
     orderId: row.order_id,
     orderComments,
-    observations: row.observations,
+    observations: refreshCachedPlanningComments(row.observations, row.booking_observation, row.client_observation, orderComments),
     iconUrls,
     paymentStatus: row.payment_status,
     remainingDue: row.remaining_due,
@@ -2513,6 +2569,20 @@ export const replacePlanningCacheRange = (
         syncedAt
       )
     }
+    // Expand only contiguous coverage. A disjoint refresh establishes a new known window around today.
+    database.prepare(`
+      UPDATE escape_locations
+      SET planning_range_start = CASE
+            WHEN planning_range_end >= @start AND planning_range_start <= @end THEN min(planning_range_start, @start)
+            ELSE @start
+          END,
+          planning_range_end = CASE
+            WHEN planning_range_end >= @start AND planning_range_start <= @end THEN max(planning_range_end, @end)
+            ELSE @end
+          END,
+          last_planning_sync_error = NULL
+      WHERE id = @locationId
+    `).run({ locationId, start, end })
   })
 
   transaction()
@@ -2874,8 +2944,14 @@ export const getLatestNotificationDeviceError = (database: AppDatabase, userId: 
     LIMIT 1
   )
     AND status = 'error'
-    AND error_message = ?
-`).get(userId, MISSING_PUSH_DEVICE_ERROR_MESSAGE) as { id: number; createdAt: string } | undefined
+    AND (error_message = ? OR (
+      EXISTS (SELECT 1 FROM json_each(notification_history.devices_json) WHERE json_extract(value, '$.status') = 'expired')
+      AND NOT EXISTS (
+        SELECT 1 FROM push_subscriptions AS push LEFT JOIN sessions AS session ON session.token_hash = push.session_hash
+        WHERE push.user_id = notification_history.user_id AND ${ACTIVE_PUSH_DEVICE}
+      )
+    ))
+`).get(userId, MISSING_PUSH_DEVICE_ERROR_MESSAGE, { now: new Date().toISOString() }) as { id: number; createdAt: string } | undefined
 
 // Count errors created since this administrator last opened the history tab.
 export const countUnreadNotificationHistoryErrors = (database: AppDatabase, adminUserId: number) => {
@@ -3742,7 +3818,7 @@ const mapPlanningHistoryRow = (row: PlanningHistoryRow) => {
     customerEmail: row.customer_email,
     bookingObservation: row.booking_observation,
     clientObservation: row.client_observation,
-    observations: row.observations,
+    observations: refreshCachedPlanningComments(row.observations, row.booking_observation, row.client_observation),
     paymentStatus: row.payment_status,
     remainingDue: row.remaining_due,
     amountPaid: row.amount_paid,
@@ -4053,54 +4129,81 @@ export const setPlanningStatsSyncAt = (
   `).run(locationId, monthKey, syncedAt)
 }
 
-// Create or update one browser push subscription for the authenticated user.
+// Register a valid endpoint against the browser's current authenticated session.
 export const upsertPushSubscription = (
   database: AppDatabase,
   userId: number,
-  subscription: { endpoint: string; p256dh: string; auth: string; deviceLabel: string; userAgent: string | null }
-) => {
-  const now = new Date().toISOString()
-  database.prepare(`
-    INSERT INTO push_subscriptions (
-      user_id, endpoint, p256dh, auth, device_label, user_agent, created_at, updated_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(endpoint) DO UPDATE SET
-      user_id = excluded.user_id,
-      p256dh = excluded.p256dh,
-      auth = excluded.auth,
-      device_label = excluded.device_label,
-      user_agent = excluded.user_agent,
-      updated_at = excluded.updated_at
-  `).run(
-    userId,
-    subscription.endpoint,
-    subscription.p256dh,
-    subscription.auth,
-    subscription.deviceLabel,
-    subscription.userAgent,
-    now,
-    now
-  )
-}
-
-// Remove one invalid or explicitly disabled browser push subscription.
-export const deletePushSubscription = (database: AppDatabase, endpoint: string) => {
-  database.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint)
-}
-
-// Return all browser push subscriptions for one user.
-export const listPushSubscriptionsForUser = (database: AppDatabase, userId: number) => database
-  .prepare(`
-    SELECT endpoint, p256dh, auth, device_label AS deviceLabel, user_agent AS userAgent
-    FROM push_subscriptions
-    WHERE user_id = ?
-    ORDER BY id ASC
-  `)
-  .all(userId) as Array<{
+  subscription: {
     endpoint: string
     p256dh: string
     auth: string
     deviceLabel: string
     userAgent: string | null
+    sessionHash?: string
+    providerExpiresAt?: string | null
+    replaceEndpoint?: string | null
+  }
+) => {
+  const now = new Date().toISOString()
+  if (subscription.providerExpiresAt && subscription.providerExpiresAt <= now) return false
+  const update = database.transaction(() => {
+    const { changes } = database.prepare(`
+      INSERT INTO push_subscriptions (
+        user_id, endpoint, p256dh, auth, device_label, user_agent, session_hash, provider_expires_at, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET
+        user_id = excluded.user_id,
+        p256dh = excluded.p256dh,
+        auth = excluded.auth,
+        device_label = excluded.device_label,
+        user_agent = COALESCE(excluded.user_agent, push_subscriptions.user_agent),
+        session_hash = excluded.session_hash,
+        provider_expires_at = excluded.provider_expires_at,
+        invalidated_at = NULL,
+        updated_at = excluded.updated_at
+      WHERE push_subscriptions.invalidated_at IS NULL
+         OR push_subscriptions.p256dh <> excluded.p256dh
+         OR push_subscriptions.auth <> excluded.auth
+    `).run(
+      userId, subscription.endpoint, subscription.p256dh, subscription.auth, subscription.deviceLabel, subscription.userAgent,
+      subscription.sessionHash ?? null, subscription.providerExpiresAt ?? null, now, now
+    )
+    if (changes && subscription.replaceEndpoint && subscription.replaceEndpoint !== subscription.endpoint) {
+      deletePushSubscription(database, subscription.replaceEndpoint, userId)
+    }
+    return changes > 0
+  })
+  return update()
+}
+
+// Remember a provider-rejected endpoint so the browser can replace it on the next check.
+export const invalidatePushSubscription = (database: AppDatabase, endpoint: string, p256dh: string, auth: string) => {
+  database.prepare(`
+    UPDATE push_subscriptions SET invalidated_at = ?
+    WHERE endpoint = ? AND p256dh = ? AND auth = ?
+  `).run(new Date().toISOString(), endpoint, p256dh, auth)
+}
+
+export const deletePushSubscription = (database: AppDatabase, endpoint: string, userId: number) => {
+  database.prepare('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?').run(endpoint, userId)
+}
+
+// Exclude provider-rejected endpoints and devices linked to expired or revoked login sessions.
+export const listPushSubscriptionsForUser = (database: AppDatabase, userId: number, sessionHash?: string, now = new Date()) => database
+  .prepare(`
+    SELECT push.endpoint, push.p256dh, push.auth, push.device_label AS deviceLabel, push.user_agent AS userAgent,
+           session.expires_at AS sessionExpiresAt
+    FROM push_subscriptions AS push LEFT JOIN sessions AS session ON session.token_hash = push.session_hash
+    WHERE push.user_id = @userId AND (@sessionHash IS NULL OR push.session_hash = @sessionHash)
+      AND ${ACTIVE_PUSH_DEVICE}
+    ORDER BY push.id ASC
+  `)
+  .all({ userId, sessionHash: sessionHash ?? null, now: now.toISOString() }) as Array<{
+    endpoint: string
+    p256dh: string
+    auth: string
+    deviceLabel: string
+    userAgent: string | null
+    sessionExpiresAt: string | null
   }>

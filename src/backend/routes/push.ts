@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { requireAdmin, requireUser } from '../lib/auth.js'
+import { getSessionHash, requireAdmin, requireUser } from '../lib/auth.js'
 import {
   deletePushSubscription,
   getLatestNotificationDeviceError,
@@ -212,6 +212,9 @@ const parsePushSubscription = (value: unknown) => {
   const userAgent = typeof record.userAgent === 'string'
     ? record.userAgent.trim().slice(0, 500)
     : ''
+  const expirationTime = typeof record.expirationTime === 'number' ? new Date(record.expirationTime) : null
+  const providerExpiresAt = expirationTime && Number.isFinite(expirationTime.getTime()) ? expirationTime.toISOString() : null
+  const replaceEndpoint = typeof record.replaceEndpoint === 'string' ? record.replaceEndpoint.trim() : null
   const model = typeof record.model === 'string'
     ? record.model.trim().slice(0, 80)
     : ''
@@ -221,6 +224,8 @@ const parsePushSubscription = (value: unknown) => {
     p256dh,
     auth,
     deviceLabel: detectPushDeviceLabel(userAgent, model),
+    providerExpiresAt,
+    replaceEndpoint,
     userAgent: userAgent || null
   }
 }
@@ -256,10 +261,13 @@ export const registerPushRoutes = (
     }
 
     try {
+      const sessionHash = getSessionHash(request)
+      if (!sessionHash || user.isImpersonating) {
+        return reply.code(403).send({ message: 'L’abonnement Push est réservé au compte connecté sur cet appareil.' })
+      }
       const subscription = parsePushSubscription(request.body)
-      upsertPushSubscription(database, user.id, subscription)
-      logService.write('ok', 'push', 'Subscription Push enregistrée', { userId: user.id })
-      return { success: true }
+      const registered = upsertPushSubscription(database, user.id, { ...subscription, sessionHash })
+      return registered ? { success: true } : { success: false, renew: true }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Subscription Push invalide'
       return reply.code(400).send({ message })
@@ -280,7 +288,8 @@ export const registerPushRoutes = (
       return reply.code(400).send({ message: 'Endpoint Push invalide' })
     }
 
-    deletePushSubscription(database, endpoint)
+    if (user.isImpersonating) return reply.code(403).send({ message: 'Accès refusé pendant une impersonation.' })
+    deletePushSubscription(database, endpoint, user.id)
     return { success: true }
   })
 

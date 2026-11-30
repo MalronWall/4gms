@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Check, CheckCircle2, LoaderCircle, PhoneCall, Plus, X } from 'lucide-vue-next'
-import { ApiError, apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
+import { pendingBackgroundTasks, submitBackgroundTask } from '../backgroundTasks'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import FullPlanningModal from '../components/FullPlanningModal.vue'
@@ -57,8 +58,13 @@ const planningSyncSchedule = ref<AdminOtherSyncSchedule>({
 const bookingAccessMessage = ref('')
 const loadingInitial = ref(true)
 const loadingSchedule = ref(false)
-const syncing = ref(false)
-const syncingScope = ref<'today' | 'all' | null>(null)
+const syncRunning = ref(false)
+const submittingSyncScope = ref<'today' | 'all' | null>(null)
+const pendingPlanningSync = computed(() => pendingBackgroundTasks.value.find(task =>
+  task.locationId === selectedLocationId.value && (task.kind === 'planning-today' || task.kind === 'planning-all')
+))
+const syncingScope = computed(() => submittingSyncScope.value
+  ?? (pendingPlanningSync.value ? pendingPlanningSync.value.kind === 'planning-today' ? 'today' : 'all' : null))
 const savingProfile = ref(false)
 const verifyingAffiliation = ref(false)
 const credentialUsername = ref('')
@@ -75,6 +81,7 @@ const unrecordedGames = ref<PlanningItem[]>([])
 const unrecordedGamesLoading = ref(false)
 const selectedRecordingItem = ref<PlanningItem | null>(null)
 const recordingSubmitting = ref(false)
+const recordingPending = computed(() => recordingSubmitting.value || pendingBackgroundTasks.value.some(task => task.kind === 'booking-session'))
 const recordingNotice = ref<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
 const fullPlanningModalOpen = ref(false)
 const fullPlanningLoading = ref(false)
@@ -84,6 +91,10 @@ const fullPlanningSchedule = ref<FullPlanningScheduleResponse | null>(null)
 const fullPlanningSelectedItem = ref<PlanningItem | null>(null)
 const fullPlanningDayKey = ref(resolveCurrentPlanningDayKey(new Date(), 6))
 let fullPlanningRequestId = 0
+let planningRequestId = 0
+let planningSyncStateRevision = 0
+const visibleFullPlanningSchedule = computed(() => fullPlanningSchedule.value?.dayKey === fullPlanningDayKey.value
+  && fullPlanningSchedule.value.dayStartHour === dayStartHour.value ? fullPlanningSchedule.value : null)
 const availabilityModalOpen = ref(false)
 const availabilityDate = ref(getSecondUpcomingMonday())
 const availabilityLoading = ref(false)
@@ -118,6 +129,7 @@ interface PlanningMemoryEntry {
   items: PlanningItem[]
   lastSyncAt: string | null
   lastSyncError: string | null
+  syncRunning: boolean
 }
 
 interface PlanningPreferencesChangedDetail {
@@ -583,7 +595,11 @@ const selectLocation = async (location: PlanningLocation, broadcast = true) => {
   selectedRecordingItem.value = null
   recordingNotice.value = null
   fullPlanningModalOpen.value = false
+  planningRequestId += 1
+  fullPlanningRequestId += 1
+  syncRunning.value = false
   fullPlanningSchedule.value = null
+  fullPlanningLoading.value = false
   fullPlanningSelectedItem.value = null
   fullPlanningLoadingFromFourEscape.value = false
   fullPlanningError.value = ''
@@ -755,6 +771,11 @@ const loadPlanningCache = async () => {
   }
 
   const locationId = location.id
+  const gmId = location.selectedGmId
+  const requestId = ++planningRequestId
+  const syncStateRevision = planningSyncStateRevision
+  const isLatestRequest = () => requestId === planningRequestId
+    && selectedLocation.value?.id === locationId && selectedLocation.value.selectedGmId === gmId
   const remembered = planningMemory.get(locationId)
 
   if (remembered) {
@@ -788,52 +809,45 @@ const loadPlanningCache = async () => {
       clockServerTime: estimatedServerTime ?? Date.parse(response.currentInstant),
       clockReceivedAt: responseReceivedAt
     }
+    if (!isLatestRequest()) return
     planningMemory.set(locationId, memoryEntry)
 
-    if (selectedLocationId.value !== locationId) {
-      return
-    }
-
     applyPlanningMemory(memoryEntry, isFirstSnapshot)
+    if (syncStateRevision === planningSyncStateRevision) syncRunning.value = response.syncRunning
     location.lastSyncAt = response.lastSyncAt
     location.lastSyncError = response.lastSyncError
+    if (fullPlanningModalOpen.value && !fullPlanningLoading.value
+      && fullPlanningSchedule.value?.planningSyncedAt !== response.lastSyncAt) {
+      void loadFullPlanning(locationId, true)
+    }
     await focusRequestedReservation()
     await loadUnrecordedGames(locationId)
   } catch (caughtError) {
-    if (selectedLocationId.value === locationId) {
+    if (isLatestRequest()) {
       error.value = getApiErrorMessage(caughtError, 'Impossible de lire le planning')
     }
   } finally {
-    if (selectedLocationId.value === locationId) {
+    if (isLatestRequest()) {
       loadingSchedule.value = false
     }
   }
 }
 
-// Force a fresh 4escape synchronization for administrators while leaving the current cache visible.
+// Submit the requested scope and keep the last successful cache visible.
 const refreshPlanning = async (scope: 'today' | 'all') => {
-  if (!props.isAdmin || !selectedLocation.value || syncing.value) {
-    return
-  }
+  const locationId = selectedLocationId.value
+  if (!props.isAdmin || !locationId || syncingScope.value) return
 
-  syncing.value = true
-  syncingScope.value = scope
+  submittingSyncScope.value = scope
   error.value = ''
-  const locationId = selectedLocation.value.id
 
   try {
     const endpoint = scope === 'today' ? 'sync-planning-today' : 'sync-planning'
-    await apiRequest(`/api/admin/locations/${locationId}/${endpoint}`, { method: 'POST' })
-    planningMemory.delete(locationId)
-    await loadPlanningCache()
-    if (fullPlanningModalOpen.value) {
-      await loadFullPlanning(locationId, true, fullPlanningDayKey.value || getDefaultFullPlanningDayKey())
-    }
+    await submitBackgroundTask(`/api/admin/locations/${locationId}/${endpoint}`)
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Impossible d’actualiser le planning')
+    error.value = getApiErrorMessage(caughtError, 'Impossible de demander l’actualisation du planning')
   } finally {
-    syncing.value = false
-    syncingScope.value = null
+    submittingSyncScope.value = null
   }
 }
 
@@ -1377,6 +1391,8 @@ const loadFullPlanning = async (
 
   const requestId = ++fullPlanningRequestId
   const dayKey = requestedDayKey || getDefaultFullPlanningDayKey()
+  const isCurrentRequest = () => requestId === fullPlanningRequestId
+    && selectedLocationId.value === locationId && fullPlanningModalOpen.value
   fullPlanningDayKey.value = dayKey
   fullPlanningLoading.value = true
   fullPlanningLoadingFromFourEscape.value = false
@@ -1388,7 +1404,7 @@ const loadFullPlanning = async (
       `/api/planning/locations/${locationId}/full-schedule?${query}&probe=1`
     )
 
-    if (requestId !== fullPlanningRequestId || selectedLocationId.value !== locationId) return
+    if (!isCurrentRequest()) return
     fullPlanningDayKey.value = probe.dayKey
     fullPlanningLoadingFromFourEscape.value = probe.requiresRemoteFetch
 
@@ -1396,26 +1412,28 @@ const loadFullPlanning = async (
       `/api/planning/locations/${locationId}/full-schedule?date=${encodeURIComponent(probe.dayKey)}`
     )
 
-    if (requestId !== fullPlanningRequestId || selectedLocationId.value !== locationId) return
+    if (!isCurrentRequest()) return
 
-    const selected = fullPlanningSelectedItem.value
+    const route = getCurrentAppRoute()
     fullPlanningSchedule.value = response
     fullPlanningDayKey.value = response.dayKey
 
-    if (selected) {
+    if (route.modal === 'full-planning-booking') {
+      const bookingId = route.url.searchParams.get('bookingId')
+      const cacheKey = route.url.searchParams.get('cacheKey')
       fullPlanningSelectedItem.value = response.items.find(item =>
-        (selected.bookingId && item.bookingId === selected.bookingId) || item.cacheKey === selected.cacheKey
+        (bookingId && item.bookingId === bookingId) || (cacheKey && item.cacheKey === cacheKey)
       ) ?? null
-      if (!fullPlanningSelectedItem.value && getCurrentAppRoute().modal === 'full-planning-booking') {
+      if (!fullPlanningSelectedItem.value) {
         openRouteModal('full-planning', { locationId, day: response.dayKey })
       }
     }
   } catch (caughtError) {
-    if (requestId === fullPlanningRequestId && selectedLocationId.value === locationId && reportError) {
+    if (isCurrentRequest() && reportError) {
       fullPlanningError.value = getApiErrorMessage(caughtError, 'Impossible de charger le planning entier')
     }
   } finally {
-    if (requestId === fullPlanningRequestId && selectedLocationId.value === locationId) {
+    if (requestId === fullPlanningRequestId) {
       fullPlanningLoading.value = false
       fullPlanningLoadingFromFourEscape.value = false
     }
@@ -1437,6 +1455,7 @@ const openFullPlanning = async (updateRoute = true) => {
 
 const closeFullPlanning = () => {
   fullPlanningModalOpen.value = false
+  fullPlanningLoading.value = false
   fullPlanningSelectedItem.value = null
   fullPlanningRequestId += 1
   closeRouteModal()
@@ -1507,7 +1526,6 @@ const openUnrecordedGames = async (updateRoute = true) => {
 }
 
 const closeUnrecordedGames = () => {
-  if (recordingSubmitting.value) return
   unrecordedGamesModalOpen.value = false
   selectedRecordingItem.value = null
   closeRouteModal()
@@ -1515,7 +1533,7 @@ const closeUnrecordedGames = () => {
 
 // Open the session form only when the effective user stored personal 4escape credentials.
 const openSessionRecording = (item: PlanningItem) => {
-  if (recordingSubmitting.value) {
+  if (recordingPending.value) {
     void showRecordingNotice('warning', 'Un enregistrement de session est déjà en cours.')
     return
   }
@@ -1531,7 +1549,6 @@ const openSessionRecording = (item: PlanningItem) => {
 }
 
 const closeSessionRecording = () => {
-  if (recordingSubmitting.value) return
   selectedRecordingItem.value = null
   if (unrecordedGamesModalOpen.value) {
     openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
@@ -1540,12 +1557,12 @@ const closeSessionRecording = () => {
   }
 }
 
-// Send one backend multipart request; the backend performs every 4escape step with the client's own account.
+// Keep the app open only until the server accepts the session form and its optional photo.
 const submitSessionRecording = async (submission: SessionRecordingSubmission) => {
   const location = selectedLocation.value
   const item = selectedRecordingItem.value
+  if (!location || !item?.bookingId || recordingPending.value) return
 
-  if (!location || !item?.bookingId || recordingSubmitting.value) return
   const formData = buildSessionRecordingFormData(submission)
   recordingNotice.value = null
   recordingSubmitting.value = true
@@ -1554,46 +1571,21 @@ const submitSessionRecording = async (submission: SessionRecordingSubmission) =>
   closeRouteModal()
 
   try {
-    const response = await apiRequest<{ sessionRecorded: true; thanksSent: boolean }>(
+    await submitBackgroundTask(
       `/api/planning/locations/${location.id}/bookings/${encodeURIComponent(item.bookingId)}/session`,
-      {
-        method: 'POST',
-        body: formData
-      }
+      { body: formData }
     )
-    if (selectedLocationId.value === location.id) {
-      unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
-    }
-    recordingSubmitting.value = false
-    await showRecordingNotice(
-      'success',
-      response.thanksSent
-        ? 'Session enregistrée et emails de remerciement envoyés.'
-        : 'Session enregistrée avec succès.'
-    )
-    void loadUnrecordedGames(location.id)
   } catch (caughtError) {
-    const sessionRecorded = caughtError instanceof ApiError && caughtError.data.sessionRecorded === true
-
-    if (sessionRecorded) {
-      if (selectedLocationId.value === location.id) {
-        unrecordedGames.value = unrecordedGames.value.filter(candidate => candidate.bookingId !== item.bookingId)
-      }
-    }
-
-    recordingSubmitting.value = false
-    await showRecordingNotice(
-      sessionRecorded ? 'warning' : 'error',
-      getApiErrorMessage(caughtError, sessionRecorded
-        ? 'La session est enregistrée, mais les emails de remerciement n’ont pas pu être envoyés'
-        : 'Impossible d’enregistrer cette session')
-    )
-
-    if (sessionRecorded) {
-      void loadUnrecordedGames(location.id)
-    }
+    await showRecordingNotice('error', getApiErrorMessage(caughtError, 'Impossible de transmettre cette session'))
   } finally {
     recordingSubmitting.value = false
+  }
+}
+
+const handleBackgroundTaskFinished = (event: Event) => {
+  const task = (event as CustomEvent<{ kind: string; locationId: number | null }>).detail
+  if (task.kind === 'booking-session' && task.locationId === selectedLocationId.value) {
+    void loadUnrecordedGames(task.locationId)
   }
 }
 
@@ -1848,7 +1840,7 @@ const getEmailHref = (email: string) => `mailto:${email.trim()}`
 const refreshVisibleCache = () => {
   refreshPlanningClock()
 
-  if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt && !syncing.value) {
+  if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt) {
     void loadPlanningCache()
   }
 }
@@ -1994,7 +1986,11 @@ const handleUserContextChanged = async () => {
   unrecordedGamesModalOpen.value = false
   selectedRecordingItem.value = null
   fullPlanningModalOpen.value = false
+  planningRequestId += 1
+  fullPlanningRequestId += 1
+  syncRunning.value = false
   fullPlanningSchedule.value = null
+  fullPlanningLoading.value = false
   fullPlanningSelectedItem.value = null
   fullPlanningLoadingFromFourEscape.value = false
   fullPlanningError.value = ''
@@ -2006,16 +2002,21 @@ const handleUserContextChanged = async () => {
 
 // React to server-side sync completion immediately through SSE while keeping the existing timer only as a resilience fallback.
 const handleRealtimeUpdate = (event: Event) => {
-  const detail = (event as CustomEvent<{ type?: string; locationId?: number }>).detail
+  const detail = (event as CustomEvent<{ type?: string; locationId?: number; syncRunning?: boolean }>).detail
 
   if (!detail) {
     return
   }
 
-  if (detail.type === 'planning-updated' && detail.locationId === selectedLocationId.value) {
-    if (detail.locationId) planningMemory.delete(detail.locationId)
+  if (detail.type === 'planning-sync-state' && detail.locationId === selectedLocationId.value) {
+    planningSyncStateRevision += 1
+    syncRunning.value = detail.syncRunning === true
+    if (!syncRunning.value) void loadPlanningCache()
+  } else if (detail.type === 'planning-updated' && detail.locationId === selectedLocationId.value) {
+    planningSyncStateRevision += 1
+    syncRunning.value = false
     void loadPlanningCache()
-    if (fullPlanningModalOpen.value) void loadFullPlanning(detail.locationId)
+    if (fullPlanningModalOpen.value) void loadFullPlanning(detail.locationId, true)
   } else if (detail.type === 'stats-updated' && detail.locationId === selectedLocationId.value) {
     void loadUnrecordedGames(detail.locationId)
   } else if (detail.type === 'settings-updated') {
@@ -2035,6 +2036,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
       unrecordedGamesModalOpen.value = false
       selectedRecordingItem.value = null
       fullPlanningModalOpen.value = false
+      fullPlanningRequestId += 1
+      fullPlanningLoading.value = false
       fullPlanningSelectedItem.value = null
     }
     return
@@ -2052,6 +2055,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
     unrecordedGamesModalOpen.value = false
     selectedRecordingItem.value = null
     fullPlanningModalOpen.value = false
+    fullPlanningRequestId += 1
+    fullPlanningLoading.value = false
     fullPlanningSelectedItem.value = null
     if (!affiliationModalOpen.value) openAffiliationModal(false)
     return
@@ -2073,6 +2078,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
     unrecordedGamesModalOpen.value = false
     selectedRecordingItem.value = null
     fullPlanningModalOpen.value = false
+    fullPlanningRequestId += 1
+    fullPlanningLoading.value = false
     fullPlanningSelectedItem.value = null
     inviteVerificationModalOpen.value = Boolean(selectedLocation.value && !selectedLocation.value.verifiedAt)
     if (!inviteVerificationModalOpen.value) closeRouteModal()
@@ -2088,6 +2095,8 @@ const handlePlanningRouteChanged = async (event?: Event) => {
 
     if (!selectedLocation.value?.verifiedAt) {
       fullPlanningModalOpen.value = false
+      fullPlanningRequestId += 1
+      fullPlanningLoading.value = false
       fullPlanningSelectedItem.value = null
       closeRouteModal()
       return
@@ -2104,13 +2113,16 @@ const handlePlanningRouteChanged = async (event?: Event) => {
       await loadFullPlanning(selectedLocationId.value, true, routeDayKey)
     }
 
+    if (getCurrentAppRoute().url.href !== route.url.href) return
     if (route.modal === 'full-planning-booking') {
       const bookingId = route.url.searchParams.get('bookingId') || ''
       const cacheKey = route.url.searchParams.get('cacheKey') || ''
       fullPlanningSelectedItem.value = fullPlanningSchedule.value?.items.find(item =>
         (bookingId && item.bookingId === bookingId) || (cacheKey && item.cacheKey === cacheKey)
       ) ?? null
-      if (!fullPlanningSelectedItem.value) openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+      if (!fullPlanningSelectedItem.value && !fullPlanningLoading.value && visibleFullPlanningSchedule.value) {
+        openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+      }
     } else {
       fullPlanningSelectedItem.value = null
     }
@@ -2118,6 +2130,7 @@ const handlePlanningRouteChanged = async (event?: Event) => {
   }
 
   fullPlanningModalOpen.value = false
+  fullPlanningLoading.value = false
   fullPlanningSelectedItem.value = null
 
   if (route.modal === 'availability') {
@@ -2168,8 +2181,7 @@ const handlePlanningRouteChanged = async (event?: Event) => {
 let cacheRefreshTimer: number | null = null
 let planningClockTimer: number | null = null
 
-onMounted(async () => {
-  await loadInitialData()
+onMounted(() => {
   planningClockTimer = window.setInterval(refreshPlanningClock, 1_000)
   cacheRefreshTimer = window.setInterval(refreshVisibleCache, 30_000)
   document.addEventListener('visibilitychange', refreshVisibleCache)
@@ -2181,7 +2193,10 @@ onMounted(async () => {
   window.addEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.addEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.addEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.addEventListener('4gms-realtime-connected', refreshVisibleCache)
+  window.addEventListener('4gms-background-task-finished', handleBackgroundTaskFinished)
   window.addEventListener(APP_ROUTE_CHANGED_EVENT, handlePlanningRouteChanged)
+  void loadInitialData()
 })
 
 onUnmounted(() => {
@@ -2204,6 +2219,8 @@ onUnmounted(() => {
   window.removeEventListener('4gms-affiliation-changed', handleAffiliationChanged)
   window.removeEventListener('4gms-user-context-changed', handleUserContextChanged)
   window.removeEventListener('4gms-realtime', handleRealtimeUpdate)
+  window.removeEventListener('4gms-realtime-connected', refreshVisibleCache)
+  window.removeEventListener('4gms-background-task-finished', handleBackgroundTaskFinished)
   window.removeEventListener(APP_ROUTE_CHANGED_EVENT, handlePlanningRouteChanged)
 })
 </script>
@@ -2223,7 +2240,7 @@ onUnmounted(() => {
     <AppAlert v-if="recordingSubmitting" type="warning" :persistent="false" :auto-dismiss="false">
       <span class="recording-progress-content">
         <LoaderCircle class="spinning" :size="19" aria-hidden="true" />
-        <span>Enregistrement en cours</span>
+        <span>Transmission au serveur en cours…</span>
       </span>
     </AppAlert>
 
@@ -2336,7 +2353,7 @@ onUnmounted(() => {
                 <button
                   class="button button-secondary button-small refresh-button"
                   type="button"
-                  :disabled="syncing"
+                  :disabled="syncingScope !== null"
                   @click="refreshPlanning('today')"
                 >
                   {{ syncingScope === 'today' ? 'Actualisation…' : 'Jour J' }}
@@ -2344,7 +2361,7 @@ onUnmounted(() => {
                 <button
                   class="button button-secondary button-small refresh-button"
                   type="button"
-                  :disabled="syncing"
+                  :disabled="syncingScope !== null"
                   @click="refreshPlanning('all')"
                 >
                   {{ syncingScope === 'all' ? 'Actualisation…' : 'Tout actualiser' }}
@@ -2369,9 +2386,11 @@ onUnmounted(() => {
               </div>
 
               <div class="sync-meta" :class="{ 'sync-meta-error': lastSyncError }">
-                <span>{{ formatLastSync() }}</span>
-                <small v-if="syncing">Synchronisation en cours… le cache reste affiché</small>
-                <small v-else-if="lastSyncError">Dernière tentative en erreur</small>
+                <span class="sync-meta-label">
+                  {{ formatLastSync() }}
+                  <LoaderCircle v-if="syncRunning" class="spinning" :size="15" role="status" aria-label="Synchronisation en cours" />
+                </span>
+                <small v-if="!syncRunning && lastSyncError">Dernière tentative en erreur</small>
               </div>
             </div>
 
@@ -2837,7 +2856,7 @@ onUnmounted(() => {
       :loading-from-four-escape="fullPlanningLoadingFromFourEscape"
       :error="fullPlanningError"
       :day-key="fullPlanningDayKey"
-      :schedule="fullPlanningSchedule"
+      :schedule="visibleFullPlanningSchedule"
       :selected-item="fullPlanningSelectedItem"
       :selected-gm-id="selectedLocation?.selectedGmId || null"
       :detail-url="fullPlanningSelectedItem ? getBookingUrl(fullPlanningSelectedItem) : ''"

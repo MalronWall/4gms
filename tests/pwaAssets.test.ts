@@ -18,7 +18,7 @@ describe('PWA branding assets', () => {
     expect(existsSync('public/icons/icon-192.png')).toBe(true)
     expect(existsSync('public/icons/icon-512.png')).toBe(true)
     expect(existsSync('public/icons/notification-badge.png')).toBe(true)
-    expect(existsSync('public/icons/notification-badge-multiple.png')).toBe(true)
+    expect(existsSync('public/icons/notification-badge-multiple.png')).toBe(false)
   })
 
   it('keeps manifest icons and the neutral dark theme configured', () => {
@@ -43,9 +43,8 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain("message.type === 'SKIP_WAITING'")
     expect(serviceWorker).toContain('renotify: true')
     expect(serviceWorker).toContain("const NOTIFICATION_BADGE = '/icons/notification-badge.png'")
-    expect(serviceWorker).toContain("const MULTIPLE_NOTIFICATION_BADGE = '/icons/notification-badge-multiple.png'")
-    expect(serviceWorker).toContain('badge: hasMultipleNotifications ? MULTIPLE_NOTIFICATION_BADGE : NOTIFICATION_BADGE')
-    expect(serviceWorker).toContain('await self.registration.getNotifications()')
+    expect(serviceWorker).toContain('badge: NOTIFICATION_BADGE')
+    expect(serviceWorker).toContain("addEventListener('pushsubscriptionchange'")
     expect(serviceWorker).toContain('actionHandlers: Object.fromEntries(')
     expect(serviceWorker).toContain("actionHandler?.behavior === 'close'")
     expect(serviceWorker).toContain("explicitAction.startsWith('close:')")
@@ -55,20 +54,15 @@ describe('PWA branding assets', () => {
     expect(serviceWorker).toContain("'/logo-light.svg'")
   })
 
-  it('keeps one branded status-bar notification and switches to the plus badge for distinct active pushes', async () => {
+  it('keeps the same badge for distinct pushes and replaces repeated events', async () => {
     interface NotificationOptionsLike {
       badge: string
       tag: string
-      data: {
-        notificationCount: number
-        notificationTags: string[]
-      }
     }
 
     interface ActiveNotification {
       title: string
       tag: string
-      data: NotificationOptionsLike['data']
       close: ReturnType<typeof vi.fn>
     }
 
@@ -79,7 +73,6 @@ describe('PWA branding assets', () => {
       const displayed = {
         title,
         tag: options.tag,
-        data: options.data,
         close: vi.fn()
       } as ActiveNotification
       displayed.close.mockImplementation(() => {
@@ -87,12 +80,11 @@ describe('PWA branding assets', () => {
       })
       activeNotifications.push(displayed)
     })
-    const getNotifications = vi.fn(async () => [...activeNotifications])
     const self = {
       addEventListener: (type: string, listener: (event: Record<string, unknown>) => void) => listeners.set(type, listener),
       clients: { claim: vi.fn(), matchAll: vi.fn(), openWindow: vi.fn() },
       location: { origin: 'https://4gms.test' },
-      registration: { showNotification, getNotifications },
+      registration: { showNotification },
       skipWaiting: vi.fn()
     }
     const caches = {
@@ -118,24 +110,19 @@ describe('PWA branding assets', () => {
     await dispatchPush('planning-first')
     expect(showNotification.mock.calls[0]?.[1]).toMatchObject({
       badge: '/icons/notification-badge.png',
-      tag: 'planning-first',
-      data: { notificationCount: 1, notificationTags: ['planning-first'] }
+      tag: 'planning-first'
     })
 
     await dispatchPush('planning-second')
-    expect(activeNotifications).toHaveLength(1)
+    expect(activeNotifications).toHaveLength(2)
     expect(showNotification.mock.calls[1]?.[1]).toMatchObject({
-      badge: '/icons/notification-badge-multiple.png',
-      tag: '4gms-grouped-notifications',
-      data: { notificationCount: 2, notificationTags: ['planning-first', 'planning-second'] }
+      badge: '/icons/notification-badge.png',
+      tag: 'planning-second'
     })
 
     await dispatchPush('planning-second')
-    expect(activeNotifications).toHaveLength(1)
-    expect(showNotification.mock.calls[2]?.[1]).toMatchObject({
-      badge: '/icons/notification-badge-multiple.png',
-      data: { notificationCount: 2, notificationTags: ['planning-first', 'planning-second'] }
-    })
+    expect(activeNotifications).toHaveLength(2)
+    expect(activeNotifications.map(notification => notification.tag)).toEqual(['planning-first', 'planning-second'])
   })
 
   it('locks mobile zoom while filling the dynamic iPhone viewport and safe areas', () => {

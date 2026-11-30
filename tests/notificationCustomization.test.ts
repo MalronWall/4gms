@@ -11,11 +11,13 @@ import {
   formatNotificationDate,
   formatNotificationRelativeDate,
   getNotificationTemplates,
+  parseNotificationTemplate,
   parseNotificationTemplates,
   renderNotificationPath,
   renderNotificationText,
   setNotificationTemplates
 } from '../src/backend/services/notificationSettings.js'
+import { NOTIFICATION_TEMPLATE_VARIABLES } from '../src/backend/lib/notificationTemplate.js'
 import { renderNotificationTemplateText } from '../src/frontend/notificationTemplate.js'
 
 describe('administrator notification customization', () => {
@@ -62,6 +64,30 @@ describe('administrator notification customization', () => {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+
+  it('renders the same booking variables in the browser preview and the server with endif', () => {
+    const body = '{{if {reference} == « ABC }} 123 »}}Référence {reference}{{else}}Standard{{endif}}'
+    const variables = { reference: 'ABC }} 123' }
+    const allowed = NOTIFICATION_TEMPLATE_VARIABLES.planningReservation
+    expect(renderNotificationTemplateText(body, variables, allowed)).toBe('Référence ABC }} 123')
+    expect(renderNotificationText(body, variables)).toBe('Référence ABC }} 123')
+    expect(parseNotificationTemplate('planningReservation', {
+      ...DEFAULT_NOTIFICATION_TEMPLATES.planningReservation,
+      body: '{{if reference == “ABC”}}Référence {reference}{{/if}}'
+    }).body).toBe('{{if reference == “ABC”}}Référence {reference}{{endif}}')
+    expect(() => renderNotificationTemplateText('{{if reference == "ABC" ', variables, allowed)).toThrow('incomplète')
+  })
+
+  it('labels the same planning timestamp according to the recipient day boundary', () => {
+    const evening = new Date('2026-10-18T20:00:00Z')
+    const session = '2026-10-19 00:30:00'
+    const fallback = formatNotificationDate(session)
+    expect(formatNotificationRelativeDate(session, evening, 'Europe/Paris', fallback, 6)).toBe('Aujourd’hui')
+    expect(formatNotificationRelativeDate(session, evening, 'Europe/Paris', fallback, 0)).toBe('Demain')
+    const afterMidnight = new Date('2026-10-18T22:20:00Z')
+    expect(formatNotificationRelativeDate(session, afterMidnight, 'Europe/Paris', fallback, 6)).toBe('Aujourd’hui')
+    expect(formatNotificationRelativeDate('2026-10-19 07:00:00', afterMidnight, 'Europe/Paris', fallback, 6)).toBe('Demain')
   })
 
   it('renders mobile-friendly if/elsif/else conditions and rejects malformed semantics in previews and saves', () => {

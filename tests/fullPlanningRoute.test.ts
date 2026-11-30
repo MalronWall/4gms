@@ -189,12 +189,12 @@ describe('full planning route', () => {
     replaceGmMembers(database, locationId, [{ externalId: 'gm-a', name: 'Alice GM' }])
     markUserLocationVerified(database, userId, locationId, 'gm-a')
     setUserPlanningPreferences(database, userId, { view: 'cards', fields: ['date'], dayStartHour: 0, reservedOnly: false, hidePast: false })
-    const dayKey = '2026-08-20'
+    const dayKey = new Date(Date.now() - 15 * 86_400_000).toISOString().slice(0, 10)
     const historical = createItem('history', `${dayKey} 14:00:00`, 'gm-a')
     historical.isBooked = true
     historical.bookingId = 'booking-history'
-    upsertPlanningHistory(database, locationId, [historical], '2026-08-20T20:00:00.000Z')
-    markPlanningStatsBackfill(database, locationId, '2026-08')
+    upsertPlanningHistory(database, locationId, [historical], dayKey + 'T20:00:00.000Z')
+    markPlanningStatsBackfill(database, locationId, dayKey.slice(0, 7))
     const fetchSpy = vi.spyOn(FourEscapeClient.prototype, 'fetchPlanningSnapshot')
     const app = await createApp(config, { database, encryptionKey: Buffer.alloc(32, 4), logger: false })
 

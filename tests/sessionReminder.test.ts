@@ -25,6 +25,7 @@ import {
   purgeSessionReminderDeliveries,
   sendDueSessionReminders
 } from '../src/backend/services/sessionReminderService.js'
+import { beginPlanningSyncRun, finishPlanningSyncRun } from '../src/backend/services/planningSyncHistory.js'
 import { parseSessionReminderPreferences } from '../src/backend/services/sessionReminderPreferences.js'
 import { LogService } from '../src/backend/services/logService.js'
 import { NotificationService } from '../src/backend/services/notificationService.js'
@@ -423,6 +424,41 @@ describe('session reminder scheduling', () => {
       expect(getSessionReminderDelivery(database, userId, locationId, '2026-08-09', 'on_call', 120)).toMatchObject({
         sessionCacheKey: 'next-day-on-call'
       })
+    } finally {
+      database.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
+  it('sends the hour-before reminder for a newly assigned 21:00 game and suppresses the two-hour reminder for 22:00', async () => {
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), '4gms-session-reminder-takeover-'))
+    const database = createDatabase(dataDir)
+    try {
+      const userId = createUser(database, 'takeover@example.test', 'hash', false)
+      const locationId = insertLocation(database, { label: 'Escape test', baseUrl: 'https://takeover.example.test' })
+      replaceGmMembers(database, locationId, [{ externalId: 'gm-1', name: 'Alice' }, { externalId: 'gm-2', name: 'Camille' }])
+      markUserLocationVerified(database, userId, locationId, 'gm-1')
+      setUserNotificationOptions(database, userId, locationId, {
+        enabled: false, alertsOnShiftEnabled: false, supportAlertEnabled: false, supportDays: [],
+        sessionReminders: [{ target: 'booked', leadMinutes: 60 }, { target: 'booked', leadMinutes: 120 }]
+      })
+      const earlier = createBookedItem('takeover', '2026-10-18 21:00:00', 'paid', { gmExternalIds: ['gm-2'] })
+      const later = createBookedItem('next-game', '2026-10-18 22:00:00')
+      const range = { start: '2026-10-18T06:00:00', end: '2026-10-19T06:00:00' }
+      replacePlanningCache(database, locationId, [earlier, later], range)
+      const logService = new LogService(dataDir, database)
+      const notifications = new NotificationService(dataDir, database, logService)
+      const send = vi.spyOn(notifications, 'sendToUser').mockResolvedValue(1)
+      const time = new Date('2026-10-18T18:00:00.000Z')
+
+      const runId = beginPlanningSyncRun(database, locationId, 'today', 'automatic')
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notifications, logService, time))
+        .resolves.toEqual({ attempted: 0, delivered: 0 })
+      replacePlanningCache(database, locationId, [{ ...earlier, gmExternalIds: ['gm-1'] }, later], range)
+      finishPlanningSyncRun(database, locationId, runId, { syncedAt: time.toISOString(), itemCount: 2 })
+      await expect(sendDueSessionReminders(database, 'Europe/Paris', notifications, logService, time))
+        .resolves.toEqual({ attempted: 1, delivered: 1 })
+      expect(send).toHaveBeenCalledExactlyOnceWith(userId, expect.objectContaining({ tag: expect.stringContaining('booked-60-takeover') }))
     } finally {
       database.close()
       rmSync(dataDir, { recursive: true, force: true })

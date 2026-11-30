@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, Smartphone, X } from 'lucide-vue-next'
-import { apiRequest, getApiErrorMessage, getStatusErrorMessage, getValidationErrorMessage } from '../api'
+import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
+import { pendingBackgroundTasks, submitBackgroundTask } from '../backgroundTasks'
+import ContainerRestartModal from '../components/ContainerRestartModal.vue'
+import PlanningSyncHistory from '../components/PlanningSyncHistory.vue'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
 import RegistrationCodeField from '../components/RegistrationCodeField.vue'
 import { prepareEmailPreviewHtml, resolveEmailPreviewFrameHeight } from '../emailPreview'
 import { buildInvitationUrl } from '../invitation'
+import { NOTIFICATION_TEMPLATE_VARIABLES } from '../../backend/lib/notificationTemplate'
 import { renderNotificationTemplateText } from '../notificationTemplate'
 import { APP_ROUTE_CHANGED_EVENT, closeRouteModal, getAdminTabPath, getCurrentAppRoute, navigateTo, openRouteModal, type AdminTab, type AppRoute } from '../navigation'
 import { generateRegistrationCode as createRegistrationCode } from '../registrationCode'
@@ -45,18 +49,6 @@ interface ConnectionTestResponse {
   gmCount: number
 }
 
-interface OtherSyncForceResponse {
-  success: boolean
-  locationCount: number
-  successCount: number
-  failureCount: number
-  itemCount: number
-  failures: Array<{
-    locationId: number
-    label: string
-    message: string
-  }>
-}
 
 interface NotificationTestResult {
   success: boolean
@@ -149,7 +141,9 @@ const userLocations = ref<AdminUserLocation[]>([])
 const loadingUsers = ref(false)
 const savingUserId = ref<number | null>(null)
 const deletingUserId = ref<number | null>(null)
-const sendingPasswordResetUserId = ref<number | null>(null)
+const submittingPasswordResetEmail = ref(false)
+const passwordResetPending = computed(() => submittingPasswordResetEmail.value
+  || pendingBackgroundTasks.value.some(task => task.kind === 'password-reset-email'))
 const accountPasswordNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const editingUserId = ref<number | null>(null)
 const impersonating = ref(false)
@@ -187,7 +181,9 @@ const emailRecipients = ref<Array<{ id: number; email: string; isCurrent: boolea
 const emailTestRecipientId = ref<number | null>(null)
 const loadingEmailConfiguration = ref(false)
 const savingEmailConfiguration = ref(false)
-const testingEmailConfiguration = ref(false)
+const submittingEmailTest = ref(false)
+const testingEmailConfiguration = computed(() => submittingEmailTest.value
+  || pendingBackgroundTasks.value.some(task => task.kind === 'email-test'))
 const testingSmtpConnection = ref(false)
 const emailConfigurationNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
 const smtpConnectionNotice = ref<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -279,7 +275,6 @@ const notificationTemplateMeta = [
     key: 'planningReservation' as const,
     title: 'Changement de statut d’une réservation',
     description: 'Notification envoyée à chaque changement de statut d’un créneau attribué au GM.',
-    variables: ['{etablissement}', '{date}', '{relative_date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}', '{client}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -287,7 +282,6 @@ const notificationTemplateMeta = [
     key: 'planningClosure' as const,
     title: 'Créneau fermé/ouvert',
     description: 'Notification envoyée lorsqu’un créneau attribué est fermé ou rouvert dans 4escape.',
-    variables: ['{etablissement}', '{date}', '{relative_date}', '{statut}', '{statut_precedent}', '{heure}', '{salle}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -295,7 +289,6 @@ const notificationTemplateMeta = [
     key: 'planningAssignment' as const,
     title: 'Attribution d’une réservation',
     description: 'Notification envoyée lorsqu’une réservation déjà existante est attribuée au GM ou ne lui appartient plus.',
-    variables: ['{etablissement}', '{type_attribution}', '{date}', '{relative_date}', '{statut}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -303,7 +296,6 @@ const notificationTemplateMeta = [
     key: 'sessionReminder' as const,
     title: 'Rappel de session',
     description: 'Notification envoyée selon chaque délai configuré pour la première astreinte ou le début d’une série de parties réservées.',
-    variables: ['{etablissement}', '{type_rappel}', '{statut}', '{jour}', '{date}', '{relative_date}', '{heure}', '{salle}', '{client}', '{reference}', '{nb_joueurs}', '{delai}'],
     pathVariables: ['{location_id}', '{cache_key}', '{booking_id}', '{start}', '{end}', '{room_id}', '{salle}'],
     defaultClickPath: '/planning?locationId={location_id}&focus={cache_key}&focusBookingId={booking_id}&focusStart={start}&focusEnd={end}&focusRoomId={room_id}&focusRoomName={salle}'
   },
@@ -311,7 +303,6 @@ const notificationTemplateMeta = [
     key: 'gmAlert' as const,
     title: 'Alerte GM',
     description: 'Notification envoyée aux autres GMs éligibles depuis le bouton Alertes.',
-    variables: ['{etablissement}', '{type}', '{salle}', '{gm}', '{message}'],
     pathVariables: ['{location_id}', '{room_id}'],
     defaultClickPath: '/planning?locationId={location_id}'
   },
@@ -319,7 +310,6 @@ const notificationTemplateMeta = [
     key: 'feedback' as const,
     title: 'Nouveau retour utilisateur',
     description: 'Notification envoyée aux administrateurs lorsqu’un utilisateur envoie un nouveau retour.',
-    variables: ['{email}', '{date}', '{relative_date}', '{message}'],
     pathVariables: ['{feedback_id}'],
     defaultClickPath: '/admin/feedback?modal=feedback&feedbackId={feedback_id}'
   }
@@ -1000,22 +990,19 @@ const saveUser = async (user: AdminUser) => {
 
 // Let an administrator trigger the same secure, expiring recovery email as the login screen.
 const sendPasswordResetEmail = async (user: AdminUser) => {
-  sendingPasswordResetUserId.value = user.id
+  if (passwordResetPending.value) return
+  submittingPasswordResetEmail.value = true
   accountPasswordNotice.value = null
 
   try {
-    await apiRequest(`/api/admin/users/${user.id}/password-reset-email`, { method: 'POST' })
-    accountPasswordNotice.value = {
-      type: 'success',
-      message: `Un email de réinitialisation a été envoyé à ${user.email}.`
-    }
+    await submitBackgroundTask(`/api/admin/users/${user.id}/password-reset-email`)
   } catch (caughtError) {
     accountPasswordNotice.value = {
       type: 'error',
-      message: getApiErrorMessage(caughtError, 'Impossible d’envoyer l’email de réinitialisation')
+      message: getApiErrorMessage(caughtError, 'Impossible de demander l’email de réinitialisation')
     }
   } finally {
-    sendingPasswordResetUserId.value = null
+    submittingPasswordResetEmail.value = false
   }
 }
 
@@ -1616,24 +1603,22 @@ const testEmailConfiguration = async () => {
     return
   }
 
-  testingEmailConfiguration.value = true
+  submittingEmailTest.value = true
   emailConfigurationNotice.value = null
   try {
-    const response = await apiRequest<{ recipient: string }>('/api/admin/email/test', {
-      method: 'POST',
+    await submitBackgroundTask('/api/admin/email/test', {
       body: JSON.stringify({
         userId: emailTestRecipientId.value,
         ...buildEmailConfigurationPayload()
       })
     })
-    emailConfigurationNotice.value = { type: 'success', message: `Email de test envoyé à ${response.recipient}.` }
   } catch (caughtError) {
     emailConfigurationNotice.value = {
       type: 'error',
       message: getApiErrorMessage(caughtError, 'Impossible d’envoyer cet email de test')
     }
   } finally {
-    testingEmailConfiguration.value = false
+    submittingEmailTest.value = false
   }
 }
 
@@ -1991,9 +1976,7 @@ const formatNotificationVariableDocumentation = (kind: keyof NotificationTemplat
   return details.join(' — ')
 }
 
-const getNotificationContentVariables = (kind: keyof NotificationTemplates) => notificationTemplateMeta
-  .find(meta => meta.key === kind)?.variables
-  .map(variable => variable.slice(1, -1)) ?? []
+const getNotificationContentVariables = (kind: keyof NotificationTemplates) => [...NOTIFICATION_TEMPLATE_VARIABLES[kind]]
 
 // Render a compact browser-like preview from the editable placeholders and conditional blocks.
 const renderNotificationPreview = (
@@ -2037,7 +2020,7 @@ const insertNotificationCondition = (kind: keyof NotificationTemplates) => {
   const expected = notificationPreviewValues[variable] || 'valeur'
   const documentation = getNotificationVariableDocumentation(kind, `{${variable}}`)
   const alternative = documentation.values?.find(value => value !== expected) || 'autre valeur'
-  const block = `{{if ${variable} == ${JSON.stringify(expected)}}}Texte si oui{{elsif ${variable} == ${JSON.stringify(alternative)}}}Texte sinon si{{else}}Texte sinon{{/if}}`
+  const block = `{{if ${variable} == ${JSON.stringify(expected)}}}Texte si oui{{elsif ${variable} == ${JSON.stringify(alternative)}}}Texte sinon si{{else}}Texte sinon{{endif}}`
   template.body = `${template.body.trimEnd()}${template.body.trim() ? '\n' : ''}${block}`
 }
 
@@ -2146,29 +2129,20 @@ const saveOtherSyncSchedule = async (setting: AdminOtherSyncSetting) => {
   }
 }
 
-// Force one refresh with the currently displayed scope and summarize partial failures without hiding successes.
+// Submit the current scope without waiting for the external synchronization.
 const forceOtherSync = async (setting: AdminOtherSyncSetting) => {
-  if (forcingOtherSyncKey.value !== null) return
+  if (forcingOtherSyncKey.value !== null || maintenancePending.value) return
 
   forcingOtherSyncKey.value = setting.key
   error.value = ''
   message.value = ''
 
   try {
-    const response = await apiRequest<OtherSyncForceResponse>(`/api/admin/settings/other-syncs/${setting.key}/force`, {
-      method: 'POST',
+    await submitBackgroundTask(`/api/admin/settings/other-syncs/${setting.key}/force`, {
       body: JSON.stringify({ scopeValue: setting.scope?.value ?? null })
     })
-    const itemSummary = `${response.itemCount} élément(s) traité(s)`
-
-    if (response.failureCount > 0) {
-      const partialMessage = `Actualisation « ${setting.label} » partielle : ${response.successCount}/${response.locationCount} établissement(s), ${response.failureCount} échec(s), ${itemSummary}.`
-      error.value = getStatusErrorMessage(207, partialMessage, `Synchronisation partielle ${setting.key}: ${itemSummary}`)
-    } else {
-      message.value = `Actualisation « ${setting.label} » terminée : ${response.successCount}/${response.locationCount} établissement(s), ${itemSummary}.`
-    }
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, `Impossible de forcer l’actualisation « ${setting.label} »`)
+    error.value = getApiErrorMessage(caughtError, 'Impossible de demander cette actualisation')
   } finally {
     forcingOtherSyncKey.value = null
   }
@@ -2326,17 +2300,60 @@ const executeExternalStatsApi = async () => {
 // Pretty-print one API response without mutating the returned JSON.
 const formatExternalApiJson = (value: unknown) => JSON.stringify(value, null, 2)
 
+const containerRestartEnabled = ref(false)
+const requestingContainerRestart = ref(false)
+const restartInstanceId = ref('')
+const historySection = ref(getCurrentAppRoute().url.searchParams.get('section') === 'planning-sync' ? 'planning-sync' : 'notifications')
+const maintenancePending = computed(() => pendingBackgroundTasks.value.some(task => task.kind === 'maintenance'))
+
+const loadContainerStatus = async () => {
+  try {
+    const result = await apiRequest<{ enabled: boolean }>('/api/admin/container', { cache: 'no-store' })
+    containerRestartEnabled.value = result.enabled
+  } catch {
+    containerRestartEnabled.value = false
+  }
+}
+
+const restartContainer = async () => {
+  if (!containerRestartEnabled.value || requestingContainerRestart.value) return
+  requestingContainerRestart.value = true
+  error.value = ''
+  try {
+    const { instanceId } = await apiRequest<{ instanceId: string }>('/api/admin/container/restart', { method: 'POST' })
+    if (getCurrentAppRoute().appTab !== 'admin' || getCurrentAppRoute().adminTab !== 'configuration') return
+    openRouteModal('container-restart', { instanceId })
+  } catch (caughtError) {
+    error.value = getApiErrorMessage(caughtError, 'Impossible de redémarrer le conteneur')
+  } finally {
+    requestingContainerRestart.value = false
+  }
+}
+
+const closeRestartModal = () => closeRouteModal()
+
+const reloadAfterRestart = () => {
+  closeRestartModal()
+  window.location.reload()
+}
+
+const selectHistorySection = (section: 'notifications' | 'planning-sync') => {
+  const url = new URL('/admin/history', window.location.origin)
+  if (section === 'planning-sync') url.searchParams.set('section', section)
+  navigateTo(url)
+}
+
 // Lazily load the dataset owned by one administrator route.
 const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'configuration') {
-    await Promise.all([loadConfigurationSettings(), loadEmailConfiguration(), loadUsers()])
+    await Promise.all([loadConfigurationSettings(), loadEmailConfiguration(), loadUsers(), loadContainerStatus()])
   } else if (tab === 'api') {
     await loadExternalApi()
   } else if (tab === 'feedback') {
     await loadFeedback()
-  } else if (tab === 'history') {
+  } else if (tab === 'history' && historySection.value === 'notifications') {
     await prepareNotificationHistoryForOpen()
   } else if (tab === 'logs') {
     await loadLogs()
@@ -2346,6 +2363,7 @@ const loadAdminTab = async (tab: AdminTab) => {
 // Switch administrator sections through canonical paths while preserving browser history.
 const selectAdminTab = async (tab: AdminTab) => {
   activeAdminTab.value = tab
+  if (tab === 'history') historySection.value = 'notifications'
   error.value = ''
   message.value = ''
   navigateTo(getAdminTabPath(tab))
@@ -2484,6 +2502,7 @@ const handleRealtimeAdmin = (event: Event) => {
 }
 
 const clearAdminRouteModals = () => {
+  restartInstanceId.value = ''
   editingUserId.value = null
   feedbackCreateOpen.value = false
   feedbackModalId.value = null
@@ -2503,8 +2522,20 @@ const handleAdminRouteChanged = async (event?: Event, forceLoad = false) => {
   }
 
   const tabChanged = activeAdminTab.value !== route.adminTab
+  const nextHistorySection = route.url.searchParams.get('section') === 'planning-sync' ? 'planning-sync' : 'notifications'
+  const historySectionChanged = route.adminTab === 'history' && historySection.value !== nextHistorySection
+  historySection.value = nextHistorySection
   activeAdminTab.value = route.adminTab
-  if (tabChanged || forceLoad) await loadAdminTab(route.adminTab)
+  if (tabChanged || forceLoad || historySectionChanged) await loadAdminTab(route.adminTab)
+
+  if (getCurrentAppRoute().url.href !== route.url.href) return
+  if (route.modal === 'container-restart' && route.adminTab === 'configuration') {
+    clearAdminRouteModals()
+    const instanceId = route.url.searchParams.get('instanceId') || ''
+    if (/^[a-f0-9-]{36}$/i.test(instanceId)) restartInstanceId.value = instanceId
+    else closeRestartModal()
+    return
+  }
 
   if (route.modal === 'account' && route.adminTab === 'accounts') {
     if (users.value.length === 0) await loadUsers()
@@ -3140,11 +3171,11 @@ onUnmounted(() => {
               <button
                 class="button button-secondary"
                 type="button"
-                :disabled="sendingPasswordResetUserId === editingUser.id"
+                :disabled="passwordResetPending"
                 @click="sendPasswordResetEmail(editingUser)"
               >
                 <Send :size="17" aria-hidden="true" />
-                {{ sendingPasswordResetUserId === editingUser.id ? 'Envoi…' : 'Envoyer un email de réinitialisation' }}
+                {{ passwordResetPending ? 'Envoi…' : 'Envoyer un email de réinitialisation' }}
               </button>
             </section>
 
@@ -3196,6 +3227,25 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'configuration'">
+      <div class="admin-quick-actions">
+        <strong>Actions rapides :</strong>
+        <button
+          class="button button-secondary button-small"
+          type="button"
+          :disabled="!containerRestartEnabled || requestingContainerRestart"
+          :title="containerRestartEnabled ? undefined : 'Disponible lorsque le redémarrage du conteneur est activé sur le serveur'"
+          @click="restartContainer"
+        >
+          <RotateCcw :size="16" aria-hidden="true" />
+          Redémarrer le conteneur
+        </button>
+      </div>
+      <ContainerRestartModal
+        v-if="restartInstanceId"
+        :instance-id="restartInstanceId"
+        @ready="reloadAfterRestart"
+        @close="closeRestartModal"
+      />
       <details
         class="panel admin-accordion-panel admin-email-configuration"
         :open="openConfigurationPanel === 'email'"
@@ -3514,7 +3564,7 @@ onUnmounted(() => {
               <button
                 class="button button-secondary button-small admin-other-sync-force-button"
                 type="button"
-                :disabled="forcingOtherSyncKey !== null || savingOtherSyncKey === setting.key"
+                :disabled="maintenancePending || forcingOtherSyncKey !== null || savingOtherSyncKey === setting.key"
                 @click="forceOtherSync(setting)"
               >
                 <RefreshCw :size="15" :class="{ spinning: forcingOtherSyncKey === setting.key }" />
@@ -3590,7 +3640,7 @@ onUnmounted(() => {
 
             <div class="notification-variable-list" aria-label="Variables disponibles">
               <span class="muted compact notification-variable-list-label">Variables du contenu :</span>
-              <span v-for="variable in meta.variables" :key="variable" class="notification-variable-item">
+              <span v-for="variable in getNotificationContentVariables(meta.key).map(variable => '{' + variable + '}')" :key="variable" class="notification-variable-item">
                 <code>{{ variable }}</code>
                 <small>{{ formatNotificationVariableDocumentation(meta.key, variable) }}</small>
               </span>
@@ -3606,8 +3656,8 @@ onUnmounted(() => {
 
             <details class="notification-condition-guide">
               <summary>Conditions « si / sinon si / sinon »</summary>
-              <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{elsif statut == "En cours"}}Texte sinon si{{else}}Texte sinon{{/if}}</code></p>
-              <p>Combinaisons : <code v-pre>{{if statut == "Réservé" AND (relative_date == "Aujourd’hui" OR relative_date == "Demain")}}Texte{{/if}}</code></p>
+              <p>Syntaxe : <code v-pre>{{if statut == "Réservé"}}Texte si oui{{elsif statut == "En cours"}}Texte sinon si{{else}}Texte sinon{{endif}}</code></p>
+              <p>Combinaisons : <code v-pre>{{if statut == "Réservé" AND (relative_date == "Aujourd’hui" OR relative_date == "Demain")}}Texte{{endif}}</code></p>
               <p class="muted compact">Ajoute autant de blocs <code v-pre>{{elsif variable == "valeur"}}</code> que nécessaire avant <code v-pre>{{else}}</code>. Les opérateurs <code>==</code> et <code>!=</code> sont acceptés. <code>AND</code> est prioritaire sur <code>OR</code> ; les parenthèses permettent de choisir les groupes à évaluer en premier. Les mots-clés logiques sont insensibles à la casse et les conditions restent imbriquables.</p>
               <button class="button button-secondary button-small" type="button" @click="insertNotificationCondition(meta.key)">
                 Ajouter une condition au contenu
@@ -4016,7 +4066,16 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="activeAdminTab === 'history'">
-      <article class="panel admin-notification-history-panel">
+      <div class="view-switcher" aria-label="Type d’historique">
+        <button type="button" :class="{ active: historySection === 'notifications' }" :aria-pressed="historySection === 'notifications'" @click="selectHistorySection('notifications')">
+          Notifications
+        </button>
+        <button type="button" :class="{ active: historySection === 'planning-sync' }" :aria-pressed="historySection === 'planning-sync'" @click="selectHistorySection('planning-sync')">
+          Synchronisations du planning
+        </button>
+      </div>
+      <PlanningSyncHistory v-if="historySection === 'planning-sync'" />
+      <article v-else class="panel admin-notification-history-panel">
         <div class="panel-heading">
           <div>
             <h2>🕘 Historique des notifications</h2>
