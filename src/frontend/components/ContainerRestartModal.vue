@@ -30,13 +30,13 @@ const waitForRestart = () => {
         return
       }
     } catch {
-      // Network and proxy errors are expected while the container is restarting.
+      // Network and proxy errors are expected while the application is restarting.
     } finally {
       window.clearTimeout(timeout)
     }
     if (disposed) return
     if (Date.now() >= deadline) {
-      error.value = getStatusErrorMessage(504, '4GMs n’est pas encore revenu. Vérifie l’état du conteneur dans Docker.')
+      error.value = getStatusErrorMessage(504, '4GMs n’est pas encore revenu. Vérifie l’état du serveur.')
       return
     }
     timer = window.setTimeout(poll, 1_500)
@@ -57,7 +57,7 @@ onUnmounted(() => {
       <h2 id="container-restart-title">Redémarrage de 4GMs</h2>
       <p v-if="!error" class="recording-progress-content" role="status">
         <LoaderCircle class="spinning" :size="22" aria-hidden="true" />
-        Patiente, la page s’actualisera quand le conteneur sera relancé.
+        Patiente, la page s’actualisera au retour du serveur.
       </p>
       <template v-else>
         <p role="alert">{{ error }}</p>

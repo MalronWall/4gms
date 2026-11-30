@@ -127,7 +127,7 @@ describe('settings feature reference', () => {
     expect(searchableCatalog).toContain('douze heures avant l’expiration')
     expect(searchableCatalog).toContain('dernier succès')
     expect(searchableCatalog).toContain('Historique des synchronisations du planning')
-    expect(searchableCatalog).toContain('Redémarrage du conteneur')
+    expect(searchableCatalog).toContain('Redémarrage de 4GMs')
     expect(searchableCatalog).toContain('même si l’application est fermée')
     expect(searchableCatalog).toContain('vrai clic extérieur')
     expect(searchableCatalog).toContain('zoom verrouillé à 100 %')

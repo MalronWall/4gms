@@ -685,7 +685,7 @@ L’onglet Admin sert également de banc de test : l’établissement est prére
 
 ## Configuration administrateur
 
-`Admin > Configuration` présente ses grandes sections sous forme de volets `details/summary` exclusifs et fermés par défaut pour conserver un écran compact. La ligne Actions rapides permet de redémarrer le conteneur et attend automatiquement la nouvelle instance avant de recharger la page. Le premier panneau configure l’envoi d’email et ses templates. La section de synchronisation regroupe toutes les actualisations automatiques dans une liste unique et éditable :
+`Admin > Configuration` présente ses grandes sections sous forme de volets `details/summary` exclusifs et fermés par défaut pour conserver un écran compact. La ligne Actions rapides permet de redémarrer 4GMs et attend automatiquement la nouvelle instance avant de recharger la page. Le premier panneau configure l’envoi d’email et ses templates. La section de synchronisation regroupe toutes les actualisations automatiques dans une liste unique et éditable :
 
 - Planning de la journée : `10 minutes` par défaut, avec la journée opérationnelle courante et `0` journée précédente en plus
 - Plannings en cache : `30 minutes` par défaut, pour `3` semaines calendaires au total et tous les GMs de chaque établissement
@@ -814,7 +814,7 @@ Le conteneur :
 
 ### Redémarrage depuis 4GMs
 
-L’image Docker active le bouton de redémarrage via APP_CONTAINER_RESTART=true. Docker relance le conteneur lorsque le processus 4GMs s’arrête. Docker Compose configure déjà restart: unless-stopped. Pour un autre déploiement, configure --restart=unless-stopped sur le conteneur. Le serveur n’a besoin ni du socket Docker ni d’un accès privilégié à l’hôte.
+L’action **Redémarrer 4GMs** relance le serveur au sein du conteneur. Le lanceur fourni dans l’image prend en charge ce redémarrage, sans configuration supplémentaire pour Docker Compose ou Unraid. La modale ferme l’attente et recharge la page dès que la nouvelle instance répond. Les arrêts demandés par Docker sont transmis au serveur et les sorties inattendues restent gérées par l’hôte.
 
 Les synchronisations manuelles, enregistrements avec photo et envois d’emails acceptés sont traités par la file SQLite. Le payload est chiffré puis effacé à la fin du traitement. L’application présente les résultats des opérations réalisées depuis un compte connecté jusqu’à sept jours après leur exécution. Sur l’écran Mot de passe oublié, la réponse générique préserve la confidentialité du compte. Les tâches en attente reprennent au démarrage. Si le serveur s’arrête pendant une mutation, son résultat est signalé comme incertain pour éviter une exécution en double.
 

@@ -800,15 +800,17 @@ onUnmounted(() => {
           </button>
         </nav>
 
-        <div class="topbar-account">
-          <span v-if="user.isAdmin" class="status-pill status-admin topbar-admin-pill" aria-label="Administrateur" title="Administrateur">
-            <ShieldCheck :size="15" />
-          </span>
-          <span class="account-email">{{ user.email }}</span>
-          <button class="button button-ghost button-small logout-button" type="button" @click="logout">
-            <LogOut :size="16" />
-            {{ user.isImpersonating ? 'Revenir Admin' : 'Déconnexion' }}
-          </button>
+        <div class="topbar-actions">
+          <div class="topbar-account">
+            <span v-if="user.isAdmin" class="status-pill status-admin topbar-admin-pill" aria-label="Administrateur" title="Administrateur">
+              <ShieldCheck :size="15" />
+            </span>
+            <span class="account-email">{{ user.email }}</span>
+            <button class="button button-ghost button-small logout-button" type="button" @click="logout">
+              <LogOut :size="16" />
+              {{ user.isImpersonating ? 'Revenir Admin' : 'Déconnexion' }}
+            </button>
+          </div>
           <button class="topbar-alert-button" type="button" @click="openAlerts()">
             <TriangleAlert :size="17" />
             <span>Alertes</span>

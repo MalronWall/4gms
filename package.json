@@ -1,6 +1,6 @@
 {
   "name": "4gms",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "npm run check && concurrently -k -n backend,frontend \"npm:dev:backend\" \"npm:dev:frontend\"",
-    "dev:backend": "tsx watch src/backend/server.ts",
+    "dev:backend": "tsx watch --include \"src/backend/**/*.ts\" src/backend/server.ts",
     "dev:frontend": "vite --config vite.config.ts",
     "typecheck": "vue-tsc --noEmit -p tsconfig.frontend.json && tsc --noEmit -p tsconfig.backend.json",
     "test": "vitest run --config vitest.config.ts",

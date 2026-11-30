@@ -28,8 +28,8 @@ export const registerContainerRestartRoutes = (
 
     if (!restartPending) {
       restartPending = true
-      logService.write('warning', 'server', 'Redémarrage du conteneur demandé', { userId: admin.id })
-      // Let the acknowledgement leave the socket before Docker restarts the main process.
+      logService.write('warning', 'server', 'Redémarrage de 4GMs demandé', { userId: admin.id })
+      // Let the acknowledgement leave the socket before the launcher restarts the application process.
       const timer = setTimeout(restart, 750)
       timer.unref()
     }

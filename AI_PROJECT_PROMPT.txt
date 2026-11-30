@@ -69,7 +69,7 @@ Ne crée pas de tag Git sauf demande explicite. La publication Docker est automa
 - l’application verrouille son échelle à 100 % (pinch, double tap, molette et raccourcis de zoom), utilise toute la hauteur dynamique disponible sur iPhone/PWA avec `viewport-fit=cover` et respecte les safe areas ; maintenir les champs tactiles à au moins 16 px pour éviter le zoom automatique iOS au focus.
 - tous les `textarea` reprennent la même direction artistique que les autres champs : surface, bordure, arrondi, couleurs, placeholder et anneau de focus communs, avec redimensionnement vertical lorsque le contenu le nécessite.
 - Sur PC, les onglets de navigation principaux sont en haut.
-- Sur mobile, conserver une navigation adaptée mobile-first.
+- Sur mobile, conserver une navigation adaptée mobile-first. Garder Alertes et le badge Admin sur la même ligne en réservant à chaque groupe sa propre place dans l’en-tête.
 - Palette principale sombre, bordeaux/rouge inspirée Netflix avec accents jaunes lorsque cela correspond à l'interface existante.
 - Respecte le thème clair déjà prévu dans le projet.
 - Chaque page, vue, tab et modale possède obligatoirement une route canonique restaurable au rechargement et avec précédent/suivant. Toute future évolution qui ajoute un de ces écrans doit mettre à jour le routeur History API et ses tests dans le même changement ; ne jamais laisser un écran important piloté uniquement par un `ref` Vue.
@@ -586,7 +586,7 @@ Docker :
 - le serveur de développement Vite utilise 5173 uniquement en développement ;
 - le conteneur de production écoute sur 3000 ;
 - sur Unraid, un Host Port différent peut pointer vers le Container Port 3000.
-- Admin > Configuration affiche Actions rapides et Redémarrer le conteneur au-dessus du premier panneau. La modale /admin/configuration?modal=container-restart conserve l’identifiant de l’instance précédente et actualise la page après détection d’un nouveau démarrage. L’image Docker active la commande via APP_CONTAINER_RESTART et s’appuie sur la politique Docker unless-stopped, sans monter le socket Docker.
+- Admin > Configuration affiche Actions rapides et Redémarrer 4GMs au-dessus du premier panneau. La modale /admin/configuration?modal=container-restart conserve l’identifiant de l’instance précédente et actualise la page après détection d’un nouveau démarrage. Le lanceur de 4GMs relance son processus serveur dans le même conteneur après une demande admin. Il transmet les signaux d’arrêt et laisse l’hôte gérer les sorties inattendues. Aucun paramètre supplémentaire ni accès au socket Docker ne sont requis.
 
 Unraid conseillé :
 - `/mnt/user/appdata/4gms` monté vers `/data` ;

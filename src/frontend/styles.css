@@ -578,10 +578,17 @@ h3 {
   font-size: 0.8rem;
 }
 
+.topbar-actions,
 .topbar-account {
   display: flex;
   align-items: center;
+  min-width: 0;
   gap: 4px;
+}
+
+.topbar-account .logout-button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .account-email {
@@ -1197,7 +1204,7 @@ h3 {
     font-size: 0.84rem;
   }
 
-  .topbar-account {
+  .topbar-actions {
     margin-left: auto;
   }
 
@@ -3348,15 +3355,8 @@ h3 {
   backdrop-filter: blur(6px);
 }
 
-.topbar-inner {
-  position: relative;
-}
-
 .topbar-alert-button {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -3364,7 +3364,7 @@ h3 {
   padding: 7px 12px;
   border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border));
   border-radius: 11px;
-  background: color-mix(in srgb, var(--primary-soft) 75%, #111113);
+  background: color-mix(in srgb, var(--primary-soft) 82%, var(--surface-raised));
   color: var(--text);
   font-weight: 800;
 }
@@ -3695,18 +3695,6 @@ h3 {
   min-width: 150px;
 }
 
-@media (max-width: 979px) {
-  .topbar-alert-button span {
-    display: none;
-  }
-
-  .topbar-alert-button {
-    width: 40px;
-    padding-inline: 0;
-    justify-content: center;
-  }
-}
-
 @media (max-width: 560px) {
   .stats-title-block {
     padding-right: 128px;
@@ -3941,15 +3929,6 @@ h3 {
 
 .notification-settings-location-title small {
   color: var(--text-muted);
-}
-
-.topbar-alert-button {
-  position: static;
-  left: auto;
-  top: auto;
-  transform: none;
-  flex: 0 0 auto;
-  background: color-mix(in srgb, var(--primary-soft) 82%, var(--surface-raised));
 }
 
 .admin-impersonation-toolbar,
@@ -4190,17 +4169,40 @@ h3 {
 }
 
 @media (max-width: 979px) {
-  .topbar-alert-button span {
-    display: inline;
+  .topbar-inner {
+    display: grid;
+    grid-template-areas: "brand alerts account";
+    grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr);
+    padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right));
+  }
+
+  .brand-info-trigger {
+    grid-area: brand;
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .brand-logo-header {
+    max-width: 100%;
+  }
+
+  .topbar-actions {
+    display: contents;
   }
 
   .topbar-alert-button {
-    width: auto;
+    grid-area: alerts;
+    justify-content: center;
     padding-inline: 9px;
+    white-space: nowrap;
   }
 
   .topbar-account {
+    grid-area: account;
+    justify-self: end;
     gap: 6px;
+    white-space: nowrap;
   }
 }
 
@@ -4271,7 +4273,7 @@ h3 {
 @media (max-width: 420px) {
   .topbar-inner {
     gap: 5px;
-    padding-inline: 8px;
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
   }
 
   .brand-logo-header {
@@ -4590,15 +4592,6 @@ h3 {
 :root[data-theme-background='light'] .view-switcher button.active:focus-visible {
   background: color-mix(in srgb, var(--primary) 18%, var(--surface));
   color: var(--primary);
-}
-
-@media (max-width: 979px) {
-  .topbar-alert-button {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-  }
 }
 
 @media (max-width: 600px) {

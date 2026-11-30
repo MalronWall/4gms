@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 const read = (file: string) => readFileSync(file, 'utf8')
 
 describe('v1.0 UX regressions', () => {
-  it('centers Alerts in the mobile header while preserving its label', () => {
+  it('reserves separate grid areas for Alerts and the account controls on mobile', () => {
     const app = read('src/frontend/App.vue')
     const styles = read('src/frontend/styles.css')
     const logoutIndex = app.indexOf('logout-button')
@@ -13,7 +13,11 @@ describe('v1.0 UX regressions', () => {
     expect(logoutIndex).toBeGreaterThan(-1)
     expect(alertsIndex).toBeGreaterThan(logoutIndex)
     expect(app).toContain('<span>Alertes</span>')
-    expect(styles).toMatch(/@media \(max-width: 979px\)[\s\S]*?\.topbar-alert-button \{[\s\S]*?position: absolute;[\s\S]*?left: 50%;[\s\S]*?top: 50%;[\s\S]*?transform: translate\(-50%, -50%\);/)
+    expect(styles).toContain('grid-template-areas: "brand alerts account"')
+    expect(styles).toContain('grid-template-columns: minmax(0, 1fr) max-content minmax(max-content, 1fr)')
+    expect(styles).toMatch(/\.topbar-alert-button \{\s*grid-area: alerts;/)
+    expect(styles).toMatch(/\.topbar-account \{\s*grid-area: account;/)
+    expect(styles).not.toMatch(/\.topbar-alert-button \{[^}]*position: absolute;/)
   })
 
   it('keeps reservation notifications first without the removed establishment status chip or operational-day wording', () => {

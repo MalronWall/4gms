@@ -2300,23 +2300,13 @@ const executeExternalStatsApi = async () => {
 // Pretty-print one API response without mutating the returned JSON.
 const formatExternalApiJson = (value: unknown) => JSON.stringify(value, null, 2)
 
-const containerRestartEnabled = ref(false)
 const requestingContainerRestart = ref(false)
 const restartInstanceId = ref('')
 const historySection = ref(getCurrentAppRoute().url.searchParams.get('section') === 'planning-sync' ? 'planning-sync' : 'notifications')
 const maintenancePending = computed(() => pendingBackgroundTasks.value.some(task => task.kind === 'maintenance'))
 
-const loadContainerStatus = async () => {
-  try {
-    const result = await apiRequest<{ enabled: boolean }>('/api/admin/container', { cache: 'no-store' })
-    containerRestartEnabled.value = result.enabled
-  } catch {
-    containerRestartEnabled.value = false
-  }
-}
-
 const restartContainer = async () => {
-  if (!containerRestartEnabled.value || requestingContainerRestart.value) return
+  if (requestingContainerRestart.value) return
   requestingContainerRestart.value = true
   error.value = ''
   try {
@@ -2324,7 +2314,7 @@ const restartContainer = async () => {
     if (getCurrentAppRoute().appTab !== 'admin' || getCurrentAppRoute().adminTab !== 'configuration') return
     openRouteModal('container-restart', { instanceId })
   } catch (caughtError) {
-    error.value = getApiErrorMessage(caughtError, 'Impossible de redémarrer le conteneur')
+    error.value = getApiErrorMessage(caughtError, 'Impossible de redémarrer 4GMs')
   } finally {
     requestingContainerRestart.value = false
   }
@@ -2348,7 +2338,7 @@ const loadAdminTab = async (tab: AdminTab) => {
   if (tab === 'accounts') {
     await loadUsers()
   } else if (tab === 'configuration') {
-    await Promise.all([loadConfigurationSettings(), loadEmailConfiguration(), loadUsers(), loadContainerStatus()])
+    await Promise.all([loadConfigurationSettings(), loadEmailConfiguration(), loadUsers()])
   } else if (tab === 'api') {
     await loadExternalApi()
   } else if (tab === 'feedback') {
@@ -3232,12 +3222,11 @@ onUnmounted(() => {
         <button
           class="button button-secondary button-small"
           type="button"
-          :disabled="!containerRestartEnabled || requestingContainerRestart"
-          :title="containerRestartEnabled ? undefined : 'Disponible lorsque le redémarrage du conteneur est activé sur le serveur'"
+          :disabled="requestingContainerRestart"
           @click="restartContainer"
         >
           <RotateCcw :size="16" aria-hidden="true" />
-          Redémarrer le conteneur
+          Redémarrer 4GMs
         </button>
       </div>
       <ContainerRestartModal
