@@ -6,6 +6,7 @@ export type RouteModal =
   | 'availability'
   | 'unrecorded-sessions'
   | 'record-session'
+  | 'ignore-session'
   | 'full-planning'
   | 'full-planning-booking'
   | 'add-affiliation'
@@ -40,6 +41,7 @@ export const ROUTE_MODALS = new Set<RouteModal>([
   'availability',
   'unrecorded-sessions',
   'record-session',
+  'ignore-session',
   'full-planning',
   'full-planning-booking',
   'add-affiliation',

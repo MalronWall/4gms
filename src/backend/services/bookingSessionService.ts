@@ -136,7 +136,11 @@ export const listUserUnrecordedSessions = (
 
   const aliases = new Set(resolveGmExternalIds(listGmMembers(database, locationId), selectedGmId))
   const { range, items: candidates } = listUnrecordedSessionCandidates(database, locationId, timezone, now)
+  const ignored = new Set((database.prepare(
+    'SELECT booking_id FROM ignored_recordings WHERE user_id = ? AND location_id = ?'
+  ).all(userId, locationId) as { booking_id: string }[]).map(row => row.booking_id))
   const items = candidates
+    .filter(item => !item.bookingId || !ignored.has(item.bookingId))
     .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
     .filter(item => {
       const effectiveEnd = (item.end || item.start).replace(' ', 'T').slice(0, 19)

@@ -4,6 +4,7 @@ import webpush from 'web-push'
 import {
   createNotificationHistoryEntry,
   invalidatePushSubscription,
+  getUserPrimaryColor,
   getUserPlanningPreferences,
   listPushSubscriptionsForUser,
   MISSING_PUSH_DEVICE_ERROR_MESSAGE,
@@ -164,7 +165,7 @@ export class NotificationService {
             p256dh: subscription.p256dh,
             auth: subscription.auth
           }
-        }, JSON.stringify(payload), {
+        }, JSON.stringify({ ...payload, primary: getUserPrimaryColor(this.database, userId) }), {
           TTL: Math.min(86_400, sessionTtl),
           urgency: 'high',
           timeout: 10_000

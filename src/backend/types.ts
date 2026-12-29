@@ -48,6 +48,7 @@ export interface AdminUserProfile {
 }
 
 export interface AdminPushDevice {
+  expiresAt?: string | null
   label: string
   updatedAt: string
 }

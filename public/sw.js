@@ -63,13 +63,42 @@ self.addEventListener('fetch', event => {
   )
 })
 
+// Render the same white mark for every category, with a transparent Android badge.
+const notificationMark = async (primary, badge = false) => {
+  try {
+    const canvas = new OffscreenCanvas(192, 192)
+    const ctx = canvas.getContext('2d')
+    const colors = { red: '#981b2b', purple: '#6d3ac7', orange: '#b95b16', green: '#18754f', blue: '#285f9f' }
+    ctx.scale(1.5, 1.5)
+    if (!badge) {
+      ctx.fillStyle = colors[primary] || colors.red
+      ctx.fillRect(0, 0, 128, 128)
+    }
+    ctx.fillStyle = ctx.strokeStyle = '#fff'
+    ctx.fill(new Path2D('M7 77 30 39h16v37h9v14h-9v15H31V90H7V77Zm24-1V58L20 76h11Z'))
+    ctx.lineWidth = 9
+    ctx.beginPath()
+    ctx.arc(89, 69, 29, 0, 2 * Math.PI)
+    ctx.stroke()
+    ctx.fillRect(81, 23, 16, 8)
+    ctx.fillRect(86, 30, 6, 9)
+    ctx.lineWidth = 5
+    ctx.lineCap = 'round'
+    ctx.stroke(new Path2D('M89 69L102 54M111 45L117 38'))
+    const bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())
+    return 'data:image/png;base64,' + btoa(String.fromCharCode(...bytes))
+  } catch {
+    return badge ? NOTIFICATION_BADGE : '/icons/icon-192.png'
+  }
+}
+
 // Use a consistent monochrome badge and replace only repeated pushes for the same event.
 const displayPushNotification = async (payload, actions) => {
   const tag = typeof payload.tag === 'string' && payload.tag ? payload.tag : '4gms-planning'
   await self.registration.showNotification(payload.title, {
     body: payload.body,
-    icon: '/icons/icon-192.png',
-    badge: NOTIFICATION_BADGE,
+    icon: await notificationMark(payload.primary),
+    badge: await notificationMark(payload.primary, true),
     tag,
     renotify: true,
     requireInteraction: payload.requireInteraction === true,

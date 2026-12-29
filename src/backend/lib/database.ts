@@ -460,6 +460,13 @@ export const createDatabase = (dataDir: string) => {
     CREATE INDEX IF NOT EXISTS idx_session_reminder_delivery_v3_cleanup
       ON session_reminder_deliveries_v3(COALESCE(delivered_at, last_attempt_at));
 
+    CREATE TABLE IF NOT EXISTS ignored_recordings (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      location_id INTEGER NOT NULL REFERENCES escape_locations(id) ON DELETE CASCADE,
+      booking_id TEXT NOT NULL,
+      PRIMARY KEY (user_id, location_id, booking_id)
+    );
+
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
@@ -2058,7 +2065,7 @@ export const listAdminUsers = (database: AppDatabase): AdminUser[] => {
     ORDER BY location_id ASC
   `)
   const deviceQuery = database.prepare(`
-    SELECT push.device_label AS label, push.updated_at AS updatedAt
+    SELECT push.device_label AS label, push.updated_at AS updatedAt, push.provider_expires_at AS expiresAt
     FROM push_subscriptions AS push LEFT JOIN sessions AS session ON session.token_hash = push.session_hash
     WHERE push.user_id = @userId AND ${ACTIVE_PUSH_DEVICE}
     ORDER BY push.updated_at DESC, push.id DESC

@@ -297,6 +297,19 @@ export const registerPlanningSessionRoutes = (
     }
   })
 
+  app.post<{ Params: LocationIdParams; Body: { bookingId?: string } }>('/api/planning/locations/:id/unrecorded-sessions/ignore', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+    if (!user) return
+    const locationId = parseLocationId(request.params.id)
+    requireSessionAccess(database, user, locationId, false)
+    const bookingId = request.body?.bookingId
+    if (!bookingId || !listUserUnrecordedSessions(database, user.id, locationId, timezone).items.some(item => item.bookingId === bookingId)) {
+      return reply.code(404).send({ message: 'Session introuvable' })
+    }
+    database.prepare('INSERT OR IGNORE INTO ignored_recordings (user_id, location_id, booking_id) VALUES (?, ?, ?)').run(user.id, locationId, bookingId)
+    return { success: true }
+  })
+
   app.get<{ Params: LocationIdParams }>('/api/planning/locations/:id/unrecorded-sessions', async (request, reply) => {
     const user = requireUser(database, request, reply)
     if (!user) return

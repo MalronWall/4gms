@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { Check, CheckCircle2, LoaderCircle, PhoneCall, Plus, X } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Check, CheckCircle2, LoaderCircle, PhoneCall, Plus, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import { pendingBackgroundTasks, submitBackgroundTask } from '../backgroundTasks'
 import AppAlert from '../components/AppAlert.vue'
@@ -76,6 +76,36 @@ const dayStartHour = ref<0 | 6>(6)
 const reservedOnly = ref(false)
 const hidePast = ref(false)
 const tableViewAvailable = ref(isPlanningTableViewAvailable(window.innerWidth))
+const ignoredCandidate = ref<PlanningItem | null>(null)
+const ignoreBusy = ref(false)
+const ignoreError = ref('')
+const showIgnoreDialog = (item: PlanningItem) => {
+  if (!item.bookingId) return
+  ignoredCandidate.value = item
+  openRouteModal('ignore-session', { locationId: selectedLocationId.value, bookingId: item.bookingId })
+}
+const cancelIgnore = () => {
+  ignoredCandidate.value = null
+  openRouteModal('unrecorded-sessions', { locationId: selectedLocationId.value })
+}
+const confirmIgnore = async () => {
+  const item = ignoredCandidate.value
+  const locationId = selectedLocationId.value
+  if (!item?.bookingId || ignoreBusy.value) return
+  ignoreBusy.value = true
+  try {
+    await apiRequest(`/api/planning/locations/${locationId}/unrecorded-sessions/ignore`, {
+      method: 'POST', body: JSON.stringify({ bookingId: item.bookingId })
+    })
+    if (locationId !== selectedLocationId.value) return
+    unrecordedGames.value = unrecordedGames.value.filter(game => game.bookingId !== item.bookingId)
+    if (ignoredCandidate.value?.bookingId === item.bookingId) cancelIgnore()
+  } catch (error) {
+    ignoreError.value = getApiErrorMessage(error, 'Impossible d’ignorer cette session')
+  } finally {
+    ignoreBusy.value = false
+  }
+}
 const unrecordedGamesModalOpen = ref(false)
 const unrecordedGames = ref<PlanningItem[]>([])
 const unrecordedGamesLoading = ref(false)
@@ -1302,6 +1332,15 @@ const changeAvailabilityDate = async () => {
   await loadAvailability()
 }
 
+const shiftAvailabilityDay = async (delta: number) => {
+  if (!availabilityDate.value || availabilityLoading.value || availabilitySaving.value) return
+  const date = new Date(availabilityDate.value + 'T00:00:00Z')
+  if (!Number.isFinite(date.getTime())) return
+  date.setUTCDate(date.getUTCDate() + delta)
+  availabilityDate.value = date.toISOString().slice(0, 10)
+  await changeAvailabilityDate()
+}
+
 // Create or update the current availability slot through the connected user's 4escape account.
 const saveAvailability = async () => {
   const location = selectedLocation.value
@@ -2027,6 +2066,8 @@ const handleRealtimeUpdate = (event: Event) => {
 // Restore every Planning workflow from its canonical modal route, including direct invitation links.
 const handlePlanningRouteChanged = async (event?: Event) => {
   const route = (event as CustomEvent<AppRoute> | undefined)?.detail || getCurrentAppRoute()
+  if (route.modal !== 'ignore-session') ignoredCandidate.value = null
+  ignoreError.value = ''
 
   if (route.appTab !== 'planning' || loadingInitial.value) {
     if (route.appTab !== 'planning') {
@@ -2147,7 +2188,7 @@ const handlePlanningRouteChanged = async (event?: Event) => {
 
   availabilityModalOpen.value = false
 
-  if (route.modal === 'unrecorded-sessions' || route.modal === 'record-session') {
+  if (route.modal === 'unrecorded-sessions' || route.modal === 'record-session' || route.modal === 'ignore-session') {
     if (!selectedLocation.value?.verifiedAt || !selectedLocation.value.selectedGmId) {
       closeRouteModal()
       return
@@ -2156,6 +2197,12 @@ const handlePlanningRouteChanged = async (event?: Event) => {
     unrecordedGamesModalOpen.value = true
     if (!unrecordedGamesLoading.value) await loadUnrecordedGames(selectedLocationId.value, true)
 
+    if (route.modal === 'ignore-session') {
+      selectedRecordingItem.value = null
+      ignoredCandidate.value = unrecordedGames.value.find(game => game.bookingId === route.url.searchParams.get('bookingId')) ?? null
+      if (!ignoredCandidate.value) cancelIgnore()
+      return
+    }
     if (route.modal === 'record-session') {
       const bookingId = route.url.searchParams.get('bookingId') || ''
       const item = unrecordedGames.value.find(candidate => candidate.bookingId === bookingId || candidate.cacheKey === bookingId)
@@ -2240,7 +2287,7 @@ onUnmounted(() => {
     <AppAlert v-if="recordingSubmitting" type="warning" :persistent="false" :auto-dismiss="false">
       <span class="recording-progress-content">
         <LoaderCircle class="spinning" :size="19" aria-hidden="true" />
-        <span>Transmission au serveur en cours…</span>
+        <span>Transmission au serveur en cours…<br>Veuillez patienter...</span>
       </span>
     </AppAlert>
 
@@ -2727,6 +2774,7 @@ onUnmounted(() => {
                       title="Enregistrer cette session"
                       @click="openSessionRecording(item)"
                     ><Check :size="18" aria-hidden="true" /></button>
+                    <button v-if="item.bookingId" type="button" class="planning-record-session-button ignore-session" title="Ignorer cette session" :aria-label="'Ignorer la session ' + item.roomName" @click="showIgnoreDialog(item)"><X :size="18" /></button>
                   </span>
                 </div>
                 <dl class="schedule-details dynamic-details">
@@ -2775,6 +2823,7 @@ onUnmounted(() => {
                         <button class="planning-record-session-button" type="button" :aria-label="`Enregistrer la session ${item.roomName} à ${formatTime(item.start)}`" title="Enregistrer cette session" @click="openSessionRecording(item)">
                           <Check :size="18" aria-hidden="true" />
                         </button>
+                    <button v-if="item.bookingId" type="button" class="planning-record-session-button ignore-session" title="Ignorer cette session" :aria-label="'Ignorer la session ' + item.roomName" @click="showIgnoreDialog(item)"><X :size="18" /></button>
                       </td>
                       <td v-if="visibleFieldSet.has('start')"><strong>{{ formatTime(item.start) }}</strong></td>
                       <td v-for="field in tableFields" :key="field">
@@ -2814,6 +2863,7 @@ onUnmounted(() => {
                   <button class="planning-record-session-button timeline-record-session-button" type="button" :aria-label="`Enregistrer la session ${item.roomName} à ${formatTime(item.start)}`" title="Enregistrer cette session" @click="openSessionRecording(item)">
                     <Check :size="18" aria-hidden="true" />
                   </button>
+                    <button v-if="item.bookingId" type="button" class="planning-record-session-button ignore-session" title="Ignorer cette session" :aria-label="'Ignorer la session ' + item.roomName" @click="showIgnoreDialog(item)"><X :size="18" /></button>
                 </div>
                 <div class="timeline-content">
                   <div class="timeline-main">
@@ -2846,6 +2896,19 @@ onUnmounted(() => {
           <strong>Toutes tes parties des deux dernières semaines sont enregistrées.</strong>
         </div>
 
+      </article>
+    </div>
+
+    <div v-if="ignoredCandidate" class="modal-overlay ignore-overlay" role="alertdialog" aria-modal="true" aria-labelledby="ignore-title" @keydown.esc="cancelIgnore">
+      <article class="modal-card">
+        <h2 id="ignore-title">Ignorer cette session ?</h2>
+        <strong>{{ ignoredCandidate.roomName }} · {{ formatDay(ignoredCandidate.start.slice(0, 10)) }} à {{ formatTime(ignoredCandidate.start) }}</strong>
+        <p>Cette partie disparaîtra définitivement de tes rappels. Elle restera dans le planning et les statistiques. Les autres GM ne seront pas affectés.</p>
+        <p v-if="ignoreError" role="alert">{{ ignoreError }}</p>
+        <div class="modal-actions">
+          <button class="button button-secondary" :disabled="ignoreBusy" @click="cancelIgnore">Annuler</button>
+          <button class="button ignore-session" :disabled="ignoreBusy" @click="confirmIgnore">Ignorer définitivement</button>
+        </div>
       </article>
     </div>
 
@@ -2897,10 +2960,14 @@ onUnmounted(() => {
 
         <div class="field availability-date-field" :class="{ 'is-disabled': availabilityLoading }">
           <span class="availability-picker-label" @pointerdown="closeNativeDatePickerFromLabel">Jour</span>
-          <span class="availability-date-picker">
+          <div class="availability-day-controls">
+            <button type="button" class="icon-button" aria-label="Jour précédent" :disabled="availabilityLoading || availabilitySaving" @click="shiftAvailabilityDay(-1)"><ChevronLeft :size="18" /></button>
+            <span class="availability-date-picker">
             <span class="availability-date-weekday" aria-hidden="true">{{ formatAvailabilityWeekday(availabilityDate) }}</span>
             <input v-model="availabilityDate" type="date" aria-label="Jour de disponibilité" :disabled="availabilityLoading" @pointerdown="toggleNativeDatePickerOnPointerDown" @click="openNativeDatePickerOnClick" @keydown="blockAvailabilityDateKeyboardInput" @paste.prevent @blur="finishNativeDatePickerInteraction" @change="finishNativeDatePickerInteraction($event); changeAvailabilityDate()">
           </span>
+            <button type="button" class="icon-button" aria-label="Jour suivant" :disabled="availabilityLoading || availabilitySaving" @click="shiftAvailabilityDay(1)"><ChevronRight :size="18" /></button>
+          </div>
         </div>
 
         <p v-if="availabilityLoading" class="muted">Chargement des disponibilités avec ton compte 4escape…</p>

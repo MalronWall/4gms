@@ -3080,6 +3080,10 @@ onUnmounted(() => {
                 <tr v-for="account in paginatedUsers" :key="account.id">
                   <td>
                     <strong class="admin-account-email" :title="account.email">{{ account.email }}</strong>
+                    <small v-for="(device, index) in account.pushDevices" :key="index" class="device-registration">
+                      <b>{{ device.label }}</b> · Dernière inscription {{ formatDateTime(device.updatedAt) }}
+                      <br>Expiration {{ device.expiresAt ? formatDateTime(device.expiresAt) : 'Inconnue' }}
+                    </small>
                     <span v-if="account.isCurrent" class="status-pill status-admin admin-account-self-pill">Toi</span>
                   </td>
                   <td><span class="admin-account-role">{{ account.isAdmin ? 'Admin' : 'Utilisateur' }}</span></td>
@@ -3209,7 +3213,7 @@ onUnmounted(() => {
                   <dt>Appareils</dt>
                   <dd>
                     <span v-if="editingUser.pushDevices.length" class="compact-chip-list">
-                      <span v-for="device in editingUser.pushDevices" :key="`${device.label}-${device.updatedAt}`" class="compact-chip" :title="formatDateTime(device.updatedAt)">{{ device.label }}</span>
+                      <span v-for="device in editingUser.pushDevices" :key="`${device.label}-${device.updatedAt}`" class="compact-chip" :title="formatDateTime(device.updatedAt)">{{ device.label }} · Inscription {{ formatDateTime(device.updatedAt) }} · Expiration {{ device.expiresAt ? formatDateTime(device.expiresAt) : 'Inconnue' }}</span>
                     </span>
                     <span v-else>Aucun</span>
                   </dd>

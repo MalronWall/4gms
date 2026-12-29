@@ -8726,3 +8726,13 @@ h3 {
   width: 36px;
   min-width: 36px;
 }
+
+.device-registration { display:block; margin-top:.4rem; overflow-wrap:anywhere; white-space:normal; }
+.availability-day-controls { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:.3rem; }
+.stats-compensation-modal.modal-card { display:flex; flex-direction:column; overflow:hidden; }
+.stats-compensation-modal > :not(.estimate-scroll) { flex-shrink:0; }
+.estimate-scroll { display:grid; gap:1rem; overflow-y:auto; min-height:0; padding:3px; }
+
+button.ignore-session { background:transparent; color:#e98824; border:1px solid currentColor; margin:2px; }
+.modal-overlay.ignore-overlay { z-index:9999; }
+.ignore-overlay .modal-card { max-width:28rem; }

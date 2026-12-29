@@ -755,6 +755,7 @@ onUnmounted(() => {
           <button class="icon-button" type="button" aria-label="Fermer" @click="closeCompensation"><X :size="20" /></button>
         </div>
 
+        <div class="estimate-scroll">
         <label class="field stats-bulk-rate-field">
           <span>Tarif à appliquer à toutes les salles</span>
           <div class="stats-bulk-rate-controls">
@@ -787,6 +788,7 @@ onUnmounted(() => {
 
         <AppAlert v-if="compensationDraft.rooms.length === 0" type="warning">Aucune salle n’est encore connue. Lance une synchronisation Stats ou Planning afin de charger le catalogue complet des salles.</AppAlert>
 
+        </div>
         <div class="modal-actions">
           <button class="button button-secondary" type="button" @click="closeCompensation">Annuler</button>
           <button class="button button-primary" type="button" :disabled="savingCompensation" @click="saveCompensation">

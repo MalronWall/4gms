@@ -691,7 +691,7 @@ onUnmounted(() => {
       </button>
     </div>
   </div>
-  <AppAlert v-for="task in pendingBackgroundTasks" :key="task.id" type="warning" :persistent="false" :auto-dismiss="false">
+  <AppAlert v-for="task in pendingBackgroundTasks" :key="task.id" :type="task.kind === 'booking-session' ? 'success' : 'warning'" :persistent="false" :auto-dismiss="false">
     <span class="recording-progress-content">
       <LoaderCircle class="spinning" :size="19" aria-hidden="true" />
       <span>{{ backgroundTaskLabels[task.kind] }}. Le serveur a reçu la demande. Tu peux fermer l’application.</span>
