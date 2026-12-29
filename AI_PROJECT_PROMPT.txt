@@ -520,6 +520,7 @@ Retours :
 - côté Admin : Retours entre Configuration et Logs ;
 - badge du nombre non traité ;
 - chaque bouton de filtre de statut affiche au-dessus de lui le nombre de retours correspondant ;
+- Dans Admin > Retours, le bouton d’action rapide copie le titre facultatif et le message séparés par une ligne vide avant de passer de Nouveau ou Backlog à En cours. Si la copie échoue, le statut reste inchangé. Les actions suivantes passent de En cours à À vérifier puis à Traité sans modifier le presse-papiers. Seul le bouton de détail reste disponible pour un retour traité.
 - statuts administrables affichés dans cet ordre : Backlog / En cours / À vérifier / Traité ; les nouveaux retours utilisateur restent dans leur état initial jusqu'au triage ;
 - Backlog désature visuellement la ligne, En cours remplace l'ancien libellé « À traiter », À vérifier utilise un bleu outlined dans la modale et une ligne bleue, et Traité reste l'état résolu ;
 - suppression possible ;

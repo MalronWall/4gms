@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { BellRing, ChevronDown, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, Smartphone, X } from 'lucide-vue-next'
+import { BellRing, ChevronDown, CircleCheck, ClipboardCheck, Copy, Eye, EyeOff, Info, RefreshCw, RotateCcw, Save, Send, Share2, Smartphone, X } from 'lucide-vue-next'
 import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../api'
 import { pendingBackgroundTasks, submitBackgroundTask } from '../backgroundTasks'
 import ContainerRestartModal from '../components/ContainerRestartModal.vue'
@@ -1171,19 +1171,18 @@ const createAdminFeedback = async () => {
 }
 
 // Update one feedback status or remove it permanently.
-const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'delete') => {
+const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'delete', fromList = false) => {
   updatingFeedbackId.value = entry.id
   try {
     if (action === 'delete') {
       await apiRequest(`/api/admin/feedback/${entry.id}`, { method: 'DELETE' })
-      feedbackModalId.value = null
-      routedFeedbackEntry.value = null
-      closeRouteModal()
     } else {
       await apiRequest<{ feedback: FeedbackEntry }>(`/api/admin/feedback/${entry.id}`, {
         method: 'PUT',
         body: JSON.stringify({ status: action })
       })
+    }
+    if (!fromList) {
       feedbackModalId.value = null
       routedFeedbackEntry.value = null
       closeRouteModal()
@@ -1191,6 +1190,36 @@ const updateFeedback = async (entry: FeedbackEntry, action: FeedbackStatus | 'de
     await loadFeedback()
   } catch (caughtError) {
     error.value = getApiErrorMessage(caughtError, 'Impossible de modifier ce retour')
+  } finally {
+    updatingFeedbackId.value = null
+  }
+}
+
+// Keep clipboard access inside the user gesture and advance only after a successful copy.
+const startFeedback = { next: 'in_progress', icon: Copy, label: 'Copier le titre et le message et passer en cours' } as const
+const feedbackActions = {
+  pending: startFeedback,
+  backlog: startFeedback,
+  in_progress: { next: 'to_check', icon: ClipboardCheck, label: 'Passer au statut « À vérifier »' },
+  to_check: { next: 'resolved', icon: CircleCheck, label: 'Marquer comme traité' },
+  resolved: null
+} as const
+
+const advanceFeedback = async (entry: FeedbackEntry) => {
+  const action = feedbackActions[entry.status]
+  if (!action || updatingFeedbackId.value !== null) return
+
+  updatingFeedbackId.value = entry.id
+  error.value = ''
+  message.value = ''
+  try {
+    if (action.next === 'in_progress') {
+      await copyText([entry.title, entry.message].filter(Boolean).join('\n\n'))
+      message.value = 'Retour copié.'
+    }
+    await updateFeedback(entry, action.next, true)
+  } catch {
+    error.value = 'Copie impossible. Le statut du retour reste inchangé.'
   } finally {
     updatingFeedbackId.value = null
   }
@@ -3993,7 +4022,22 @@ onUnmounted(() => {
                   <span class="admin-feedback-list-meta">{{ formatFeedbackDate(entry.createdAt) }} · {{ entry.email }}</span>
                 </td>
                 <td><span class="status-pill">{{ formatFeedbackStatus(entry.status) }}</span></td>
-                <td><button class="icon-button" type="button" aria-label="Voir le retour" @click.stop="openFeedbackDetails(entry)"><Eye :size="18" /></button></td>
+                <td>
+                  <div class="feedback-row-actions" @keydown.stop>
+                    <button
+                      v-if="feedbackActions[entry.status]"
+                      class="icon-button"
+                      type="button"
+                      :title="feedbackActions[entry.status]?.label"
+                      :aria-label="feedbackActions[entry.status]?.label"
+                      :disabled="updatingFeedbackId !== null || loadingFeedback"
+                      @click.stop="advanceFeedback(entry)"
+                    >
+                      <component :is="feedbackActions[entry.status]?.icon" :size="18" />
+                    </button>
+                    <button class="icon-button" type="button" aria-label="Voir le retour" @click.stop="openFeedbackDetails(entry)"><Eye :size="18" /></button>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>

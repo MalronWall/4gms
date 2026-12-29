@@ -5294,7 +5294,7 @@ h3 {
 
 .admin-feedback-table th:last-child,
 .admin-feedback-table td:last-child {
-  width: 52px;
+  width: 100px;
   padding-inline: 6px;
   border-radius: 0 12px 12px 0;
   text-align: center;
@@ -5547,7 +5547,7 @@ h3 {
 
   .admin-feedback-table th:last-child,
   .admin-feedback-table td:last-child {
-    width: 46px;
+    width: 92px;
   }
 
   .admin-feedback-modal-actions {
@@ -8714,4 +8714,15 @@ h3 {
 
 .container-restart-modal {
   max-width: 32rem;
+}
+
+.feedback-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.feedback-row-actions .icon-button {
+  width: 36px;
+  min-width: 36px;
 }
