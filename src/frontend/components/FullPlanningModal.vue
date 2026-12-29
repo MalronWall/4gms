@@ -500,6 +500,7 @@ onBeforeUnmount(() => {
         <small v-else-if="schedule?.source === '4escape'">Données consultées directement sur 4escape sans être enregistrées.</small>
       </div>
 
+      <div v-else-if="!items.length" class="full-planning-state">Aucun créneau pour ces lieux. Sélectionne « Tous les lieux » pour afficher la journée.</div>
       <template v-else>
         <p v-if="error" class="full-planning-state-error" role="alert">{{ error }}</p>
         <p v-if="schedule.source === 'stats'" class="full-planning-source-note">Historique chargé depuis les données Stats disponibles dans 4GMs.</p>
@@ -621,6 +622,7 @@ onBeforeUnmount(() => {
                     <button type="button" @click="emit('select', entry.item)">
                       <strong>{{ formatTime(entry.item.start) }}</strong>
                       <span>: {{ entry.counterpart }}</span>
+                      <span v-if="entry.item.isQuote" class="status-pill status-quote">Devis</span>
                       <span v-if="entry.item.isClosing" class="full-planning-list-closed-marker" aria-label="Créneau fermé"> ❌</span>
                       <span v-if="entry.item.availableOnCall === true" aria-label="En appel"> 📞</span>
                       <span v-if="isPlanningPaymentIncomplete(entry.item)" aria-label="Paiement incomplet"> 💲</span>

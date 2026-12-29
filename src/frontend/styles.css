@@ -8745,3 +8745,9 @@ button.ignore-session { background:transparent; color:#e98824; border:1px solid 
 .place-heading { padding:.35rem .6rem; text-align:left; background:var(--primary); color:white; }
 .status-pill.status-quote, .state-quote { background:#7236af; color:white; }
 .full-planning-order-comment, .planning-comment-line span, .planning-comment-field dd { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; text-align:left; }
+
+.planning-comment-line { display:block; white-space:normal; }
+.planning-comment-line strong { margin-right:.35rem; }
+.planning-comment-line span { display:inline; }
+button.ignore-session:is(:hover,:focus-visible) { background:#e9882422; outline-color:#e98824; }
+.full-planning-modal .state-quote { background-color:#7236af; color:#fff; }

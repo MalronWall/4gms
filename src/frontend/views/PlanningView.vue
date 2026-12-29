@@ -117,6 +117,7 @@ const recordingPending = computed(() => recordingSubmitting.value || pendingBack
 const recordingNotice = ref<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null)
 const fullPlanningModalOpen = ref(false)
 const fullPlanningLoading = ref(false)
+const refreshingVisibleDay = ref(false)
 const fullPlanningLoadingFromFourEscape = ref(false)
 const fullPlanningError = ref('')
 const fullPlanningSchedule = ref<FullPlanningScheduleResponse | null>(null)
@@ -148,13 +149,17 @@ const addingAffiliation = ref(false)
 const affiliationMessage = ref('')
 
 const displayOptions = ref<PlanningDisplayOptions>({ places: [], alphabetical: false, quotes: false })
+const savingDisplay = ref(0)
 let savingOptions = Promise.resolve()
 const saveDisplayOptions = (options: Partial<PlanningDisplayOptions>) => {
   displayOptions.value = { ...displayOptions.value, ...options }
   const body = JSON.stringify(displayOptions.value)
+  savingDisplay.value++
   savingOptions = savingOptions.then(async () => {
     await apiRequest('/api/planning/display', { method: 'PUT', body })
-  }).catch(() => { fullPlanningError.value = 'Préférences non sauvegardées' })
+  }).catch(() => {
+    error.value = fullPlanningError.value = 'Préférences non sauvegardées'
+  }).finally(() => { savingDisplay.value-- })
 }
 const commentText = (item: PlanningItem) => item.orderComments?.length
   ? formatPlanningComments(item.bookingObservation, item.clientObservation, [...item.orderComments].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')))?.replace(/💬 [^\n]*/, '💬 ' + item.orderComments.length)
@@ -857,7 +862,9 @@ const loadPlanningCache = async () => {
       clockReceivedAt: responseReceivedAt
     }
     if (!isLatestRequest()) return
-    if (response.displayOptions) displayOptions.value = response.displayOptions
+    if (response.displayOptions && !savingDisplay.value) displayOptions.value = response.displayOptions
+    if (refreshingVisibleDay.value && !response.todaySchedule) fullPlanningError.value = 'La journée n’est plus disponible en cache.'
+    if (refreshingVisibleDay.value && response.todaySchedule) fullPlanningError.value = ''
     if (response.todaySchedule && (!fullPlanningModalOpen.value || (fullPlanningDayKey.value === response.todaySchedule.dayKey && !fullPlanningSelectedItem.value && !fullPlanningLoading.value))) {
       fullPlanningSchedule.value = { ...response.todaySchedule, receivedAt: responseReceivedAt }
     }
@@ -869,17 +876,19 @@ const loadPlanningCache = async () => {
     location.lastSyncError = response.lastSyncError
     if (fullPlanningModalOpen.value && !fullPlanningLoading.value
       && fullPlanningSchedule.value?.planningSyncedAt !== response.lastSyncAt) {
-      void loadFullPlanning(locationId, true)
+      void loadFullPlanning(locationId, true, fullPlanningDayKey.value, true)
     }
     await focusRequestedReservation()
     await loadUnrecordedGames(locationId)
   } catch (caughtError) {
     if (isLatestRequest()) {
       error.value = getApiErrorMessage(caughtError, 'Impossible de lire le planning')
+      if (fullPlanningModalOpen.value) fullPlanningError.value = 'Actualisation impossible · dernières données affichées'
     }
   } finally {
     if (isLatestRequest()) {
       loadingSchedule.value = false
+      refreshingVisibleDay.value = false
     }
   }
 }
@@ -1513,7 +1522,9 @@ const openFullPlanning = async (updateRoute = true) => {
   if (updateRoute) {
     const cached = visibleFullPlanningSchedule.value
     openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
-    if (cached && !fullPlanningLoading.value) void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
+    if (cached && Date.now() - (cached.receivedAt || 0) > 30_000 && !fullPlanningLoading.value) {
+      void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
+    }
     return
   }
 
@@ -1904,11 +1915,17 @@ const getPhoneHref = (phoneNumber: string) => {
 const getEmailHref = (email: string) => `mailto:${email.trim()}`
 
 // Refresh only the local SQLite-backed schedule while the page stays open so automatic syncs appear without a reload.
-const refreshVisibleCache = () => {
+const refreshVisibleCache = (event?: Event) => {
   refreshPlanningClock()
 
   if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt) {
-    if (fullPlanningModalOpen.value) void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
+    if (event?.type === 'visibilitychange' && fullPlanningModalOpen.value && !fullPlanningLoading.value) {
+      if (fullPlanningDayKey.value === getDefaultFullPlanningDayKey() && fullPlanningSchedule.value?.source === 'planning-cache' && !fullPlanningSelectedItem.value) {
+        refreshingVisibleDay.value = true
+      } else {
+        void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
+      }
+    }
     void loadPlanningCache()
   }
 }
@@ -2033,6 +2050,8 @@ const handlePlanningViewportResize = () => {
 // Drop every cached planning and identity value when Admin switches the effective authenticated user.
 const handleUserContextChanged = async () => {
   planningMemory.clear()
+  displayOptions.value = { places: [], alphabetical: false, quotes: false }
+  refreshingVisibleDay.value = false
   locations.value = []
   selectedLocationId.value = null
   selectedGmId.value = ''
@@ -2947,7 +2966,7 @@ onUnmounted(() => {
     <FullPlanningModal
       v-if="fullPlanningModalOpen"
       :location-label="selectedLocation?.label || ''"
-      :loading="fullPlanningLoading"
+      :loading="fullPlanningLoading || refreshingVisibleDay"
       :loading-from-four-escape="fullPlanningLoadingFromFourEscape"
       :error="fullPlanningError"
       :day-key="fullPlanningDayKey"

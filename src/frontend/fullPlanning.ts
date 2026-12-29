@@ -156,7 +156,7 @@ export const buildFullPlanningList = (
   for (const item of sortFullPlanningItems(items)) {
     if (mode === 'room') {
       const label = item.roomName || 'Salle inconnue'
-      const key = normalizePlanningSearch(label)
+      const key = (item.premiseName || '') + normalizePlanningSearch(label)
       const group = groups.get(key) ?? { key, label, items: [] }
       const gmNames = getPlanningGmNames(item, members)
       group.items.push({ item, counterpart: gmNames.join(', ') || 'Sans GM' })
