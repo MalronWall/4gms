@@ -251,7 +251,7 @@ const formatPayment = (item: PlanningItem) => {
 }
 
 const formatRecordedState = (item: PlanningItem) => {
-  if (item.isQuote) return 'Devis'
+  if (item.isQuote && props.options.quotes) return 'Devis'
   if (!item.isBooked) return 'Aucune réservation'
   if (item.isSessionRecorded === true) return 'Enregistrée'
   return 'Pas encore enregistrée'

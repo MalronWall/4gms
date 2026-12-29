@@ -147,6 +147,26 @@ describe('durable manual operations', () => {
     }
   })
 
+  it('ignores a booking only for the requesting account and keeps the other session', async () => {
+    const fixture = setup()
+    const { database, locationId, gm } = fixture
+    const app = await fixture.start()
+    const other = createUser(database, 'second@example.test', 'hash', false)
+    addUserLocationAffiliation(database, other, locationId)
+    markUserLocationVerified(database, other, locationId, 'gm-a')
+    createSession(database, hashSessionToken('second-session'), other, '2099-01-01T00:00:00.000Z')
+    const headers = { cookie: SESSION_COOKIE_NAME + '=second-session' }
+    const games = [4, 6].map(hours => createSessionItem(new Date(Date.now() - hours * 3600000).toISOString().slice(0, 19).replace('T', ' '), 'game-' + hours))
+    upsertPlanningHistory(database, locationId, games, new Date().toISOString())
+    const url = '/api/planning/locations/' + locationId + '/unrecorded-sessions'
+    const ignore = (bookingId: string) => app.inject({ method: 'POST', url: url + '/ignore', headers: gm, payload: { bookingId } })
+    expect((await ignore('missing')).statusCode).toBe(404)
+    expect((await ignore('game-4')).statusCode).toBe(200)
+    expect((await app.inject({ url, headers: gm })).json().items).toMatchObject([{ bookingId: 'game-6' }])
+    expect((await app.inject({ url, headers })).json().items).toHaveLength(2)
+    expect(listRecordedBookingSessionIds(database, locationId)).not.toContain('game-4')
+  })
+
   it('accepts the photo before 4escape responds and exposes a partial result only to the submitting account', async () => {
     const fixture = setup()
     const { database, encryptionKey, locationId, admin, gm, gmId, completedTask } = fixture

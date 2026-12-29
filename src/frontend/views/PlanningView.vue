@@ -2103,7 +2103,9 @@ const handleRealtimeUpdate = (event: Event) => {
     planningSyncStateRevision += 1
     syncRunning.value = false
     void loadPlanningCache()
-    if (fullPlanningModalOpen.value) void loadFullPlanning(detail.locationId, true)
+    if (fullPlanningModalOpen.value && (fullPlanningDayKey.value !== getDefaultFullPlanningDayKey() || fullPlanningSelectedItem.value)) {
+      void loadFullPlanning(detail.locationId, true, fullPlanningDayKey.value, true)
+    }
   } else if (detail.type === 'stats-updated' && detail.locationId === selectedLocationId.value) {
     void loadUnrecordedGames(detail.locationId)
   } else if (detail.type === 'settings-updated') {

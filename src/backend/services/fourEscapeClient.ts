@@ -1918,7 +1918,7 @@ const mergePlanningItemMetadata = (primary: PlanningItem, secondary: PlanningIte
 
 // Rank normalized representations by the information that makes one physical session authoritative.
 const getPlanningItemRichness = (item: PlanningItem) => (
-  (item.isBooked ? 100 : 0)
+  (item.isBooked ? 100 : item.isQuote ? 25 : 0)
   + (item.bookingId ? 40 : 0)
   + (item.customerName ? 20 : 0)
   + (item.amountTotal !== null ? 10 : 0)
@@ -1975,11 +1975,13 @@ export const normalizePlanningSnapshotItems = (
     const rawBookedState = extractBookedState(rawEvent)
     const isClosing = extractClosingState(rawEvent)
     const classes = getClassName(rawEvent)
-    const hasReservation = Boolean(extractBookingId(rawEvent) || /(?:booked|played)-event/.test(classes))
+    const hasReservation = Boolean(extractBookingId(rawEvent) || /(?:booked|played)-event/.test(classes)
+      || (rawBookedState && !classes.includes('empty-event') && (getRecord(rawEvent, 'booking') || (getNumber(rawEvent, 'nbPlayers') ?? 0) > 0)))
     const isQuote = !isClosing && !hasReservation && (
       rawEvent.isOffer === true || rawEvent.is_offer === true ||
-      ['title', 'label', 'customerName', 'comment', 'observations', 'description', 'name', 'text', 'notes'].some(key =>
-        /\bdevis\s+(?:\d{4}-D\d+|n[°o]?\s*\d+)/i.test(getString(rawEvent, key) || ''))
+      [rawEvent, getRecord(rawEvent, 'slot')].some(source => source &&
+        ['title', 'label', 'customerName', 'comment', 'observations', 'description', 'name', 'text', 'notes'].some(key =>
+          /\bdevis\s+(?:\d{4}-D\d+|n[°o]?\s*\d+)/i.test(getString(source, key) || '')))
     )
     const isBooked = rawBookedState && !isClosing && !isQuote
 
@@ -2217,7 +2219,7 @@ export const mergeNormalizedPlanningItems = (groups: PlanningItem[][]) => {
         continue
       }
 
-      const itemWins = getPlanningItemRichness(item) > getPlanningItemRichness(existing)
+      const itemWins = item.isBooked !== existing.isBooked ? item.isBooked : getPlanningItemRichness(item) > getPlanningItemRichness(existing)
       itemsByCacheKey.set(item.cacheKey, mergePlanningItemMetadata(itemWins ? item : existing, itemWins ? existing : item))
     }
   }
