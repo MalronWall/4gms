@@ -134,6 +134,9 @@ export interface PlanningOrderComment {
 }
 
 export interface PlanningItem {
+  isQuote?: boolean
+  roomOrder?: number
+  premiseName?: string
   id: string
   cacheKey: string
   start: string

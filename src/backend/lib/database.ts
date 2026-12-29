@@ -669,6 +669,9 @@ export const createDatabase = (dataDir: string) => {
     ['booking_observation', 'TEXT'],
     ['client_observation', 'TEXT'],
     ['order_id', 'TEXT'],
+    ['room_order', 'INTEGER'],
+    ['premise_name', 'TEXT'],
+    ['is_quote', 'INTEGER NOT NULL DEFAULT 0'],
     ['order_comments_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['observations', 'TEXT'],
     ['icon_urls_json', "TEXT NOT NULL DEFAULT '[]'"],
@@ -2241,6 +2244,9 @@ interface PlanningCacheRow {
   booking_observation: string | null
   client_observation: string | null
   order_id: string | null
+  room_order: number | null
+  premise_name: string | null
+  is_quote: number
   order_comments_json: string
   observations: string | null
   icon_urls_json: string
@@ -2313,6 +2319,9 @@ const mapPlanningCacheRow = (row: PlanningCacheRow): PlanningItem => {
     customerEmail: row.customer_email,
     bookingObservation: row.booking_observation,
     clientObservation: row.client_observation,
+    roomOrder: row.room_order ?? undefined,
+    premiseName: row.premise_name ?? undefined,
+    isQuote: row.is_quote === 1,
     orderId: row.order_id,
     orderComments,
     observations: refreshCachedPlanningComments(row.observations, row.booking_observation, row.client_observation, orderComments),
@@ -2352,6 +2361,7 @@ export const listPlanningCache = (database: AppDatabase, locationId: number) => 
       booking_observation,
       client_observation,
       order_id,
+      room_order, premise_name, is_quote,
       order_comments_json,
       observations,
       icon_urls_json,
@@ -2403,6 +2413,7 @@ export const replacePlanningCache = (
         booking_observation,
         client_observation,
         order_id,
+        room_order, premise_name, is_quote,
         order_comments_json,
         observations,
         icon_urls_json,
@@ -2419,7 +2430,7 @@ export const replacePlanningCache = (
         group_photo_url,
         is_closing,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -2441,6 +2452,7 @@ export const replacePlanningCache = (
         item.bookingObservation ?? null,
         item.clientObservation ?? null,
         item.orderId ?? null,
+        item.roomOrder ?? null, item.premiseName ?? null, item.isQuote ? 1 : 0,
         JSON.stringify(item.orderComments ?? []),
         item.observations ?? null,
         JSON.stringify(item.iconUrls ?? []),
@@ -2520,6 +2532,7 @@ export const replacePlanningCacheRange = (
         booking_observation,
         client_observation,
         order_id,
+        room_order, premise_name, is_quote,
         order_comments_json,
         observations,
         icon_urls_json,
@@ -2536,7 +2549,7 @@ export const replacePlanningCacheRange = (
         group_photo_url,
         is_closing,
         synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
 
     for (const item of items) {
@@ -2558,6 +2571,7 @@ export const replacePlanningCacheRange = (
         item.bookingObservation ?? null,
         item.clientObservation ?? null,
         item.orderId ?? null,
+        item.roomOrder ?? null, item.premiseName ?? null, item.isQuote ? 1 : 0,
         JSON.stringify(item.orderComments ?? []),
         item.observations ?? null,
         JSON.stringify(item.iconUrls ?? []),

@@ -208,6 +208,9 @@ export interface PlanningOrderComment {
 }
 
 export interface PlanningItem {
+  isQuote?: boolean
+  roomOrder?: number
+  premiseName?: string
   id: string
   cacheKey: string
   start: string
@@ -254,7 +257,10 @@ export interface FullPlanningScheduleProbeResponse {
   planningSyncedAt: string | null
 }
 
+export interface PlanningDisplayOptions { places: string[]; alphabetical: boolean; quotes: boolean }
+
 export interface FullPlanningScheduleResponse {
+  receivedAt?: number
   dayKey: string
   dayStartHour: 0 | 6
   source: FullPlanningScheduleSource

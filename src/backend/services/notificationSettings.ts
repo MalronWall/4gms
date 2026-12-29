@@ -336,7 +336,12 @@ export const formatNotificationRelativeDate = (
   try {
     const keys = getCurrentPlanningDayKeys(now, timezone)
     const currentKey = dayStartHour === 6 ? keys.operational : keys.civil
-    const targetKey = dayStartHour === 6 ? getFourEscapePlanningDate(targetTimestamp) : targetTimestamp.slice(0, 10)
+    // Resolve offset-aware timestamps in the venue timezone before applying the operational boundary.
+    const absolute = /(?:Z|[+-]\d\d:?\d\d)$/i.test(targetTimestamp)
+    const target = absolute ? getCurrentPlanningDayKeys(new Date(targetTimestamp), timezone) : null
+    const targetKey = dayStartHour === 6
+      ? target?.operational ?? getFourEscapePlanningDate(targetTimestamp.replace(/([T ])(\d):/, '$10$2:'))
+      : target?.civil ?? targetTimestamp.slice(0, 10)
     const dayDifference = (Date.parse(targetKey) - Date.parse(currentKey)) / 86_400_000
     if (dayDifference === 0) return 'Aujourd’hui'
     if (dayDifference === 1) return 'Demain'

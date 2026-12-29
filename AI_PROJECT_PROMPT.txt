@@ -622,3 +622,10 @@ Si une demande est claire, code directement sans poser de question.
 Pose une question uniquement lorsqu'une information manquante empêche réellement de choisir un comportement correct ou risque de provoquer une perte de données / une incompatibilité majeure.
 
 Pour toutes les subtilités de dates, fuseaux horaires, journées opérationnelles, notifications, identité utilisateur et appels 4escape, ne simplifie jamais la logique sans vérifier les impacts sur les comportements déjà présents.
+
+
+### Planning global et sessions
+
+Le planning personnel transporte aussi le tableau de la journée courante si elle est entièrement en cache. À la reprise, l’horloge avance immédiatement et la consultation automatique reste locale à 4GMs. Les lieux et le tri sont mémorisés par compte. Le filtre Devis est désactivé par défaut et partagé entre les vues. Un devis seul reste non réservé. Une réservation au même horaire dans la même salle est prioritaire. Les dates relatives respectent le début de journée du compte et le fuseau configuré.
+
+Ignorer une session après confirmation la retire définitivement des rappels de ce compte pour cet établissement, sans modifier 4escape, le planning ou les statistiques. Les commentaires de commande sont présentés du plus récent au plus ancien. Les appareils affichent la date de réinscription et l’expiration fournie par le navigateur. Les notifications utilisent le logo aux couleurs du compte lorsque le navigateur le permet.

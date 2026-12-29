@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { getSetting, setSetting } from '../lib/database.js'
 import { isPlanningSyncRunning } from '../services/planningSyncHistory.js'
 import { requireUser } from '../lib/auth.js'
 import {
@@ -58,6 +59,7 @@ interface BookingLauncherQuery {
 interface FullPlanningQuery {
   date?: string
   probe?: string
+  cacheOnly?: string
 }
 
 // Parse a location identifier from a planning route.
@@ -291,6 +293,16 @@ export const registerPlanningRoutes = (
   timezone: string,
   logService: LogService
 ) => {
+  app.put<{ Body: { places: string[]; alphabetical: boolean; quotes: boolean } }>('/api/planning/display', async (request, reply) => {
+    const user = requireUser(database, request, reply)
+    if (!user) return
+    const { places, alphabetical, quotes } = request.body ?? {}
+    if (!Array.isArray(places) || places.length > 200 || places.some(place => typeof place !== 'string' || place.length > 200)
+      || typeof alphabetical !== 'boolean' || typeof quotes !== 'boolean') return reply.code(400).send({ message: 'Préférences invalides' })
+    setSetting(database, 'planning-display-' + user.id, JSON.stringify({ places, alphabetical, quotes }))
+    return { success: true }
+  })
+
   app.get('/api/planning/locations', async (request, reply) => {
     const user = requireUser(database, request, reply)
 
@@ -499,6 +511,7 @@ export const registerPlanningRoutes = (
         }
       }
 
+      if (request.query.cacheOnly === '1' && source === '4escape') return reply.code(409).send({ message: 'Journée hors cache' })
       const historyItems = source === 'stats'
         ? listPlanningHistoryRange(database, locationId, window.start, window.end)
         : []
@@ -610,7 +623,11 @@ export const registerPlanningRoutes = (
       const now = new Date()
       const fallbackRange = getPlanningWindow(now, timezone)
       const operationalStartDate = fallbackRange.start.slice(0, 10)
-      const items = listPlanningCache(database, locationId)
+      const cached = listPlanningCache(database, locationId)
+      const hour = getUserPlanningPreferences(database, user.id).dayStartHour
+      const today = getFullPlanningDayWindow(now, timezone, hour)
+      const warm = isFullPlanningWindowCached(location.planningRangeStart, location.planningRangeEnd, today.start, today.end)
+      const items = cached
         .filter(item => item.start.slice(0, 10) >= operationalStartDate)
         .filter(item => item.gmExternalIds.some(id => aliases.has(id)))
         .map(item => ({
@@ -627,6 +644,17 @@ export const registerPlanningRoutes = (
           start: visibleRangeStart,
           end: location.planningRangeEnd || fallbackRange.end
         },
+        displayOptions: JSON.parse(getSetting(database, 'planning-display-' + user.id) || 'null'),
+        todaySchedule: warm ? {
+          dayKey: today.dayKey, dayStartHour: hour, source: 'planning-cache', gms: members,
+          currentLocalTimestamp: getLocalTimestamp(now, timezone),
+          lastSyncAt: location.lastPlanningSyncAt, lastSyncError: location.lastPlanningSyncError,
+          planningSyncedAt: getLatestPlanningSyncAt(database, location.id, location.lastPlanningSyncAt),
+          items: cached.filter(item => {
+            const start = item.start.replace(' ', 'T').slice(0, 19)
+            return start >= today.start && start < today.end
+          }).map(item => ({ ...item, startInstant: getPlanningInstant(item.start, timezone), endInstant: getPlanningInstant(item.end, timezone) }))
+        } : null,
         currentDayKeys: getCurrentPlanningDayKeys(now, timezone),
         currentLocalTimestamp: getLocalTimestamp(now, timezone),
         currentInstant: responseSentAt.toISOString(),

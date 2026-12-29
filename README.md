@@ -951,3 +951,10 @@ Le build applicatif n'est donc plus refait une première fois dans la CI avant d
 Les Pull Requests exécutent `npm ci`, le typecheck, les tests et un build de production, mais ne publient aucune image Docker.
 
 Aucun tag Git n'est nécessaire pour publier une version. Aucun secret manuel n'est requis pour publier dans le GitHub Container Registry du repository : le job de publication utilise la permission `packages: write`.
+
+
+### Planning global et sessions
+
+Le planning personnel transporte aussi le tableau de la journée courante si elle est entièrement en cache. À la reprise, l’horloge avance immédiatement et la consultation automatique reste locale à 4GMs. Les lieux et le tri sont mémorisés par compte. Le filtre Devis est désactivé par défaut et partagé entre les vues. Un devis seul reste non réservé. Une réservation au même horaire dans la même salle est prioritaire. Les dates relatives respectent le début de journée du compte et le fuseau configuré.
+
+Ignorer une session après confirmation la retire définitivement des rappels de ce compte pour cet établissement, sans modifier 4escape, le planning ou les statistiques. Les commentaires de commande sont présentés du plus récent au plus ancien. Les appareils affichent la date de réinscription et l’expiration fournie par le navigateur. Les notifications utilisent le logo aux couleurs du compte lorsque le navigateur le permet.

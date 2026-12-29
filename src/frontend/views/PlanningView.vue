@@ -5,6 +5,8 @@ import { apiRequest, getApiErrorMessage, getValidationErrorMessage } from '../ap
 import { pendingBackgroundTasks, submitBackgroundTask } from '../backgroundTasks'
 import AppAlert from '../components/AppAlert.vue'
 import CompactSearchSelector from '../components/CompactSearchSelector.vue'
+import type { PlanningDisplayOptions } from '../types'
+import { formatPlanningComments } from '../../backend/lib/planningComments'
 import FullPlanningModal from '../components/FullPlanningModal.vue'
 import IdentityCompactSelector from '../components/IdentityCompactSelector.vue'
 import PasswordField from '../components/PasswordField.vue'
@@ -145,7 +147,22 @@ const affiliationCode = ref('')
 const addingAffiliation = ref(false)
 const affiliationMessage = ref('')
 
+const displayOptions = ref<PlanningDisplayOptions>({ places: [], alphabetical: false, quotes: false })
+let savingOptions = Promise.resolve()
+const saveDisplayOptions = (options: Partial<PlanningDisplayOptions>) => {
+  displayOptions.value = { ...displayOptions.value, ...options }
+  const body = JSON.stringify(displayOptions.value)
+  savingOptions = savingOptions.then(async () => {
+    await apiRequest('/api/planning/display', { method: 'PUT', body })
+  }).catch(() => { fullPlanningError.value = 'Préférences non sauvegardées' })
+}
+const commentText = (item: PlanningItem) => item.orderComments?.length
+  ? formatPlanningComments(item.bookingObservation, item.clientObservation, [...item.orderComments].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')))?.replace(/💬 [^\n]*/, '💬 ' + item.orderComments.length)
+  : item.observations
+
 interface PlanningMemoryEntry {
+  displayOptions?: PlanningDisplayOptions
+  todaySchedule?: FullPlanningScheduleResponse
   range: { start: string; end: string }
   currentDayKeys: { civil: string; operational: string }
   currentLocalTimestamp: string
@@ -840,6 +857,10 @@ const loadPlanningCache = async () => {
       clockReceivedAt: responseReceivedAt
     }
     if (!isLatestRequest()) return
+    if (response.displayOptions) displayOptions.value = response.displayOptions
+    if (response.todaySchedule && (!fullPlanningModalOpen.value || (fullPlanningDayKey.value === response.todaySchedule.dayKey && !fullPlanningSelectedItem.value && !fullPlanningLoading.value))) {
+      fullPlanningSchedule.value = { ...response.todaySchedule, receivedAt: responseReceivedAt }
+    }
     planningMemory.set(locationId, memoryEntry)
 
     applyPlanningMemory(memoryEntry, isFirstSnapshot)
@@ -1421,7 +1442,8 @@ const getDefaultFullPlanningDayKey = () => dayStartHour.value === 0
 const loadFullPlanning = async (
   locationId = selectedLocationId.value,
   reportError = false,
-  requestedDayKey = fullPlanningDayKey.value || getDefaultFullPlanningDayKey()
+  requestedDayKey = fullPlanningDayKey.value || getDefaultFullPlanningDayKey(),
+  cacheOnly = false
 ) => {
   if (!locationId || !selectedLocation.value?.verifiedAt) {
     fullPlanningSchedule.value = null
@@ -1445,16 +1467,20 @@ const loadFullPlanning = async (
 
     if (!isCurrentRequest()) return
     fullPlanningDayKey.value = probe.dayKey
+    if (cacheOnly && probe.requiresRemoteFetch) {
+      fullPlanningError.value = 'Hors cache 4GMs · dernière consultation affichée. Rouvre cette date pour actualiser sur 4escape.'
+      return
+    }
     fullPlanningLoadingFromFourEscape.value = probe.requiresRemoteFetch
 
     const response = await apiRequest<FullPlanningScheduleResponse>(
-      `/api/planning/locations/${locationId}/full-schedule?date=${encodeURIComponent(probe.dayKey)}`
+      `/api/planning/locations/${locationId}/full-schedule?date=${encodeURIComponent(probe.dayKey)}${cacheOnly ? '&cacheOnly=1' : ''}`
     )
 
     if (!isCurrentRequest()) return
 
     const route = getCurrentAppRoute()
-    fullPlanningSchedule.value = response
+    fullPlanningSchedule.value = { ...response, receivedAt: Date.now() }
     fullPlanningDayKey.value = response.dayKey
 
     if (route.modal === 'full-planning-booking') {
@@ -1485,7 +1511,9 @@ const openFullPlanning = async (updateRoute = true) => {
   fullPlanningDayKey.value = getDefaultFullPlanningDayKey()
 
   if (updateRoute) {
+    const cached = visibleFullPlanningSchedule.value
     openRouteModal('full-planning', { locationId: selectedLocationId.value, day: fullPlanningDayKey.value })
+    if (cached && !fullPlanningLoading.value) void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
     return
   }
 
@@ -1686,7 +1714,7 @@ const formatReservationStatus = (item: PlanningItem) => {
   }
 
   if (!item.isBooked) {
-    return 'Non réservé'
+    return item.isQuote && displayOptions.value.quotes ? 'Devis' : 'Non réservé'
   }
 
   if (isAnonymousReservation(item)) {
@@ -1707,7 +1735,7 @@ const reservationStatusClass = (item: PlanningItem) => {
   }
 
   if (!item.isBooked) {
-    return 'status-open'
+    return item.isQuote && displayOptions.value.quotes ? 'status-quote' : 'status-open'
   }
 
   if (isAnonymousReservation(item)) {
@@ -1880,6 +1908,7 @@ const refreshVisibleCache = () => {
   refreshPlanningClock()
 
   if (document.visibilityState === 'visible' && selectedLocation.value?.selectedGmId && selectedLocation.value.verifiedAt) {
+    if (fullPlanningModalOpen.value) void loadFullPlanning(selectedLocationId.value, true, fullPlanningDayKey.value, true)
     void loadPlanningCache()
   }
 }
@@ -2453,6 +2482,9 @@ onUnmounted(() => {
                 <span class="planning-filter-indicator" aria-hidden="true"></span>
                 Parties réservées
               </button>
+              <button type="button" class="planning-filter-toggle" :class="{ active: displayOptions.quotes }" :aria-pressed="displayOptions.quotes" @click="saveDisplayOptions({ quotes: !displayOptions.quotes })">
+                <span class="planning-filter-indicator" aria-hidden="true"></span> Devis
+              </button>
               <button
                 type="button"
                 class="planning-filter-toggle"
@@ -2572,8 +2604,8 @@ onUnmounted(() => {
                     </div>
                   </template>
                   <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-field">
-                    <dt>Commentaire</dt>
-                    <dd>{{ item.observations }}</dd>
+                    <dt>Commentaire(s) :</dt>
+                    <dd>{{ commentText(item) }}</dd>
                   </div>
                   <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-field">
                     <dt>{{ planningCountdowns.get(item.cacheKey)?.label }}</dt>
@@ -2648,8 +2680,8 @@ onUnmounted(() => {
                     >
                       <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0)">
                         <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line">
-                          <strong>Commentaire :</strong>
-                          <span>{{ item.observations }}</span>
+                          <strong>Commentaire(s) :</strong>
+                          <span>{{ commentText(item) }}</span>
                         </div>
                         <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-line">
                           <strong>{{ planningCountdowns.get(item.cacheKey)?.label }}</strong>
@@ -2721,8 +2753,8 @@ onUnmounted(() => {
                     </template>
                   </div>
                   <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line">
-                    <strong>Commentaire :</strong>
-                    <span>{{ item.observations }}</span>
+                    <strong>Commentaire(s) :</strong>
+                    <span>{{ commentText(item) }}</span>
                   </div>
                   <div v-if="planningCountdowns.get(item.cacheKey)" class="planning-countdown-line timeline-countdown-line">
                     <strong>{{ planningCountdowns.get(item.cacheKey)?.label }}</strong>
@@ -2792,8 +2824,8 @@ onUnmounted(() => {
                     </div>
                   </template>
                   <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-field">
-                    <dt>Commentaire</dt>
-                    <dd>{{ item.observations }}</dd>
+                    <dt>Commentaire(s) :</dt>
+                    <dd>{{ commentText(item) }}</dd>
                   </div>
                 </dl>
               </article>
@@ -2839,7 +2871,7 @@ onUnmounted(() => {
                     </tr>
                     <tr v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-row">
                       <td :colspan="tableFields.length + (visibleFieldSet.has('start') ? 1 : 0) + 1">
-                        <div class="planning-comment-line"><strong>Commentaire :</strong><span>{{ item.observations }}</span></div>
+                        <div class="planning-comment-line"><strong>Commentaire(s) :</strong><span>{{ commentText(item) }}</span></div>
                       </td>
                     </tr>
                   </template>
@@ -2884,7 +2916,7 @@ onUnmounted(() => {
                       </span>
                     </template>
                   </div>
-                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line"><strong>Commentaire :</strong><span>{{ item.observations }}</span></div>
+                  <div v-if="visibleFieldSet.has('comments') && item.observations" class="planning-comment-line timeline-comment-line"><strong>Commentaire(s) :</strong><span>{{ commentText(item) }}</span></div>
                 </div>
               </article>
             </div>
@@ -2920,6 +2952,8 @@ onUnmounted(() => {
       :error="fullPlanningError"
       :day-key="fullPlanningDayKey"
       :schedule="visibleFullPlanningSchedule"
+      :options="displayOptions"
+      @options="saveDisplayOptions"
       :selected-item="fullPlanningSelectedItem"
       :selected-gm-id="selectedLocation?.selectedGmId || null"
       :detail-url="fullPlanningSelectedItem ? getBookingUrl(fullPlanningSelectedItem) : ''"

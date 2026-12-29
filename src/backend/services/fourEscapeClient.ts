@@ -1966,6 +1966,7 @@ export const normalizePlanningSnapshotItems = (
 ): PlanningItem[] => {
   const items = new Map<string, PlanningItem>()
   const itemScores = new Map<string, number>()
+  const roomOrder = new Map([...rooms.keys()].map((id, index) => [id, index]))
   const rawEvents = collectPlanningCandidates(payload)
   const bookedSlotIdsByBooking = collectBookedSlotIdsByBooking(rawEvents)
 
@@ -1973,9 +1974,16 @@ export const normalizePlanningSnapshotItems = (
     const gmIds = extractGmIds(rawEvent)
     const rawBookedState = extractBookedState(rawEvent)
     const isClosing = extractClosingState(rawEvent)
-    const isBooked = rawBookedState && !isClosing
+    const classes = getClassName(rawEvent)
+    const hasReservation = Boolean(extractBookingId(rawEvent) || /(?:booked|played)-event/.test(classes))
+    const isQuote = !isClosing && !hasReservation && (
+      rawEvent.isOffer === true || rawEvent.is_offer === true ||
+      ['title', 'label', 'customerName', 'comment', 'observations', 'description', 'name', 'text', 'notes'].some(key =>
+        /\bdevis\s+(?:\d{4}-D\d+|n[°o]?\s*\d+)/i.test(getString(rawEvent, key) || ''))
+    )
+    const isBooked = rawBookedState && !isClosing && !isQuote
 
-    if (isCancelledEvent(rawEvent) || gmIds.length === 0 && !isBooked && !isClosing) {
+    if (isCancelledEvent(rawEvent) || gmIds.length === 0 && !isBooked && !isClosing && !isQuote) {
       continue
     }
 
@@ -2029,6 +2037,9 @@ export const normalizePlanningSnapshotItems = (
       end,
       roomId,
       roomName,
+      roomOrder: roomId ? roomOrder.get(roomId) : undefined,
+      premiseName: getString(getRecord(rawEvent, 'premise') || {}, 'name') || roomName.match(/\(([^()]+)\)(?:\s+Privatisé)?$/i)?.[1],
+      isQuote,
       gmExternalIds: [...new Set(gmIds)].sort(),
       isBooked,
       playerCount: extractPlayerCount(rawEvent),
@@ -2064,7 +2075,8 @@ export const normalizePlanningSnapshotItems = (
       continue
     }
 
-    const itemWins = score > existingScore
+    const itemWins = item.isBooked !== existing.isBooked ? item.isBooked
+      : Boolean(item.isQuote) !== Boolean(existing.isQuote) ? Boolean(item.isQuote) : score > existingScore
     items.set(cacheKey, mergePlanningItemMetadata(itemWins ? item : existing, itemWins ? existing : item))
     itemScores.set(cacheKey, Math.max(score, existingScore))
   }
@@ -2097,7 +2109,12 @@ export const normalizePlanningSnapshotItems = (
     }
   }
 
-  return [...physicalSessions.values()].sort((a, b) => a.start.localeCompare(b.start))
+  const sessions = [...physicalSessions.values()]
+  const slot = (item: PlanningItem) => JSON.stringify([item.roomId || item.roomName, item.start])
+  const reserved = new Set(sessions.filter(item => item.isBooked).map(slot))
+  const quotes = new Set(sessions.filter(item => item.isQuote).map(slot))
+  return sessions.filter(item => item.isBooked || item.isClosing || (item.isQuote ? !reserved.has(slot(item)) : !quotes.has(slot(item))))
+    .sort((a, b) => a.start.localeCompare(b.start))
 }
 
 // Filter a normalized planning snapshot to one Game Master or any known aliases.

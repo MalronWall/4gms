@@ -1,7 +1,7 @@
 import { formatPlanningComments, normalizePlanningComment, refreshCachedPlanningComments } from '../backend/lib/planningComments'
 import type { GmMember, PlanningItem } from './types'
 
-export type FullPlanningSlotState = 'empty' | 'recorded' | 'unrecorded' | 'unrecorded-comment'
+export type FullPlanningSlotState = 'quote' | 'empty' | 'recorded' | 'unrecorded' | 'unrecorded-comment'
 export type FullPlanningListMode = 'gm' | 'room'
 
 export interface FullPlanningListEntry {
@@ -128,6 +128,7 @@ export const hasPlanningComment = (item: PlanningItem) => Boolean(
 
 // Classify one planning slot according to the legend requested by the full-planning view.
 export const getFullPlanningSlotState = (item: PlanningItem): FullPlanningSlotState => {
+  if (item.isQuote && !item.isBooked) return 'quote'
   if (!item.isBooked) return 'empty'
   if (item.isSessionRecorded === true) return 'recorded'
   if (hasPlanningComment(item)) return 'unrecorded-comment'

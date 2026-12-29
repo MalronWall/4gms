@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getDistinctPlanningObservations } from '../../backend/lib/planningComments'
+import { formatPlanningComments, getDistinctPlanningObservations } from '../../backend/lib/planningComments'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-vue-next'
 import {
@@ -23,9 +23,10 @@ import {
   shouldShowFullPlanningNowDivider,
   type FullPlanningListMode
 } from '../fullPlanning'
-import type { FullPlanningScheduleResponse, PlanningItem } from '../types'
+import type { FullPlanningScheduleResponse, PlanningDisplayOptions, PlanningItem } from '../types'
 
 const props = defineProps<{
+  options: PlanningDisplayOptions
   locationLabel: string
   loading: boolean
   loadingFromFourEscape: boolean
@@ -39,6 +40,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  options: [options: PlanningDisplayOptions]
   close: []
   select: [item: PlanningItem]
   closeDetail: []
@@ -123,7 +125,28 @@ const unlockBackgroundScroll = () => {
   window.scrollTo(snapshot.scrollX, snapshot.scrollY)
 }
 
-const items = computed(() => props.schedule?.items ?? [])
+const sourceItems = computed(() => props.schedule?.items ?? [])
+const place = (item: PlanningItem) => {
+  const name = item.premiseName || item.roomName.match(/\(([^()]+)\)(?:\s+Privatisé)?$/i)?.[1] || 'Autres salles'
+  return /^bordeaux(?:[- ]lac)?$/i.test(name) ? 'Bordeaux-Lac' : name
+}
+const alpha = (a: string, b: string) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' })
+const places = computed(() => [...new Set([...sourceItems.value].sort((a,b) => (a.roomOrder ?? Infinity) - (b.roomOrder ?? Infinity)).map(place))])
+const updateOptions = (patch: Partial<PlanningDisplayOptions>) => emit('options', { ...props.options, ...patch })
+const togglePlace = (name: string) => {
+  const selected = new Set(props.options.places.length ? props.options.places : places.value)
+  if (selected.has(name)) selected.delete(name)
+  else selected.add(name)
+  updateOptions({ places: places.value.every(p => selected.has(p)) ? [] : [...selected] })
+}
+const items = computed(() => sourceItems.value
+  .filter(item => !props.options.places.length || props.options.places.includes(place(item)))
+  .map(item => item.isQuote && !props.options.quotes ? { ...item, isQuote: false } : item))
+const compareRooms = (a: PlanningItem, b: PlanningItem) => props.options.alphabetical
+  ? alpha(place(a), place(b)) || alpha(a.roomName, b.roomName)
+  : places.value.indexOf(place(a)) - places.value.indexOf(place(b)) || (a.roomOrder ?? Infinity) - (b.roomOrder ?? Infinity)
+const roomInfo = computed(() => new Map(items.value.map(item => [item.roomId || item.roomName, item])))
+const roomPlace = (id: string) => place(roomInfo.value.get(id)!)
 const members = computed(() => props.schedule?.gms ?? [])
 const normalizeGmName = (name: string) => name
   .normalize('NFD')
@@ -150,12 +173,19 @@ const compactPortraitEnabled = computed(() => isCompactPortraitViewport.value)
 const gridStepMinutes = computed(() => isPortraitViewport.value
   ? FULL_PLANNING_PORTRAIT_GRID_STEP_MINUTES
   : FULL_PLANNING_GRID_STEP_MINUTES)
-const grid = computed(() => buildFullPlanningGrid(items.value, gridStepMinutes.value))
+const grid = computed(() => {
+  const result = buildFullPlanningGrid(items.value, gridStepMinutes.value)
+  result.rooms.sort((a,b) => compareRooms(roomInfo.value.get(a.id)!, roomInfo.value.get(b.id)!))
+  return result
+})
 const roomLayouts = computed(() => new Map(grid.value.rooms.map(room => {
   const roomItems = items.value.filter(item => (item.roomId || item.roomName) === room.id)
   return [room.id, buildFullPlanningRoomLayout(roomItems)]
 })))
-const listGroups = computed(() => buildFullPlanningList(items.value, members.value, listMode.value))
+const listGroups = computed(() => {
+  const groups = buildFullPlanningList(items.value, members.value, listMode.value)
+  return listMode.value === 'room' ? groups.sort((a,b) => compareRooms(a.items[0]!.item,b.items[0]!.item)) : groups
+})
 const liveCurrentLocalTimestamp = ref('')
 let planningClockSource = ''
 let planningClockBrowserAnchor = 0
@@ -167,9 +197,9 @@ const refreshPlanningClock = () => {
     : ''
 }
 
-watch(() => props.schedule?.currentLocalTimestamp || '', source => {
-  planningClockSource = source
-  planningClockBrowserAnchor = Date.now()
+watch(() => props.schedule, schedule => {
+  planningClockSource = schedule?.currentLocalTimestamp || ''
+  planningClockBrowserAnchor = schedule?.receivedAt ?? Date.now()
   refreshPlanningClock()
 }, { immediate: true })
 
@@ -221,6 +251,7 @@ const formatPayment = (item: PlanningItem) => {
 }
 
 const formatRecordedState = (item: PlanningItem) => {
+  if (item.isQuote) return 'Devis'
   if (!item.isBooked) return 'Aucune réservation'
   if (item.isSessionRecorded === true) return 'Enregistrée'
   return 'Pas encore enregistrée'
@@ -400,10 +431,12 @@ onMounted(() => {
   updateViewportModes()
   portraitMediaQuery.addEventListener('change', updateViewportModes)
   compactPortraitMediaQuery.addEventListener('change', updateViewportModes)
+  document.addEventListener('visibilitychange', refreshPlanningClock)
   planningClockTimer = setInterval(refreshPlanningClock, 30_000)
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', refreshPlanningClock)
   closeRoomTooltip()
   portraitMediaQuery?.removeEventListener('change', updateViewportModes)
   compactPortraitMediaQuery?.removeEventListener('change', updateViewportModes)
@@ -446,6 +479,16 @@ onBeforeUnmount(() => {
         <button type="button" :class="{ active: primaryView === 'list' }" @click="primaryView = 'list'">Liste</button>
       </div>
 
+      <div class="full-controls">
+        <details v-if="places.length">
+          <summary>Lieux · {{ options.places.length ? options.places.join(', ') : 'Tous' }}</summary>
+          <button type="button" class="button button-small" @click="updateOptions({ places: [] })">Tous les lieux</button>
+          <label v-for="name in places" :key="name"><input type="checkbox" :checked="!options.places.length || options.places.includes(name)" @change="togglePlace(name)"> {{ name }}</label>
+        </details>
+        <label><input type="checkbox" role="switch" :checked="options.alphabetical" @change="updateOptions({ alphabetical: !options.alphabetical })"> Ordre alphabétique</label>
+        <label><input type="checkbox" role="switch" :checked="options.quotes" @change="updateOptions({ quotes: !options.quotes })"> Devis</label>
+        <strong v-if="loading && schedule" role="status">Actualisation…</strong>
+      </div>
       <div v-if="loading && !schedule" class="full-planning-state">
         <strong>{{ loadingFromFourEscape ? 'Recherche des informations sur 4escape…' : 'Chargement du planning…' }}</strong>
         <small v-if="loadingFromFourEscape">Cette consultation est temporaire et ne sera pas enregistrée dans 4GMs.</small>
@@ -466,7 +509,8 @@ onBeforeUnmount(() => {
           <div class="full-planning-rotate-hint">Tourner votre écran pour mieux voir</div>
 
           <div class="full-planning-legend" aria-label="Légende du planning entier">
-            <span><i class="full-planning-legend-color state-empty"></i>Aucune réservation pour le moment</span>
+            <span v-if="options.quotes"><i class="full-planning-legend-color state-quote"></i>Devis</span>
+          <span><i class="full-planning-legend-color state-empty"></i>Aucune réservation pour le moment</span>
             <span><i class="full-planning-legend-color state-recorded"></i>Réservation enregistrée</span>
             <span><i class="full-planning-legend-color state-unrecorded"></i>Réservation à enregistrer</span>
             <span><i class="full-planning-legend-color state-unrecorded-comment"></i>Réservation à enregistrer avec commentaire</span>
@@ -490,7 +534,9 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="room in grid.rooms" :key="room.id">
+                <template v-for="(room, index) in grid.rooms" :key="room.id">
+                <tr v-if="!index || roomPlace(grid.rooms[index - 1]!.id) !== roomPlace(room.id)"><th class="place-heading" :colspan="1 + Math.max(1, grid.times.length)">{{ roomPlace(room.id) }}</th></tr>
+                <tr>
                   <th class="full-planning-room-name" scope="row">
                     <button type="button" :aria-expanded="roomTooltip?.id === room.id" @click="toggleRoomTooltip($event, room)">
                       <span>{{ room.name }}</span>
@@ -551,6 +597,7 @@ onBeforeUnmount(() => {
                     </div>
                   </td>
                 </tr>
+                </template>
               </tbody>
             </table>
           </div>
@@ -564,7 +611,7 @@ onBeforeUnmount(() => {
 
           <div class="full-planning-list-groups">
             <details v-for="group in listGroups" :key="group.key" class="full-planning-list-group">
-              <summary>{{ group.label }}</summary>
+              <summary><span v-if="listMode === 'room'">{{ place(group.items[0]!.item) }} · </span>{{ group.label }}</summary>
               <ul>
                 <template v-for="(entry, index) in group.items" :key="`${entry.item.cacheKey}-${entry.counterpart}`">
                   <li v-if="currentLocalTimestamp && shouldShowFullPlanningNowDivider(group.items, index, currentLocalTimestamp)" class="full-planning-now-divider" aria-hidden="true">
@@ -682,12 +729,8 @@ onBeforeUnmount(() => {
         </section>
 
         <section v-if="selectedItem.orderComments?.length" class="full-planning-detail-section">
-          <h3>Commentaires de commande</h3>
-          <article v-for="(comment, index) in selectedItem.orderComments" :key="`${comment.createdAt || 'comment'}-${index}`" class="full-planning-order-comment">
-            <strong>{{ comment.author || '4escape' }}</strong>
-            <small v-if="comment.createdAt">{{ comment.createdAt }}</small>
-            <p>{{ comment.content }}</p>
-          </article>
+          <h3>Commentaire(s) : 💬 {{ selectedItem.orderComments.length }}</h3>
+          <p class="full-planning-order-comment">{{ formatPlanningComments(null, null, [...selectedItem.orderComments].sort((a,b) => (b.createdAt || '').localeCompare(a.createdAt || '')))?.split('\n').slice(1).join('\n') }}</p>
         </section>
 
         <section v-if="selectedItem.groupPhotoUrl" class="full-planning-detail-section full-planning-group-photo-section">

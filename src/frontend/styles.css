@@ -8736,3 +8736,12 @@ h3 {
 button.ignore-session { background:transparent; color:#e98824; border:1px solid currentColor; margin:2px; }
 .modal-overlay.ignore-overlay { z-index:9999; }
 .ignore-overlay .modal-card { max-width:28rem; }
+
+.full-controls { display:flex; flex-wrap:wrap; align-items:start; gap:.6rem 1rem; padding:.5rem 1rem; font-size:.86rem; }
+.full-controls label, .full-controls summary { display:block; cursor:pointer; padding:.25rem; }
+.full-controls input { accent-color:var(--primary); }
+.full-controls details summary { display:list-item; }
+.full-controls strong { color:var(--primary); }
+.place-heading { padding:.35rem .6rem; text-align:left; background:var(--primary); color:white; }
+.status-pill.status-quote, .state-quote { background:#7236af; color:white; }
+.full-planning-order-comment, .planning-comment-line span, .planning-comment-field dd { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; text-align:left; }
